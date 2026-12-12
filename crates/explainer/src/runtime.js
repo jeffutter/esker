@@ -59,9 +59,12 @@ async function whenAssetsReady(roots) {
 }
 
 function seekAnimations(t, created) {
-	const all = new Set(created);
-	for (const r of documentOrRoots()) for (const a of r.getAnimations()) all.add(a);
-	for (const a of all) {
+	// Retain every animation ever seen. A finished or no-fill animation drops out of
+	// getAnimations(), and a later seek to an earlier time must still reset it.
+	for (const r of documentOrRoots()) {
+		for (const a of r.getAnimations()) if (!created.includes(a)) created.push(a);
+	}
+	for (const a of created) {
 		// Scroll- and view-driven animations have their own timeline and refuse a time.
 		// Scenes drive those by setting scroll position from seek().
 		if (a.timeline !== document.timeline) continue;

@@ -134,3 +134,30 @@ async fn a_scene_that_fails_to_load_reports_why() {
         "unexpected error: {err}"
     );
 }
+
+/// Frame at 100 ms after seeking far past the end (2000 ms) must equal the frame
+/// from a fresh stage. Short transitions and no-fill animations finish by 2000 ms
+/// and leave the live animation list, so only retained animations get reset.
+async fn check_seek_back_after_finish(name: &str) {
+    let Some(path) = browser() else { return };
+    let dir = fixture(name);
+    let fresh = Stage::launch(&path, &dir, SIZE).await.unwrap();
+    let want = format!("{:x}", Sha256::digest(fresh.frame(1, 10).await.unwrap()));
+    fresh.close().await.unwrap();
+
+    let s = Stage::launch(&path, &dir, SIZE).await.unwrap();
+    s.frame(20, 10).await.unwrap();
+    let got = format!("{:x}", Sha256::digest(s.frame(1, 10).await.unwrap()));
+    s.close().await.unwrap();
+    assert_eq!(got, want, "100 ms frame after seeking to 2000 ms in {name}");
+}
+
+#[tokio::test]
+async fn short_css_transition_resets_after_finishing() {
+    check_seek_back_after_finish("rt-css-transition-short").await;
+}
+
+#[tokio::test]
+async fn short_no_fill_css_animation_resets_after_finishing() {
+    check_seek_back_after_finish("rt-css-animation-nofill").await;
+}
