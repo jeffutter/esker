@@ -257,6 +257,22 @@ async fn fixture_1080p_has_zero_differing_frames_across_workers_reruns_and_shuff
     check_zero_differing_frames(&fixtures().join("timing.toml")).await;
 }
 
+fn rich_fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+/// A real-sized canvas 2D scene and a WebGL scene, both drawn only from seek.
+#[tokio::test]
+async fn rich_canvas_and_webgl_scenes_have_zero_differing_frames() {
+    check_zero_differing_frames(&rich_fixtures().join("rich.toml")).await;
+}
+
+#[tokio::test]
+#[ignore]
+async fn rich_canvas_and_webgl_scenes_at_1080p_have_zero_differing_frames() {
+    check_zero_differing_frames(&rich_fixtures().join("rich-1080p.toml")).await;
+}
+
 fn probe(ffprobe_args: &[&str], file: &Path) -> String {
     let out = Command::new("ffprobe")
         .args(["-v", "error"])

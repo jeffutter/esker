@@ -1,0 +1,12 @@
+# A canvas 2D scene and a WebGL scene at 320x180 and 10 fps (30 frames), for fast tests.
+schema = 1
+size = [320, 180]
+fps = 10
+
+[[scene]]
+dir = "canvas-rich"
+duration_ms = 1500
+
+[[scene]]
+dir = "webgl-rich"
+duration_ms = 1500

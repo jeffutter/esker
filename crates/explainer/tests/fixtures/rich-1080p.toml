@@ -1,0 +1,12 @@
+# The same scenes at 1080p and 10 fps (30 frames); run by the ignored 1080p test.
+schema = 1
+size = [1920, 1080]
+fps = 10
+
+[[scene]]
+dir = "canvas-rich"
+duration_ms = 1500
+
+[[scene]]
+dir = "webgl-rich"
+duration_ms = 1500

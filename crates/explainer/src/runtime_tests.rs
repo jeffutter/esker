@@ -85,6 +85,8 @@ row!(web_animation, "rt-waapi", 4);
 row!(shadow_dom_css_animation, "rt-shadow-dom", 4);
 row!(smil_set_current_time, "rt-smil", 4);
 row!(canvas_drawn_from_seek, "rt-canvas", 4);
+row!(rich_canvas_drawn_from_seek, "canvas-rich", 4);
+row!(rich_webgl_drawn_from_seek, "webgl-rich", 4);
 // Negative control: the animation has a scroll timeline, so the runtime must skip it
 // without throwing, and the scene's own seek moves the scroll position instead.
 row!(
