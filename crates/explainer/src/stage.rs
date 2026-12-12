@@ -1,0 +1,277 @@
+//! Stage: a pinned headless browser showing one scene, captured one frame at a time.
+//!
+//! Everything about the browser (flags, CDP, the local scene server, readiness
+//! polling and the double capture) is hidden here. The scene page must define
+//! `window.__seek(ms)`, a pure function that puts the page in the state for
+//! that time. Callers see `Stage::launch`, `Stage::frame` and `Stage::close`.
+
+use base64::Engine;
+use chromiumoxide::browser::{Browser, BrowserConfig};
+use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
+use chromiumoxide::cdp::browser_protocol::page::{
+    CaptureScreenshotFormat, CaptureScreenshotParams,
+};
+use chromiumoxide::page::Page;
+use futures::StreamExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tokio::task::JoinHandle;
+
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
+const READY_POLL: Duration = Duration::from_millis(50);
+
+#[derive(Debug, thiserror::Error)]
+pub enum StageError {
+    #[error("scene server: {0}")]
+    Server(#[from] std::io::Error),
+    #[error("browser: {0}")]
+    Browser(String),
+    #[error("scene did not define window.__seek within {0:?}")]
+    NotReady(Duration),
+    #[error("screenshot data was not valid base64: {0}")]
+    Decode(#[from] base64::DecodeError),
+}
+
+fn browser_err(e: impl std::fmt::Display) -> StageError {
+    StageError::Browser(e.to_string())
+}
+
+pub struct Stage {
+    browser: Browser,
+    page: Page,
+    handler: JoinHandle<()>,
+    server: JoinHandle<()>,
+    shot: CaptureScreenshotParams,
+    // Held so the profile directory outlives the browser process.
+    _profile: tempfile::TempDir,
+}
+
+impl Stage {
+    /// Serve `scene_dir`, launch the browser at `width` x `height` and wait
+    /// until the scene's `__seek` exists.
+    pub async fn launch(
+        browser_path: &Path,
+        scene_dir: &Path,
+        (width, height): (u32, u32),
+    ) -> Result<Stage, StageError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/index.html", listener.local_addr()?);
+        let app =
+            axum::Router::new().fallback_service(tower_http::services::ServeDir::new(scene_dir));
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let profile = tempfile::tempdir()?;
+        // chromiumoxide prepends "--" to each arg itself.
+        let config = BrowserConfig::builder()
+            .chrome_executable(browser_path)
+            .arg("disable-partial-raster")
+            .arg("hide-scrollbars")
+            .window_size(width, height)
+            .viewport(None)
+            .user_data_dir(profile.path())
+            .build()
+            .map_err(StageError::Browser)?;
+        let (browser, mut events) = Browser::launch(config).await.map_err(browser_err)?;
+        let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
+
+        let page = browser.new_page("about:blank").await.map_err(browser_err)?;
+        page.execute(SetDeviceMetricsOverrideParams::new(
+            width as i64,
+            height as i64,
+            1.0,
+            false,
+        ))
+        .await
+        .map_err(browser_err)?;
+        page.goto(url.as_str()).await.map_err(browser_err)?;
+
+        let deadline = Instant::now() + READY_TIMEOUT;
+        loop {
+            let ready = page
+                .evaluate("typeof window.__seek === 'function'")
+                .await
+                .map_err(browser_err)?
+                .into_value::<bool>()
+                .map_err(browser_err)?;
+            if ready {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(StageError::NotReady(READY_TIMEOUT));
+            }
+            tokio::time::sleep(READY_POLL).await;
+        }
+
+        let shot = CaptureScreenshotParams::builder()
+            .format(CaptureScreenshotFormat::Png)
+            .optimize_for_speed(true)
+            .build();
+        Ok(Stage {
+            browser,
+            page,
+            handler,
+            server,
+            shot,
+            _profile: profile,
+        })
+    }
+
+    /// PNG bytes of frame `i` at `fps`. The time is computed from the integer
+    /// index so no rounding error accumulates. The first capture warms the
+    /// compositor after the seek; the second is the one returned.
+    pub async fn frame(&self, i: u32, fps: u32) -> Result<Vec<u8>, StageError> {
+        let ms = i as f64 * 1000.0 / fps as f64;
+        self.page
+            .evaluate(format!("__seek({ms})"))
+            .await
+            .map_err(browser_err)?;
+        self.page
+            .execute(self.shot.clone())
+            .await
+            .map_err(browser_err)?;
+        let r = self
+            .page
+            .execute(self.shot.clone())
+            .await
+            .map_err(browser_err)?;
+        let data: &[u8] = r.result.data.as_ref();
+        Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+    }
+
+    pub async fn close(mut self) -> Result<(), StageError> {
+        self.browser.close().await.map_err(browser_err)?;
+        self.browser.wait().await.map_err(browser_err)?;
+        Ok(())
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.handler.abort();
+        self.server.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::path::PathBuf;
+
+    const FPS: u32 = 30;
+    const N: u32 = 12;
+
+    fn browser() -> Option<PathBuf> {
+        match std::env::var_os("EXPLAINER_BROWSER") {
+            Some(p) => Some(PathBuf::from(p)),
+            None => {
+                eprintln!("EXPLAINER_BROWSER not set: skipping stage browser test");
+                None
+            }
+        }
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stage-scene")
+    }
+
+    async fn stage(path: &Path) -> Stage {
+        Stage::launch(path, &fixture(), (640, 360)).await.unwrap()
+    }
+
+    async fn hash(stage: &Stage, i: u32) -> String {
+        let png = stage.frame(i, FPS).await.unwrap();
+        format!("{:x}", Sha256::digest(&png))
+    }
+
+    #[tokio::test]
+    async fn reruns_and_shuffled_order_give_identical_frames() {
+        let Some(path) = browser() else { return };
+        let a = stage(&path).await;
+        let mut first = Vec::new();
+        for i in 0..N {
+            first.push(hash(&a, i).await);
+        }
+        a.close().await.unwrap();
+
+        // Fresh browser, frames in a fixed shuffled order.
+        let b = stage(&path).await;
+        let order = [7, 0, 11, 3, 3, 9, 1, 10, 5, 2, 8, 6, 4];
+        for i in order {
+            assert_eq!(hash(&b, i).await, first[i as usize], "frame {i}");
+        }
+        b.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn different_times_give_different_frames() {
+        let Some(path) = browser() else { return };
+        let s = stage(&path).await;
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..N {
+            assert!(
+                seen.insert(hash(&s, i).await),
+                "frame {i} repeated an earlier frame"
+            );
+        }
+        s.close().await.unwrap();
+    }
+
+    /// Per-phase timing for the 1-process speed gap. Run with
+    /// `EXPLAINER_BROWSER=... cargo test --release stage_profile -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn stage_profile() {
+        let Some(path) = browser() else { return };
+        // EXPLAINER_PROFILE_SCENE: dir with index.html rendered at 1920x1080.
+        let s = match std::env::var_os("EXPLAINER_PROFILE_SCENE") {
+            Some(dir) => Stage::launch(&path, Path::new(&dir), (1920, 1080))
+                .await
+                .unwrap(),
+            None => stage(&path).await,
+        };
+        let n = 300u32;
+        let (mut seek, mut s1, mut s2, mut dec, mut sha) = (
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        let t0 = Instant::now();
+        for i in 0..n {
+            let ms = i as f64 * 1000.0 / 60.0;
+            let t = Instant::now();
+            s.page.evaluate(format!("__seek({ms})")).await.unwrap();
+            seek += t.elapsed();
+            let t = Instant::now();
+            s.page.execute(s.shot.clone()).await.unwrap();
+            s1 += t.elapsed();
+            let t = Instant::now();
+            let r = s.page.execute(s.shot.clone()).await.unwrap();
+            s2 += t.elapsed();
+            let t = Instant::now();
+            let data: &[u8] = r.result.data.as_ref();
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap();
+            dec += t.elapsed();
+            let t = Instant::now();
+            let _ = Sha256::digest(&png);
+            sha += t.elapsed();
+        }
+        let per = |d: Duration| d.as_secs_f64() * 1000.0 / n as f64;
+        eprintln!(
+            "{n} frames {:.1} fps | ms/frame seek {:.2} shot1 {:.2} shot2 {:.2} b64 {:.3} sha {:.3}",
+            n as f64 / t0.elapsed().as_secs_f64(),
+            per(seek),
+            per(s1),
+            per(s2),
+            per(dec),
+            per(sha)
+        );
+        s.close().await.unwrap();
+    }
+}

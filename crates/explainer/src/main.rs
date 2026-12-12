@@ -1,4 +1,6 @@
 mod doctor;
+#[allow(dead_code)]
+mod stage;
 
 use clap::{Parser, Subcommand};
 use std::process::ExitCode as ProcessExitCode;

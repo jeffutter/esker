@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;width:640px;height:360px;overflow:hidden;background:linear-gradient(135deg,#102030,#401850);color:#fff;font-family:Helvetica,Arial,sans-serif}
+h1{position:absolute;left:30px;top:20px;font-size:36px;margin:0;animation:in 2s ease-out both}
+@keyframes in{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:none}}
+.box{position:absolute;left:30px;top:90px;width:180px;height:90px;border-radius:14px;background:#3b82f6;animation:slide 3s linear both}
+@keyframes slide{from{transform:translateX(-40px);opacity:0}to{transform:translateX(300px);opacity:1}}
+svg{position:absolute;left:30px;top:200px} path{stroke:#6ee7ff;stroke-width:5;fill:none;stroke-dasharray:1000;animation:draw 4s linear both}
+@keyframes draw{from{stroke-dashoffset:1000}to{stroke-dashoffset:0}}
+canvas{position:absolute;left:400px;top:190px}
+</style>
+<h1>Stage fixture</h1><div class="box"></div>
+<svg width="340" height="140"><path d="M0 120 C80 0 160 140 230 60 S300 20 336 100"/></svg>
+<canvas id="c" width="200" height="150"></canvas>
+<script>
+const c=document.getElementById('c').getContext('2d');
+// Called by the stage with a time in milliseconds; must be a pure function of ms.
+window.__seek=ms=>{
+  for(const a of document.getAnimations()){a.pause();a.currentTime=ms}
+  c.clearRect(0,0,200,150);
+  for(let i=0;i<8;i++){const h=20+100*Math.abs(Math.sin(ms/700+i/2));c.fillStyle=`hsl(${i*40},80%,60%)`;c.fillRect(i*25,150-h,20,h)}
+  c.fillStyle='#fff';c.font='16px Helvetica';c.fillText('t = '+Math.round(ms)+' ms',6,18);
+};
+</script>
