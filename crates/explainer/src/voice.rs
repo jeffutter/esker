@@ -15,6 +15,9 @@
 //!   contents.
 //!
 //! Providers are one enum, `Provider`, with one `call`, so another kind is one more variant.
+//! Kinds: `command`, `file`, `openai-speech` (POST /v1/audio/speech) and `audiocpp-align`
+//! (POST /v1/audio/alignments). The HTTP kinds name a key by `api_key_env` and read its value
+//! only when calling, so it is in neither the voice hash nor an error message.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -185,6 +188,100 @@ enum Provider {
     Command { run: Vec<String>, settings: Value },
     /// Recordings the author supplies.
     File { dir: PathBuf },
+    /// `POST {base_url}/v1/audio/speech`; `body` is the JSON sent minus `input`.
+    OpenAiSpeech {
+        base_url: String,
+        body: serde_json::Map<String, Value>,
+        api_key_env: Option<String>,
+    },
+    /// `POST {base_url}/v1/audio/alignments` with a multipart form.
+    AudioCppAlign {
+        base_url: String,
+        model: String,
+        language: String,
+        api_key_env: Option<String>,
+    },
+}
+
+fn http_fields(t: &toml::Table) -> Result<(String, String, Option<String>), String> {
+    let get = |k: &str| match t.get(k) {
+        None => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(|s| Some(s.to_string()))
+            .ok_or(format!("{k} must be a string")),
+    };
+    let base_url = get("base_url")?.ok_or("needs base_url")?;
+    let model = get("model")?.ok_or("needs model")?;
+    Ok((
+        base_url.trim_end_matches('/').to_string(),
+        model,
+        get("api_key_env")?,
+    ))
+}
+
+fn http_client() -> Result<reqwest::blocking::Client, VoiceError> {
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| VoiceError {
+            exit: Exit::Environment,
+            message: format!("cannot build an HTTP client: {e}"),
+        })
+}
+
+/// Sends `req` (with the bearer key when `api_key_env` names one) and returns the body of a 2xx
+/// reply. Failures name the URL, and for a bad status the first 200 characters of the body.
+fn http_send(
+    req: reqwest::blocking::RequestBuilder,
+    url: &str,
+    api_key_env: &Option<String>,
+) -> Result<Vec<u8>, VoiceError> {
+    let env_err = |message: String| VoiceError {
+        exit: Exit::Environment,
+        message,
+    };
+    let req = match api_key_env {
+        Some(name) => {
+            let key = std::env::var(name)
+                .map_err(|_| env_err(format!("{url}: environment variable {name} is not set")))?;
+            req.bearer_auth(key)
+        }
+        None => req,
+    };
+    let resp = req
+        .send()
+        .map_err(|e| env_err(format!("{url}: request failed: {}", e.without_url())))?;
+    let status = resp.status();
+    let body = resp.bytes().map_err(|e| {
+        env_err(format!(
+            "{url}: reading the reply failed: {}",
+            e.without_url()
+        ))
+    })?;
+    if !status.is_success() {
+        let text = String::from_utf8_lossy(&body);
+        let head: String = text.chars().take(200).collect();
+        return fail(Exit::Environment, format!("{url}: HTTP {status}: {head}"));
+    }
+    Ok(body.to_vec())
+}
+
+/// The aligner's reply: word times in seconds. The field names follow the Qwen3 aligner's own
+/// output (`text`, `start_time`, `end_time`) and the plain `word`, `start`, `end` of the probe.
+#[derive(Deserialize)]
+struct AlignReply {
+    words: Vec<AlignWord>,
+}
+
+#[derive(Deserialize)]
+struct AlignWord {
+    #[serde(alias = "text")]
+    word: String,
+    #[serde(alias = "start_time")]
+    start: f64,
+    #[serde(alias = "end_time")]
+    end: f64,
 }
 
 impl Provider {
@@ -220,8 +317,37 @@ impl Provider {
                     dir: project_dir.join(dir),
                 })
             }
+            "openai-speech" => {
+                let (base_url, _, api_key_env) = http_fields(t)?;
+                let mut body: serde_json::Map<String, Value> = canonical(t)
+                    .as_object()
+                    .cloned()
+                    .expect("a table is an object");
+                for k in ["kind", "base_url", "api_key_env"] {
+                    body.remove(k);
+                }
+                body.entry("response_format").or_insert(json!("wav"));
+                Ok(Provider::OpenAiSpeech {
+                    base_url,
+                    body,
+                    api_key_env,
+                })
+            }
+            "audiocpp-align" => {
+                let (base_url, model, api_key_env) = http_fields(t)?;
+                let language = match t.get("language") {
+                    None => "en".to_string(),
+                    Some(v) => v.as_str().ok_or("language must be a string")?.to_string(),
+                };
+                Ok(Provider::AudioCppAlign {
+                    base_url,
+                    model,
+                    language,
+                    api_key_env,
+                })
+            }
             other => Err(format!(
-                "unsupported kind \"{other}\" (supported: command, file)"
+                "unsupported kind \"{other}\" (supported: command, file, openai-speech, audiocpp-align)"
             )),
         }
     }
@@ -245,6 +371,82 @@ impl Provider {
                     );
                 }
                 Ok(Response { audio, words: None })
+            }
+            Provider::OpenAiSpeech {
+                base_url,
+                body,
+                api_key_env,
+            } => {
+                if req.role == Role::Align {
+                    return fail(Exit::Usage, "kind \"openai-speech\" is a speech provider");
+                }
+                let url = format!("{base_url}/v1/audio/speech");
+                let mut payload = body.clone();
+                payload.insert("input".into(), json!(req.text));
+                let reply = http_send(http_client()?.post(&url).json(&payload), &url, api_key_env)?;
+                std::fs::write(req.out, reply).map_err(|e| io_err(req.out, e))?;
+                if let Err(m) = wav_info(req.out) {
+                    return fail(
+                        Exit::Environment,
+                        format!(
+                            "{url}: the reply is not a WAV file (set response_format = \"wav\"): {m}"
+                        ),
+                    );
+                }
+                Ok(Response {
+                    audio: req.out.to_path_buf(),
+                    words: None,
+                })
+            }
+            Provider::AudioCppAlign {
+                base_url,
+                model,
+                language,
+                api_key_env,
+            } => {
+                let Some(audio) = req.audio else {
+                    return fail(Exit::Usage, "kind \"audiocpp-align\" needs audio to align");
+                };
+                let url = format!("{base_url}/v1/audio/alignments");
+                let bytes = std::fs::read(audio).map_err(|e| io_err(audio, e))?;
+                let form = reqwest::blocking::multipart::Form::new()
+                    .part(
+                        "file",
+                        reqwest::blocking::multipart::Part::bytes(bytes)
+                            .file_name("audio.wav")
+                            .mime_str("audio/wav")
+                            .expect("a valid mime type"),
+                    )
+                    .text("model", model.clone())
+                    .text("text", req.text.to_string())
+                    .text("language", language.clone());
+                let reply =
+                    http_send(http_client()?.post(&url).multipart(form), &url, api_key_env)?;
+                let parsed: AlignReply = serde_json::from_slice(&reply).map_err(|e| {
+                    let text = String::from_utf8_lossy(&reply);
+                    VoiceError {
+                        exit: Exit::Environment,
+                        message: format!(
+                            "{url}: unexpected reply ({e}): {}",
+                            text.chars().take(200).collect::<String>()
+                        ),
+                    }
+                })?;
+                let ms = |s: f64| (s * 1000.0).round().max(0.0) as Ms;
+                Ok(Response {
+                    audio: audio.to_path_buf(),
+                    words: Some(
+                        parsed
+                            .words
+                            .into_iter()
+                            .map(|w| TakeWord {
+                                word: w.word,
+                                start_ms: ms(w.start),
+                                end_ms: ms(w.end),
+                            })
+                            .collect(),
+                    ),
+                })
             }
             Provider::Command { run, settings } => {
                 let request = json!({

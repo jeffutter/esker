@@ -13,6 +13,8 @@ mod stage;
 mod strip;
 mod voice;
 #[cfg(test)]
+mod voice_http_tests;
+#[cfg(test)]
 mod voice_tests;
 
 use clap::{Parser, Subcommand};
