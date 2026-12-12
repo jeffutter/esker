@@ -273,6 +273,39 @@ async fn rich_canvas_and_webgl_scenes_at_1080p_have_zero_differing_frames() {
     check_zero_differing_frames(&rich_fixtures().join("rich-1080p.toml")).await;
 }
 
+/// A video element seeked in an async hook, composited with a CSS bar and an SVG caption.
+/// 4 s at 10 fps is 40 frames, two GOPs of `-g 20`, so seeks land between keyframes. The
+/// webm is generated here so no binary is committed.
+#[tokio::test]
+async fn video_element_scene_has_zero_differing_frames() {
+    if env().is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let scene = tmp.path().join("video-rich");
+    std::fs::create_dir(&scene).unwrap();
+    for f in ["index.html", "scene.ts"] {
+        std::fs::copy(rich_fixtures().join("video-rich").join(f), scene.join(f)).unwrap();
+    }
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=320x180:rate=10:duration=5")
+        .args(["-c:v", "libvpx-vp9", "-g", "20"])
+        .arg(scene.join("a.webm"))
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        eprintln!("ffmpeg cannot encode vp9: skipping video render test");
+        return;
+    }
+    let timing = tmp.path().join("video.toml");
+    std::fs::write(
+        &timing,
+        "schema = 1\nsize = [320, 180]\nfps = 10\n\n[[scene]]\ndir = \"video-rich\"\nduration_ms = 4000\n",
+    )
+    .unwrap();
+    check_zero_differing_frames(&timing).await;
+}
+
 fn probe(ffprobe_args: &[&str], file: &Path) -> String {
     let out = Command::new("ffprobe")
         .args(["-v", "error"])
