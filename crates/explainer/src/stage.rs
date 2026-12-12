@@ -28,12 +28,54 @@ pub enum StageError {
     Browser(String),
     #[error("scene did not define window.__seek within {0:?}")]
     NotReady(Duration),
+    #[error("scene failed to load: {0}")]
+    Scene(String),
     #[error("screenshot data was not valid base64: {0}")]
     Decode(#[from] base64::DecodeError),
 }
 
 fn browser_err(e: impl std::fmt::Display) -> StageError {
     StageError::Browser(e.to_string())
+}
+
+/// The runtime that pages load as `/__runtime.js`; it owns `window.__seek`.
+const RUNTIME_JS: &str = include_str!("runtime.js");
+
+/// Serves `/__runtime.js`, TypeScript files with their types stripped, and
+/// every other file from `scene_dir` unchanged.
+fn scene_server(scene_dir: &Path) -> axum::Router {
+    use axum::http::{StatusCode, Uri, header};
+    use axum::response::IntoResponse;
+    use tower::ServiceExt;
+
+    const JS: (header::HeaderName, &str) = (header::CONTENT_TYPE, "text/javascript");
+    let dir = scene_dir.to_path_buf();
+    let files = tower_http::services::ServeDir::new(scene_dir);
+    axum::Router::new().fallback(move |uri: Uri, req: axum::extract::Request| {
+        let dir = dir.clone();
+        let files = files.clone();
+        async move {
+            let path = uri.path();
+            if path == "/__runtime.js" {
+                return ([JS], RUNTIME_JS).into_response();
+            }
+            let rel = path.trim_start_matches('/');
+            let safe = !rel.split('/').any(|c| c == ".." || c.is_empty());
+            if rel.ends_with(".ts") && safe {
+                let file = dir.join(rel);
+                return match tokio::fs::read_to_string(&file).await {
+                    Err(_) => StatusCode::NOT_FOUND.into_response(),
+                    Ok(src) => match crate::strip::strip_types(&src, rel) {
+                        Ok(js) => ([JS], js).into_response(),
+                        Err(e) => {
+                            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+                        }
+                    },
+                };
+            }
+            files.oneshot(req).await.into_response()
+        }
+    })
 }
 
 pub struct Stage {
@@ -56,8 +98,7 @@ impl Stage {
     ) -> Result<Stage, StageError> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/index.html", listener.local_addr()?);
-        let app =
-            axum::Router::new().fallback_service(tower_http::services::ServeDir::new(scene_dir));
+        let app = scene_server(scene_dir);
         let server = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
@@ -97,6 +138,15 @@ impl Stage {
                 .map_err(browser_err)?;
             if ready {
                 break;
+            }
+            let failure = page
+                .evaluate("window.__sceneError || ''")
+                .await
+                .map_err(browser_err)?
+                .into_value::<String>()
+                .map_err(browser_err)?;
+            if !failure.is_empty() {
+                return Err(StageError::Scene(failure));
             }
             if Instant::now() >= deadline {
                 return Err(StageError::NotReady(READY_TIMEOUT));

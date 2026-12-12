@@ -19,6 +19,14 @@ axum = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
 thiserror = "2"
 tempfile = "3"
+oxc_allocator = "0.162.0"
+oxc_parser = "0.162.0"
+oxc_span = "0.162.0"
+oxc_semantic = "0.162.0"
+oxc_transformer = "0.162.0"
+oxc_codegen = "0.162.0"
+oxc_diagnostics = "0.162.0"
+tower = "0.5"
 
 [dev-dependencies]
 sha2 = "0.10"

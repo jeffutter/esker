@@ -1,6 +1,9 @@
 mod doctor;
+#[cfg(test)]
+mod runtime_tests;
 #[allow(dead_code)]
 mod stage;
+mod strip;
 
 use clap::{Parser, Subcommand};
 use std::process::ExitCode as ProcessExitCode;

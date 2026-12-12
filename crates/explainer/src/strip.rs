@@ -1,0 +1,173 @@
+//! In-process TypeScript type stripping.
+//!
+//! `strip_types` turns a TypeScript module into JavaScript the browser can run,
+//! and hides every oxc allocator and option behind one function. Only types are
+//! removed: no syntax is lowered, ES module syntax is kept, and nothing is
+//! minified.
+//!
+//! Decision on runtime-emitting TypeScript: `enum` and `namespace` are
+//! supported, because the oxc transformer lowers them to plain JavaScript that
+//! depends only on the source. `import type` and `export type` are dropped.
+//! Syntax errors and semantic errors (for example a duplicate declaration) are
+//! rejected with a `StripError` that carries the rendered diagnostic, with line
+//! and column.
+
+use oxc_allocator::Allocator;
+use oxc_codegen::Codegen;
+use oxc_parser::Parser;
+use oxc_semantic::SemanticBuilder;
+use oxc_span::SourceType;
+use oxc_transformer::{TransformOptions, Transformer};
+use std::path::Path;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StripError {
+    #[error("{filename}: unsupported file name for a TypeScript module")]
+    SourceType { filename: String },
+    #[error("{filename}: {stage} error\n{details}")]
+    Diagnostics {
+        filename: String,
+        stage: &'static str,
+        details: String,
+    },
+}
+
+/// Strip the types from TypeScript `source`. `filename` selects the dialect by
+/// extension (`.ts`, `.mts`, `.tsx`) and appears in error messages.
+pub fn strip_types(source: &str, filename: &str) -> Result<String, StripError> {
+    let path = Path::new(filename);
+    let source_type = SourceType::from_path(path)
+        .ok()
+        .filter(|t| t.is_typescript())
+        .ok_or_else(|| StripError::SourceType {
+            filename: filename.to_string(),
+        })?
+        .with_module(true);
+
+    let fail = |stage: &'static str, diagnostics: Vec<_>| -> StripError {
+        let details = diagnostics
+            .into_iter()
+            .map(|d: oxc_diagnostics::OxcDiagnostic| {
+                // The rendered snippet has no file name, so lead with `file:line:col`.
+                let at = d.labels.first().map(|l| {
+                    let before = &source[..(l.offset() as usize).min(source.len())];
+                    let line = before.matches('\n').count() + 1;
+                    let col = before.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
+                    format!("{filename}:{line}:{col}")
+                });
+                let text = d.render_with_source_code(source);
+                match at {
+                    Some(at) => format!("{at}\n{text}"),
+                    None => text,
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        StripError::Diagnostics {
+            filename: filename.to_string(),
+            stage,
+            details,
+        }
+    };
+
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Err(fail("parse", parsed.diagnostics.into_iter().collect()));
+    }
+    let mut program = parsed.program;
+
+    let semantic = SemanticBuilder::new()
+        .with_excess_capacity(2.0)
+        .with_enum_eval(true)
+        .build(&program);
+    if !semantic.diagnostics.is_empty() {
+        return Err(fail("semantic", semantic.diagnostics.into_iter().collect()));
+    }
+    let scoping = semantic.semantic.into_scoping();
+
+    let transformed = Transformer::new(&allocator, path, &TransformOptions::default())
+        .build_with_scoping(scoping, &mut program);
+    if !transformed.diagnostics.is_empty() {
+        return Err(fail(
+            "transform",
+            transformed.diagnostics.into_iter().collect(),
+        ));
+    }
+
+    Ok(Codegen::new().build(&program).code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strip(src: &str) -> String {
+        strip_types(src, "scene.ts").unwrap()
+    }
+
+    #[test]
+    fn removes_annotations_and_interfaces() {
+        let out = strip(
+            "interface Pt { x: number }\nexport function f(p: Pt, n: number = 1): number { return p.x + n; }\n",
+        );
+        assert!(!out.contains("interface"), "{out}");
+        assert!(!out.contains(": number"), "{out}");
+        assert!(out.contains("export function f(p, n = 1)"), "{out}");
+    }
+
+    #[test]
+    fn removes_as_and_satisfies() {
+        let out = strip(
+            "const a = (document.body as HTMLElement);\nconst b = { k: 1 } satisfies Record<string, number>;\n",
+        );
+        assert!(!out.contains(" as "), "{out}");
+        assert!(!out.contains("satisfies"), "{out}");
+        assert!(out.contains("document.body"), "{out}");
+    }
+
+    #[test]
+    fn drops_type_only_imports_and_keeps_value_imports() {
+        let out = strip(
+            "import type { A } from './a';\nimport { b } from './b.js';\nexport const c = b;\n",
+        );
+        assert!(!out.contains("./a"), "{out}");
+        assert!(out.contains("import { b } from \"./b.js\""), "{out}");
+    }
+
+    #[test]
+    fn keeps_esm_and_does_not_lower_syntax() {
+        let out = strip(
+            "export default { mount(root: ShadowRoot) { const x = root?.host ?? null; } };\n",
+        );
+        assert!(out.contains("export default"), "{out}");
+        assert!(out.contains("?.") && out.contains("??"), "{out}");
+    }
+
+    #[test]
+    fn enums_are_supported_and_emit_javascript() {
+        let out = strip("enum Mode { A, B = 5 }\nexport const m = Mode.B;\n");
+        assert!(!out.contains("enum Mode"), "{out}");
+        assert!(out.contains("Mode"), "{out}");
+    }
+
+    #[test]
+    fn syntax_error_reports_location() {
+        let err = strip_types("const x: = 1;\n", "bad.ts").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("bad.ts"), "{msg}");
+        assert!(msg.contains("parse error"), "{msg}");
+        assert!(
+            msg.contains("bad.ts:1:10"),
+            "line and column missing: {msg}"
+        );
+    }
+
+    #[test]
+    fn javascript_file_name_is_rejected() {
+        assert!(matches!(
+            strip_types("export {}", "scene.js"),
+            Err(StripError::SourceType { .. })
+        ));
+    }
+}
