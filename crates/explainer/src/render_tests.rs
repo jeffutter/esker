@@ -1,0 +1,368 @@
+//! Tests for `render`. The first group needs no browser. The second renders the
+//! committed fixtures under tests/fixtures/render-basic and is skipped with a
+//! message when EXPLAINER_BROWSER or ffmpeg is missing.
+
+use crate::doctor;
+use crate::render::{
+    Chunk, DEFAULT_CHUNK_FRAMES, Options, Output, Reorder, Timing, chunks, render, shuffle,
+};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render-basic")
+}
+
+/// A temp dir holding `index.html` scene directories a, b, ... for parse tests.
+fn scene_dirs(names: &[&str]) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    for n in names {
+        std::fs::create_dir(tmp.path().join(n)).unwrap();
+        std::fs::write(tmp.path().join(n).join("index.html"), "<html>").unwrap();
+    }
+    tmp
+}
+
+fn parse(text: &str, base: &Path) -> Result<Timing, String> {
+    Timing::parse(text, base)
+}
+
+const HEAD: &str = "schema = 1\nsize = [640, 360]\nfps = 30\n";
+
+#[test]
+fn timing_frame_counts_round_and_scenes_concatenate() {
+    let tmp = scene_dirs(&["a", "b"]);
+    let t = parse(
+        &format!(
+            "{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 1000\n[[scene]]\ndir = \"b\"\nduration_ms = 50\n"
+        ),
+        tmp.path(),
+    )
+    .unwrap();
+    assert_eq!(t.size, (640, 360));
+    // 50 ms at 30 fps is 1.5 frames, which rounds up to 2.
+    assert_eq!(
+        t.scenes.iter().map(|s| s.frames).collect::<Vec<_>>(),
+        [30, 2]
+    );
+    assert_eq!(t.total_frames(), 32);
+    let plan = t.plan_frames();
+    assert_eq!(plan.len(), 32);
+    assert_eq!(plan[0], (0, 0));
+    assert_eq!(plan[29], (0, 29));
+    assert_eq!(plan[30], (1, 0));
+    assert_eq!(plan[31], (1, 1));
+}
+
+#[test]
+fn timing_validation_rejects_bad_files() {
+    let tmp = scene_dirs(&["a"]);
+    let scene = "[[scene]]\ndir = \"a\"\nduration_ms = 1000\n";
+    let cases: [(&str, String); 9] = [
+        (
+            "schema",
+            format!("schema = 2\nsize = [1, 1]\nfps = 30\n{scene}"),
+        ),
+        (
+            "fps",
+            format!("schema = 1\nsize = [1, 1]\nfps = 0\n{scene}"),
+        ),
+        (
+            "fps",
+            format!("schema = 1\nsize = [1, 1]\nfps = 241\n{scene}"),
+        ),
+        (
+            "size",
+            format!("schema = 1\nsize = [0, 360]\nfps = 30\n{scene}"),
+        ),
+        (
+            "size",
+            format!("schema = 1\nsize = [9000, 360]\nfps = 30\n{scene}"),
+        ),
+        ("scene", HEAD.to_string()),
+        (
+            "0 frames",
+            format!("{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 0\n"),
+        ),
+        (
+            "no index.html",
+            format!("{HEAD}[[scene]]\ndir = \"missing\"\nduration_ms = 1000\n"),
+        ),
+        ("unknown field", format!("{HEAD}colour = 1\n{scene}")),
+    ];
+    for (needle, text) in cases {
+        let err = parse(&text, tmp.path()).unwrap_err();
+        assert!(err.contains(needle), "expected {needle:?} in {err:?}");
+    }
+}
+
+#[test]
+fn chunks_cover_every_frame_once_and_never_cross_scenes() {
+    let tmp = scene_dirs(&["a", "b"]);
+    let t = parse(
+        &format!(
+            "{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 2000\n[[scene]]\ndir = \"b\"\nduration_ms = 1000\n"
+        ),
+        tmp.path(),
+    )
+    .unwrap();
+    let cs = chunks(&t, 25);
+    assert_eq!(
+        cs,
+        [
+            Chunk {
+                start: 0,
+                scene: 0,
+                local: 0,
+                len: 25
+            },
+            Chunk {
+                start: 25,
+                scene: 0,
+                local: 25,
+                len: 25
+            },
+            Chunk {
+                start: 50,
+                scene: 0,
+                local: 50,
+                len: 10
+            },
+            Chunk {
+                start: 60,
+                scene: 1,
+                local: 0,
+                len: 25
+            },
+            Chunk {
+                start: 85,
+                scene: 1,
+                local: 25,
+                len: 5
+            },
+        ]
+    );
+    let mut covered: Vec<usize> = cs
+        .iter()
+        .flat_map(|c| c.start..c.start + c.len as usize)
+        .collect();
+    covered.sort();
+    assert_eq!(covered, (0..t.total_frames()).collect::<Vec<_>>());
+    assert_eq!(chunks(&t, DEFAULT_CHUNK_FRAMES).len(), 2 + 1);
+}
+
+#[test]
+fn reorder_releases_frames_in_index_order() {
+    let mut r = Reorder::new();
+    assert!(r.push(2, vec![2]).is_empty());
+    assert!(r.push(1, vec![1]).is_empty());
+    let first = r.push(0, vec![0]);
+    assert_eq!(first, [(0, vec![0]), (1, vec![1]), (2, vec![2])]);
+    assert!(r.push(4, vec![4]).is_empty());
+    assert_eq!(r.push(3, vec![3]), [(3, vec![3]), (4, vec![4])]);
+    assert_eq!(r.next, 5);
+}
+
+#[test]
+fn shuffle_is_a_seeded_permutation() {
+    let base: Vec<u32> = (0..50).collect();
+    let mut a = base.clone();
+    let mut b = base.clone();
+    let mut c = base.clone();
+    shuffle(&mut a, 7);
+    shuffle(&mut b, 7);
+    shuffle(&mut c, 8);
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    assert_ne!(a, base);
+    a.sort();
+    assert_eq!(a, base);
+}
+
+// ---- browser tests ----
+
+struct Env {
+    browser: PathBuf,
+    ffmpeg: PathBuf,
+}
+
+fn env() -> Option<Env> {
+    let browser = doctor::browser_path();
+    let ffmpeg = doctor::find_on_path("ffmpeg");
+    match (browser, ffmpeg) {
+        (Some(browser), Some(ffmpeg)) => Some(Env { browser, ffmpeg }),
+        _ => {
+            eprintln!("EXPLAINER_BROWSER or ffmpeg missing: skipping render browser test");
+            None
+        }
+    }
+}
+
+fn options(env: &Env, workers: usize, output: Output, seed: Option<u64>, chunk: u32) -> Options {
+    Options {
+        browser: env.browser.clone(),
+        ffmpeg: env.ffmpeg.clone(),
+        workers,
+        output,
+        shuffle_seed: seed,
+        chunk_frames: chunk,
+    }
+}
+
+/// Render PNGs and return the sha256 of every frame, in index order.
+async fn frame_hashes(env: &Env, timing: &Path, workers: usize, seed: Option<u64>) -> Vec<String> {
+    let out = tempfile::tempdir().unwrap();
+    let opts = options(env, workers, Output::Frames(out.path().into()), seed, 4);
+    let t = Timing::load(timing).unwrap();
+    let total = t.total_frames();
+    let summary = render(t, &opts).await.unwrap();
+    assert_eq!(summary.frames, total);
+    (0..total)
+        .map(|i| {
+            let png = std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap();
+            format!("{:x}", Sha256::digest(png))
+        })
+        .collect()
+}
+
+async fn check_zero_differing_frames(timing: &Path) {
+    let Some(env) = env() else { return };
+    let reference = frame_hashes(&env, timing, 1, None).await;
+    let distinct: std::collections::HashSet<_> = reference.iter().collect();
+    assert_eq!(distinct.len(), reference.len(), "every frame should differ");
+    let runs: [(&str, usize, Option<u64>); 5] = [
+        ("4 workers", 4, None),
+        ("7 workers", 7, None),
+        ("4 workers rerun", 4, None),
+        ("4 workers shuffled 1", 4, Some(1)),
+        ("4 workers shuffled 2", 4, Some(2)),
+    ];
+    for (name, workers, seed) in runs {
+        let got = frame_hashes(&env, timing, workers, seed).await;
+        let differing = got.iter().zip(&reference).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, 0, "{name}: {differing} differing frames");
+    }
+}
+
+#[tokio::test]
+async fn small_fixture_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&fixtures().join("small.toml")).await;
+}
+
+/// The 1080p fixture; slower, so opt in with `--ignored`.
+#[tokio::test]
+#[ignore]
+async fn fixture_1080p_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&fixtures().join("timing.toml")).await;
+}
+
+fn probe(ffprobe_args: &[&str], file: &Path) -> String {
+    let out = Command::new("ffprobe")
+        .args(["-v", "error"])
+        .args(ffprobe_args)
+        .arg(file)
+        .output()
+        .expect("ffprobe runs");
+    assert!(out.status.success(), "ffprobe failed: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// Per-frame md5s of the decoded video.
+fn framehash(ffmpeg: &Path, file: &Path) -> String {
+    let out = Command::new(ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(file)
+        .args(["-f", "framehash", "-hash", "md5", "-"])
+        .output()
+        .expect("ffmpeg runs");
+    assert!(out.status.success(), "ffmpeg decode failed: {out:?}");
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.rsplit(',').next().unwrap().trim().to_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn mp4_has_the_right_shape_and_identical_pixels_for_any_worker_count() {
+    let Some(env) = env() else { return };
+    if !Command::new("ffprobe")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("ffprobe missing: skipping mp4 smoke test");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let timing = fixtures().join("small.toml");
+    let mut hashes = Vec::new();
+    for (workers, seed) in [(1, None), (4, None), (4, Some(3))] {
+        let out = tmp.path().join(format!("w{workers}-{seed:?}.mp4"));
+        let opts = options(&env, workers, Output::Mp4(out.clone()), seed, 4);
+        let s = render(Timing::load(&timing).unwrap(), &opts).await.unwrap();
+        assert_eq!(s.frames, 30);
+
+        assert_eq!(
+            probe(
+                &[
+                    "-select_streams",
+                    "v:0",
+                    "-count_frames",
+                    "-show_entries",
+                    "stream=width,height,r_frame_rate,nb_read_frames,codec_name",
+                    "-of",
+                    "default=nw=1"
+                ],
+                &out,
+            ),
+            "codec_name=h264\nwidth=320\nheight=180\nr_frame_rate=10/1\nnb_read_frames=30"
+        );
+        hashes.push(framehash(&env.ffmpeg, &out));
+    }
+    assert_eq!(hashes[0].lines().count(), 30);
+    assert_eq!(hashes[0], hashes[1], "1 vs 4 workers");
+    assert_eq!(hashes[0], hashes[2], "1 vs 4 shuffled workers");
+}
+
+#[tokio::test]
+async fn a_failing_browser_fails_the_render_without_hanging() {
+    let Some(env) = env() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut opts = options(&env, 3, Output::Mp4(tmp.path().join("x.mp4")), None, 4);
+    opts.browser = tmp.path().join("no-such-browser");
+    let t = Timing::load(&fixtures().join("small.toml")).unwrap();
+    let r = tokio::time::timeout(std::time::Duration::from_secs(60), render(t, &opts))
+        .await
+        .expect("render must not hang");
+    let err = r.unwrap_err();
+    assert!(err.message.contains("scene"), "{err}");
+}
+
+/// 1080p throughput on the long fixture (360 frames), 4 workers, MP4 out.
+/// `cargo test --release render_throughput -- --ignored --nocapture`.
+#[tokio::test]
+#[ignore]
+async fn render_throughput() {
+    let Some(env) = env() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = options(
+        &env,
+        4,
+        Output::Mp4(tmp.path().join("long.mp4")),
+        None,
+        DEFAULT_CHUNK_FRAMES,
+    );
+    let t = Timing::load(&fixtures().join("long.toml")).unwrap();
+    let s = render(t, &opts).await.unwrap();
+    eprintln!(
+        "{} frames, {} workers, {:.1}s, {:.1} frames/s",
+        s.frames,
+        s.workers,
+        s.seconds,
+        s.frames as f64 / s.seconds
+    );
+}

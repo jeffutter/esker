@@ -1,0 +1,20 @@
+# 1080p throughput fixture: 12 s of scene-a and scene-b alternating, 30 fps (360 frames).
+schema = 1
+size = [1920, 1080]
+fps = 30
+
+[[scene]]
+dir = "scene-a"
+duration_ms = 3000
+
+[[scene]]
+dir = "scene-b"
+duration_ms = 3000
+
+[[scene]]
+dir = "scene-a"
+duration_ms = 3000
+
+[[scene]]
+dir = "scene-b"
+duration_ms = 3000

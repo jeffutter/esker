@@ -1,7 +1,7 @@
 //! Stage: a pinned headless browser showing one scene, captured one frame at a time.
 //!
 //! Everything about the browser (flags, CDP, the local scene server, readiness
-//! polling and the double capture) is hidden here. The scene page must define
+//! polling and the frame wait before each capture) is hidden here. The scene page must define
 //! `window.__seek(ms)`, a pure function that puts the page in the state for
 //! that time. Callers see `Stage::launch`, `Stage::frame` and `Stage::close`.
 
@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Resolves after the page's next animation frame.
+const NEXT_FRAME: &str = "new Promise(r => requestAnimationFrame(() => r(0)))";
+const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 const READY_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, thiserror::Error)]
@@ -30,6 +33,8 @@ pub enum StageError {
     NotReady(Duration),
     #[error("scene failed to load: {0}")]
     Scene(String),
+    #[error("the page produced no animation frame within {0:?}")]
+    FrameTimeout(Duration),
     #[error("screenshot data was not valid base64: {0}")]
     Decode(#[from] base64::DecodeError),
 }
@@ -78,11 +83,21 @@ fn scene_server(scene_dir: &Path) -> axum::Router {
     })
 }
 
+/// A spawned task that is aborted when dropped, so a failed `launch` (or a
+/// dropped `Stage`) leaves no server or event-handler task behind.
+struct Task(JoinHandle<()>);
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub struct Stage {
     browser: Browser,
     page: Page,
-    handler: JoinHandle<()>,
-    server: JoinHandle<()>,
+    _handler: Task,
+    _server: Task,
     shot: CaptureScreenshotParams,
     // Held so the profile directory outlives the browser process.
     _profile: tempfile::TempDir,
@@ -99,9 +114,9 @@ impl Stage {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}/index.html", listener.local_addr()?);
         let app = scene_server(scene_dir);
-        let server = tokio::spawn(async move {
+        let server = Task(tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
-        });
+        }));
 
         let profile = tempfile::tempdir()?;
         // chromiumoxide prepends "--" to each arg itself.
@@ -115,7 +130,9 @@ impl Stage {
             .build()
             .map_err(StageError::Browser)?;
         let (browser, mut events) = Browser::launch(config).await.map_err(browser_err)?;
-        let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
+        let handler = Task(tokio::spawn(async move {
+            while events.next().await.is_some() {}
+        }));
 
         let page = browser.new_page("about:blank").await.map_err(browser_err)?;
         page.execute(SetDeviceMetricsOverrideParams::new(
@@ -161,25 +178,29 @@ impl Stage {
         Ok(Stage {
             browser,
             page,
-            handler,
-            server,
+            _handler: handler,
+            _server: server,
             shot,
             _profile: profile,
         })
     }
 
     /// PNG bytes of frame `i` at `fps`. The time is computed from the integer
-    /// index so no rounding error accumulates. The first capture warms the
-    /// compositor after the seek; the second is the one returned.
+    /// index so no rounding error accumulates. After the seek the page waits for
+    /// one animation frame before the screenshot. Capturing right after a seek
+    /// gave frames that differed between runs (27 of 750 in a shuffled 7-worker
+    /// pilot render); waiting a frame, or capturing twice and keeping the
+    /// second, gave 0 of 750 on every run, and the frame wait is the cheaper of
+    /// the two. [checked on the pilot scene; the reason is not understood]
     pub async fn frame(&self, i: u32, fps: u32) -> Result<Vec<u8>, StageError> {
         let ms = i as f64 * 1000.0 / fps as f64;
         self.page
             .evaluate(format!("__seek({ms})"))
             .await
             .map_err(browser_err)?;
-        self.page
-            .execute(self.shot.clone())
+        tokio::time::timeout(FRAME_TIMEOUT, self.page.evaluate(NEXT_FRAME))
             .await
+            .map_err(|_| StageError::FrameTimeout(FRAME_TIMEOUT))?
             .map_err(browser_err)?;
         let r = self
             .page
@@ -194,13 +215,6 @@ impl Stage {
         self.browser.close().await.map_err(browser_err)?;
         self.browser.wait().await.map_err(browser_err)?;
         Ok(())
-    }
-}
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        self.handler.abort();
-        self.server.abort();
     }
 }
 
@@ -297,7 +311,7 @@ mod tests {
             s.page.evaluate(format!("__seek({ms})")).await.unwrap();
             seek += t.elapsed();
             let t = Instant::now();
-            s.page.execute(s.shot.clone()).await.unwrap();
+            s.page.evaluate(NEXT_FRAME).await.unwrap();
             s1 += t.elapsed();
             let t = Instant::now();
             let r = s.page.execute(s.shot.clone()).await.unwrap();

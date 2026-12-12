@@ -26,7 +26,7 @@ fn is_executable(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn find_on_path(name: &str) -> Option<PathBuf> {
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
     env::split_paths(&env::var_os("PATH")?)
         .map(|d| d.join(name))
         .find(|p| is_executable(p))
@@ -79,6 +79,14 @@ fn ffmpeg() -> ToolReport {
         Some(p) => probe("ffmpeg", &p, "-version"),
         None => missing("ffmpeg", "not found on PATH; run inside `nix develop`"),
     }
+}
+
+/// The pinned browser from EXPLAINER_BROWSER, when set and executable.
+pub fn browser_path() -> Option<PathBuf> {
+    env::var_os("EXPLAINER_BROWSER")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| is_executable(p))
 }
 
 fn browser() -> ToolReport {

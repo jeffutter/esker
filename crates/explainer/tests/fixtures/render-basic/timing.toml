@@ -1,0 +1,12 @@
+# Two 2 s scenes at 1080p, 30 fps: 120 frames.
+schema = 1
+size = [1920, 1080]
+fps = 30
+
+[[scene]]
+dir = "scene-a"
+duration_ms = 2000
+
+[[scene]]
+dir = "scene-b"
+duration_ms = 2000

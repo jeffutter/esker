@@ -1,0 +1,12 @@
+# The same scenes at 320x180 and 10 fps (30 frames), for fast tests.
+schema = 1
+size = [320, 180]
+fps = 10
+
+[[scene]]
+dir = "scene-a"
+duration_ms = 1500
+
+[[scene]]
+dir = "scene-b"
+duration_ms = 1500

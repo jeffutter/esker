@@ -106,6 +106,10 @@ async function boot() {
 		},
 	};
 	await def.mount?.(root, scene);
+	// Stop every animation at 0 before the first frame is drawn. One that runs in
+	// real time for even a frame hands the compositor a start time that a later
+	// seek does not always replace.
+	seekAnimations(0, created);
 	await whenAssetsReady(documentOrRoots());
 
 	window.__seek = (t) => {
