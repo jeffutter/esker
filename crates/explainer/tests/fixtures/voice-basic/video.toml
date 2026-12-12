@@ -1,0 +1,14 @@
+schema = 1
+title = "Voice fixture"
+size = [640, 360]
+fps = 10
+voice = "stub"
+
+[[scene]]
+id = "intro"
+
+[[scene]]
+id = "middle"
+
+[[scene]]
+id = "outro"

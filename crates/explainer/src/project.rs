@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 use toml::Spanned;
 
@@ -225,64 +225,146 @@ struct RawEffect {
     at: Spanned<String>,
 }
 
-#[derive(Deserialize)]
-struct RawTake {
-    #[allow(dead_code)]
-    text_hash: String,
-    #[allow(dead_code)]
-    voice_hash: String,
-    words: Vec<TakeWord>,
+/// `takes/<id>.words.json`: what the aligner heard, and the hashes of what produced it
+/// (see `voice` for what they cover).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Take {
+    pub text_hash: String,
+    pub voice_hash: String,
+    pub words: Vec<TakeWord>,
 }
 
-#[derive(Deserialize)]
-struct TakeWord {
-    word: String,
-    start_ms: Ms,
-    end_ms: Ms,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TakeWord {
+    pub word: String,
+    pub start_ms: Ms,
+    pub end_ms: Ms,
 }
 
 fn line_at(src: &str, offset: usize) -> usize {
     src[..offset.min(src.len())].matches('\n').count() + 1
 }
 
-impl Video {
-    pub fn load(dir: &Path) -> Result<Video, ProjectError> {
-        let toml_path = dir.join("video.toml");
-        let src = std::fs::read_to_string(&toml_path)
-            .map_err(|e| err(&toml_path, 1, format!("cannot read: {e}")))?;
-        let raw: RawVideo = toml::from_str(&src).map_err(|e| {
-            let line = e.span().map_or(1, |s| line_at(&src, s.start));
-            err(&toml_path, line, e.message().to_string())
-        })?;
-        if raw.schema != 1 {
+/// Parses and checks `video.toml`, returning it with its source text and path.
+fn read_video_toml(dir: &Path) -> Result<(RawVideo, String, PathBuf), ProjectError> {
+    let toml_path = dir.join("video.toml");
+    let src = std::fs::read_to_string(&toml_path)
+        .map_err(|e| err(&toml_path, 1, format!("cannot read: {e}")))?;
+    let raw: RawVideo = toml::from_str(&src).map_err(|e| {
+        let line = e.span().map_or(1, |s| line_at(&src, s.start));
+        err(&toml_path, line, e.message().to_string())
+    })?;
+    if raw.schema != 1 {
+        return Err(err(
+            &toml_path,
+            1,
+            format!("unsupported schema {}", raw.schema),
+        ));
+    }
+    if raw.size[0] == 0 || raw.size[1] == 0 || raw.fps == 0 {
+        return Err(err(&toml_path, 1, "size and fps must be positive"));
+    }
+    // Scene ids name directories and files, so they are checked here for every reader.
+    let mut seen: Vec<&str> = Vec::new();
+    for rs in &raw.scene {
+        let id = rs.id.get_ref().as_str();
+        let line = line_at(&src, rs.id.span().start);
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(err(&toml_path, line, format!("invalid scene id \"{id}\"")));
+        }
+        if seen.contains(&id) {
             return Err(err(
                 &toml_path,
-                1,
-                format!("unsupported schema {}", raw.schema),
+                line,
+                format!("duplicate scene id \"{id}\""),
             ));
         }
-        if raw.size[0] == 0 || raw.size[1] == 0 || raw.fps == 0 {
-            return Err(err(&toml_path, 1, "size and fps must be positive"));
+        seen.push(id);
+    }
+    Ok((raw, src, toml_path))
+}
+
+/// One piece of speech: the text between `<break>`s, and the silence that precedes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub pause_before_ms: Ms,
+    /// The spoken text (`<sub>` aliases, not captions), words joined by single spaces.
+    pub text: String,
+}
+
+#[derive(Debug)]
+pub struct SceneScript {
+    pub id: String,
+    /// In order, never empty-texted. A trailing `<break>` has no audio to follow it and is dropped.
+    pub segments: Vec<Segment>,
+}
+
+/// What a voice provider needs: the voice name and each scene's speech, read without takes so
+/// that it works before any take exists.
+#[derive(Debug)]
+pub struct Script {
+    pub voice: Option<String>,
+    pub scenes: Vec<SceneScript>,
+}
+
+impl Script {
+    pub fn load(dir: &Path) -> Result<Script, ProjectError> {
+        let (raw, src, toml_path) = read_video_toml(dir)?;
+        let mut scenes = Vec::new();
+        for rs in &raw.scene {
+            let id = rs.id.get_ref().as_str();
+            let line = line_at(&src, rs.id.span().start);
+            let (narration, xml_path) = read_narration(dir, id, &toml_path, line)?;
+            let mut segments: Vec<Segment> = Vec::new();
+            let mut pause: Ms = 0;
+            let mut words: Vec<&str> = Vec::new();
+            let mut breaks = narration.breaks.iter().peekable();
+            for (i, w) in narration.words.iter().enumerate() {
+                while let Some(b) = breaks.next_if(|b| b.before_word <= i) {
+                    if !words.is_empty() {
+                        segments.push(Segment {
+                            pause_before_ms: std::mem::take(&mut pause),
+                            text: words.join(" "),
+                        });
+                        words.clear();
+                    }
+                    pause += b.ms;
+                }
+                words.push(&w.spoken);
+            }
+            if !words.is_empty() {
+                segments.push(Segment {
+                    pause_before_ms: pause,
+                    text: words.join(" "),
+                });
+            }
+            if segments.is_empty() {
+                return Err(err(&xml_path, 1, "narration has no spoken words"));
+            }
+            scenes.push(SceneScript {
+                id: id.to_string(),
+                segments,
+            });
         }
+        Ok(Script {
+            voice: raw.voice,
+            scenes,
+        })
+    }
+}
+
+impl Video {
+    pub fn load(dir: &Path) -> Result<Video, ProjectError> {
+        let (raw, src, toml_path) = read_video_toml(dir)?;
 
         let mut scenes: Vec<Scene> = Vec::new();
         for rs in &raw.scene {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
-            if id.is_empty()
-                || !id
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-            {
-                return Err(err(&toml_path, line, format!("invalid scene id \"{id}\"")));
-            }
-            if scenes.iter().any(|s| s.id == id) {
-                return Err(err(
-                    &toml_path,
-                    line,
-                    format!("duplicate scene id \"{id}\""),
-                ));
-            }
             let mut scene = load_scene(dir, id, &toml_path, line)?;
             scene.transition = rs.transition.clone();
             scenes.push(scene);
@@ -331,12 +413,12 @@ impl Video {
     }
 }
 
-fn load_scene(
+fn read_narration(
     dir: &Path,
     id: &str,
     toml_path: &Path,
     toml_line: usize,
-) -> Result<Scene, ProjectError> {
+) -> Result<(Narration, PathBuf), ProjectError> {
     let xml_path = dir.join("scenes").join(id).join("narration.xml");
     let xml = std::fs::read_to_string(&xml_path).map_err(|e| {
         err(
@@ -345,12 +427,29 @@ fn load_scene(
             format!("scene \"{id}\": cannot read {}: {e}", xml_path.display()),
         )
     })?;
-    let narration = parse_narration(&xml, &xml_path)?;
+    Ok((parse_narration(&xml, &xml_path)?, xml_path))
+}
 
-    let take_path = dir.join("takes").join(format!("{id}.words.json"));
+pub fn take_words_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("takes").join(format!("{id}.words.json"))
+}
+
+pub fn take_audio_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("takes").join(format!("{id}.wav"))
+}
+
+fn load_scene(
+    dir: &Path,
+    id: &str,
+    toml_path: &Path,
+    toml_line: usize,
+) -> Result<Scene, ProjectError> {
+    let (narration, xml_path) = read_narration(dir, id, toml_path, toml_line)?;
+
+    let take_path = take_words_path(dir, id);
     let take_src = std::fs::read_to_string(&take_path)
         .map_err(|e| err(&take_path, 1, format!("cannot read: {e}")))?;
-    let take: RawTake = serde_json::from_str(&take_src)
+    let take: Take = serde_json::from_str(&take_src)
         .map_err(|e| err(&take_path, e.line().max(1), e.to_string()))?;
     if let Some(w) = take.words.iter().find(|w| w.end_ms < w.start_ms) {
         return Err(err(

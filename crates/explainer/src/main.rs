@@ -11,6 +11,9 @@ mod render_tests;
 mod runtime_tests;
 mod stage;
 mod strip;
+mod voice;
+#[cfg(test)]
+mod voice_tests;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -21,8 +24,7 @@ use std::process::ExitCode as ProcessExitCode;
 pub enum Exit {
     Success = 0,
     Findings = 1,
-    /// Bad usage is produced by clap itself; listed here so the table is complete.
-    #[allow(dead_code)]
+    /// Bad usage: clap's own errors and unusable project or voice config.
     Usage = 2,
     Environment = 3,
 }
@@ -72,6 +74,46 @@ enum Command {
         #[arg(long)]
         shuffle_seed: Option<u64>,
     },
+    /// Generate takes/<id>.wav and .words.json for missing or stale scenes.
+    Voice {
+        /// The project directory (holds video.toml).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Only this scene.
+        #[arg(long)]
+        scene: Option<String>,
+        /// Report missing and stale takes without calling a provider; exit 1 if any.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+fn voice_command(json: bool, dir: PathBuf, scene: Option<String>, dry_run: bool) -> Exit {
+    match voice::run(
+        &dir,
+        scene.as_deref(),
+        dry_run,
+        voice::config_path().as_deref(),
+    ) {
+        Err(e) => {
+            eprintln!("voice: {e}");
+            e.exit
+        }
+        Ok(report) => {
+            if json {
+                println!("{}", serde_json::to_string(&report).unwrap());
+            } else {
+                for r in &report {
+                    println!("{}: {}", r.scene, r.status);
+                }
+            }
+            if dry_run && report.iter().any(|r| r.status != "fresh") {
+                Exit::Findings
+            } else {
+                Exit::Success
+            }
+        }
+    }
 }
 
 fn render_command(
@@ -161,5 +203,10 @@ fn main() -> ProcessExitCode {
             workers,
             shuffle_seed,
         } => render_command(cli.json, timing, out, frames, workers, shuffle_seed).into(),
+        Command::Voice {
+            dir,
+            scene,
+            dry_run,
+        } => voice_command(cli.json, dir, scene, dry_run).into(),
     }
 }
