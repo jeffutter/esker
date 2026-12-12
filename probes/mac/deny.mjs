@@ -38,9 +38,36 @@ const cases = {
 	"scroll-driven-scrolled-from-seek": `<style>${kf}#sc{height:200px;overflow:auto}#b{position:sticky;top:0;animation:m linear both;animation-timeline:scroll()}</style><div id="sc">${box}<div style="height:800px"></div></div><script>window.hook=t=>sc.scrollTop=t*0.3</script>`,
 };
 
+// Worker cases. Blob workers avoid the file:// origin rule; "worker-file-*" load a real file.
+const wsrc = (body) => "URL.createObjectURL(new Blob([" + JSON.stringify(body) + "]))";
+const echoT = 'onmessage=e=>postMessage(e.data*0.3)';
+const apply = (v) => `b.style.marginLeft=${v}+"px"`;
+Object.assign(cases, {
+	"worker-reply-awaited-in-hook": `${box}<script>const w=new Worker(${wsrc("onmessage=e=>postMessage(50)")});window.hook=async t=>{const r=await new Promise(res=>{w.onmessage=e=>res(e.data);w.postMessage(t)});${apply("r+t*0.3")}}</script>`,
+	"worker-pure-of-t-awaited-in-hook": `${box}<script>const w=new Worker(${wsrc(echoT)});window.hook=async t=>{const r=await new Promise(res=>{w.onmessage=e=>res(e.data);w.postMessage(t)});${apply("r")}}</script>`,
+	"worker-free-running-interval": `${box}<script>const w=new Worker(${wsrc("let x=0;setInterval(()=>postMessage(x+=7),50)")});w.onmessage=e=>{${apply("e.data%600")}}</script>`,
+	"worker-never-replies-awaited": `${box}<script>const w=new Worker(${wsrc("onmessage=()=>{}")});window.hook=async t=>{window.__p="before";await new Promise(res=>{w.onmessage=e=>res(e.data);w.postMessage(t)});window.__p="after"}</script>`,
+	"worker-file-url-awaited-in-hook": `${box}<script>const w=new Worker("w.js");window.hook=async t=>{window.__p="before";const r=await new Promise(res=>{w.onmessage=e=>res(e.data);w.postMessage(t)});window.__p="after";${apply("r")}}</script>`,
+});
+writeFileSync(new URL("w.js", dir), echoT);
+
 const times = [0, 500, 1000, 1500];
+const LIMIT = 20000;
 async function run(name, order) {
-	const browser = await chromium.launch({ headless: true, args: ["--disable-partial-raster"] });
+	const browser = await chromium.launch({ headless: true, executablePath: process.env.BIN, args: ["--disable-partial-raster"] });
+	let timer;
+	try {
+		return await Promise.race([
+			runIn(browser, name, order),
+			new Promise((_, rej) => { timer = setTimeout(async () => {
+				let p = "?";
+				try { p = await Promise.race([browser.contexts()[0].pages()[0].evaluate(() => window.__p ?? "none"), new Promise((r) => setTimeout(() => r("page unresponsive"), 2000))]); } catch {}
+				rej(new Error(`hang progress=${p}`));
+			}, LIMIT); }),
+		]);
+	} finally { clearTimeout(timer); await browser.close().catch(() => {}); }
+}
+async function runIn(browser, name, order) {
 	const page = await browser.newPage({ viewport: { width: 900, height: 300 } });
 	await page.goto(new URL(`${name}.html`, dir).href);
 	await page.waitForTimeout(200);
@@ -55,7 +82,6 @@ async function run(name, order) {
 		await cdp.send("Page.captureScreenshot", { format: "png" });
 		out[t] = createHash("sha256").update((await cdp.send("Page.captureScreenshot", { format: "png" })).data).digest("hex");
 	}
-	await browser.close();
 	return out;
 }
 for (const [name, html] of Object.entries(cases)) {
