@@ -1,4 +1,6 @@
 mod doctor;
+#[cfg(test)]
+mod kit_tests;
 mod render;
 #[cfg(test)]
 mod render_tests;

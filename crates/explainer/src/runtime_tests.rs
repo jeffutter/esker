@@ -11,13 +11,13 @@ use crate::stage::Stage;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-const SIZE: (u32, u32) = (900, 300);
+pub(crate) const SIZE: (u32, u32) = (900, 300);
 /// fps 2 makes frame i land on i * 500 ms.
 const FPS: u32 = 2;
 const IN_ORDER: [u32; 4] = [0, 1, 2, 3];
 const SHUFFLED: [u32; 8] = [3, 0, 2, 2, 1, 3, 0, 1];
 
-fn browser() -> Option<PathBuf> {
+pub(crate) fn browser() -> Option<PathBuf> {
     let p = std::env::var_os("EXPLAINER_BROWSER").map(PathBuf::from);
     if p.is_none() {
         eprintln!("EXPLAINER_BROWSER not set: skipping runtime browser test");
@@ -25,7 +25,7 @@ fn browser() -> Option<PathBuf> {
     p
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
@@ -36,7 +36,10 @@ async fn hash(stage: &Stage, i: u32) -> String {
 }
 
 /// Returns the in-order hashes after checking order independence and reruns.
-async fn check_seek_is_order_independent(dir: &Path, min_distinct: usize) -> Vec<String> {
+pub(crate) async fn check_seek_is_order_independent(
+    dir: &Path,
+    min_distinct: usize,
+) -> Vec<String> {
     let Some(path) = browser() else {
         return Vec::new();
     };

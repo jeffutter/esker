@@ -46,7 +46,13 @@ fn browser_err(e: impl std::fmt::Display) -> StageError {
 /// The runtime that pages load as `/__runtime.js`; it owns `window.__seek`.
 const RUNTIME_JS: &str = include_str!("runtime.js");
 
-/// Serves `/__runtime.js`, TypeScript files with their types stripped, and
+/// The effect kit that scenes import as `/__kit.js`, kept as TypeScript and stripped on request.
+const KIT_TS: &str = include_str!("kit.ts");
+/// Declarations for the kit, for the later `schema` and `docs` commands.
+#[allow(dead_code)]
+pub const KIT_DTS: &str = include_str!("kit.d.ts");
+
+/// Serves `/__runtime.js`, `/__kit.js`, TypeScript files with their types stripped, and
 /// every other file from `scene_dir` unchanged.
 fn scene_server(scene_dir: &Path) -> axum::Router {
     use axum::http::{StatusCode, Uri, header};
@@ -63,6 +69,12 @@ fn scene_server(scene_dir: &Path) -> axum::Router {
             let path = uri.path();
             if path == "/__runtime.js" {
                 return ([JS], RUNTIME_JS).into_response();
+            }
+            if path == "/__kit.js" {
+                return match crate::strip::strip_types(KIT_TS, "kit.ts") {
+                    Ok(js) => ([JS], js).into_response(),
+                    Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+                };
             }
             let rel = path.trim_start_matches('/');
             let safe = !rel.split('/').any(|c| c == ".." || c.is_empty());
@@ -183,6 +195,28 @@ impl Stage {
             shot,
             _profile: profile,
         })
+    }
+
+    /// Evaluates `expr` in the page and returns its string value. Tests use it to
+    /// read computed styles after a seek.
+    #[cfg(test)]
+    pub async fn eval_string(&self, expr: &str) -> Result<String, StageError> {
+        self.page
+            .evaluate(expr)
+            .await
+            .map_err(browser_err)?
+            .into_value::<String>()
+            .map_err(browser_err)
+    }
+
+    /// Seeks to `ms` and waits for the scene's seek to settle, without a screenshot.
+    #[cfg(test)]
+    pub async fn seek(&self, ms: f64) -> Result<(), StageError> {
+        self.page
+            .evaluate(format!("__seek({ms})"))
+            .await
+            .map_err(browser_err)?;
+        Ok(())
     }
 
     /// PNG bytes of frame `i` at `fps`. The time is computed from the integer

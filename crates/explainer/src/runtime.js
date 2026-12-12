@@ -9,6 +9,8 @@
 // Scene contract: export default { mount(root, scene), seek?(t, scene) }.
 //   scene.animate(el, keyframes, { at, duration, easing }) - Web Animation, paused and persisted
 //   scene.random()                                          - seeded PRNG, same sequence every run
+//   scene.onSeek(fn)                                        - fn(t) runs on every seek before def.seek;
+//                                                             a returned promise is awaited
 //   scene.root                                              - the shadow root
 // Everything a scene shows must be a pure function of the time passed to __seek.
 
@@ -89,8 +91,12 @@ async function boot() {
 	const root = host.attachShadow({ mode: "open" });
 
 	const created = [];
+	const seekHooks = [];
 	const scene = {
 		root,
+		onSeek(fn) {
+			seekHooks.push(fn);
+		},
 		random: makeRandom(0x5eed),
 		animate(el, keyframes, { at, duration, easing = "linear" } = {}) {
 			const a = el.animate(keyframes, {
@@ -112,12 +118,17 @@ async function boot() {
 	seekAnimations(0, created);
 	await whenAssetsReady(documentOrRoots());
 
+	// Run hooks, then the scene's own seek, in order. Only hand back a promise when
+	// something is async, so the common synchronous path stays synchronous.
 	window.__seek = (t) => {
 		seekAnimations(t, created);
 		seekSvg(t);
-		const r = def.seek?.(t, scene);
-		// Only hand back a promise when the scene's seek is async.
-		return r && typeof r.then === "function" ? r.then(() => undefined) : undefined;
+		const pending = [];
+		for (const fn of [...seekHooks, (x) => def.seek?.(x, scene)]) {
+			const r = fn(t);
+			if (r && typeof r.then === "function") pending.push(r);
+		}
+		return pending.length ? Promise.all(pending).then(() => undefined) : undefined;
 	};
 }
 

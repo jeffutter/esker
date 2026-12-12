@@ -1,0 +1,107 @@
+//! Tests for the effect kit: one fixture per effect (frame hashes must be stable and
+//! the frames must differ), the `build` effect's draw-then-fill behaviour read from
+//! computed styles, and a check that kit.d.ts declares every export of kit.ts.
+
+use crate::runtime_tests::{SIZE, browser, check_seek_is_order_independent, fixture};
+use crate::stage::Stage;
+
+macro_rules! row {
+    ($test:ident, $dir:literal, $distinct:expr) => {
+        #[tokio::test]
+        async fn $test() {
+            check_seek_is_order_independent(&fixture($dir), $distinct).await;
+        }
+    };
+}
+
+// at=250, duration=1000 in every fixture: 0 is before the effect, 500 and 1000 are
+// mid-effect and 1500 is after it, so each effect should give four distinct frames.
+row!(kit_build, "kit-build", 4);
+row!(kit_draw, "kit-draw", 4);
+row!(kit_swing, "kit-swing", 4);
+row!(kit_rise, "kit-rise", 4);
+row!(kit_pop, "kit-pop", 4);
+row!(kit_fade, "kit-fade", 4);
+row!(kit_mark, "kit-mark", 4);
+row!(kit_count, "kit-count", 4);
+row!(kit_dim, "kit-dim", 4);
+
+/// Reads "dashoffset,fillopacity" of the first shape (the circle) at time `ms`.
+async fn circle_state(stage: &Stage, ms: f64) -> (f64, f64) {
+    stage.seek(ms).await.unwrap();
+    let s = stage
+        .eval_string(
+            "(() => { const c = document.getElementById('scene-root').shadowRoot.querySelector('circle'); \
+             const s = getComputedStyle(c); return parseFloat(s.strokeDashoffset) + ',' + parseFloat(s.fillOpacity); })()",
+        )
+        .await
+        .unwrap();
+    let (a, b) = s.split_once(',').unwrap();
+    (a.parse().unwrap(), b.parse().unwrap())
+}
+
+#[tokio::test]
+async fn build_draws_the_outline_then_fills() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-build"), SIZE)
+        .await
+        .unwrap();
+    // at=250, duration=1000: outline from 250 to 850, fill from 850 to 1250.
+    assert_eq!(
+        circle_state(&stage, 0.0).await,
+        (1.0, 0.0),
+        "hidden before at"
+    );
+    let (off, fill) = circle_state(&stage, 550.0).await;
+    assert!(off > 0.0 && off < 1.0, "outline partly drawn, offset {off}");
+    assert_eq!(fill, 0.0, "fill waits for the outline");
+    let (off, fill) = circle_state(&stage, 1050.0).await;
+    assert_eq!(off, 0.0, "outline complete");
+    assert!(fill > 0.0 && fill < 1.0, "fill partly in, {fill}");
+    assert_eq!(circle_state(&stage, 1500.0).await, (0.0, 1.0), "complete");
+    // Seeking back must restore the earlier state: a function of t alone.
+    let (off, fill) = circle_state(&stage, 550.0).await;
+    assert!(off > 0.0 && off < 1.0 && fill == 0.0);
+    stage.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn count_is_written_from_t_alone() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-count"), SIZE)
+        .await
+        .unwrap();
+    let text = |ms: f64| {
+        let stage = &stage;
+        async move {
+            stage.seek(ms).await.unwrap();
+            stage
+                .eval_string("document.getElementById('scene-root').shadowRoot.getElementById('e').textContent")
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(text(0.0).await, "$0");
+    assert_eq!(text(1500.0).await, "$1000");
+    assert_eq!(text(0.0).await, "$0", "seeking back");
+    stage.close().await.unwrap();
+}
+
+#[test]
+fn kit_d_ts_declares_every_kit_export() {
+    let ts = include_str!("kit.ts");
+    let dts = crate::stage::KIT_DTS;
+    let mut found = 0;
+    for line in ts.lines() {
+        let Some(rest) = line.strip_prefix("export function ") else {
+            continue;
+        };
+        let name = rest.split(['(', '<']).next().unwrap();
+        assert!(
+            dts.contains(&format!("export function {name}(")),
+            "kit.d.ts does not declare {name}"
+        );
+        found += 1;
+    }
+    assert_eq!(found, 9, "kit.ts should export the nine effects");
+}
