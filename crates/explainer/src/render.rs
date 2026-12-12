@@ -269,7 +269,12 @@ pub struct Summary {
 
 type Frame = (usize, Vec<u8>);
 
-fn stage_err(scene: usize, dir: &Path, frame: Option<u32>, e: StageError) -> RenderError {
+pub(crate) fn stage_err(
+    scene: usize,
+    dir: &Path,
+    frame: Option<u32>,
+    e: StageError,
+) -> RenderError {
     let exit = match e {
         StageError::Scene(_) | StageError::NotReady(_) => Exit::Findings,
         _ => Exit::Environment,

@@ -14,6 +14,9 @@ mod render_tests;
 mod runtime_tests;
 mod stage;
 mod strip;
+mod verify;
+#[cfg(test)]
+mod verify_tests;
 mod voice;
 #[cfg(test)]
 mod voice_http_tests;
@@ -78,6 +81,14 @@ enum Command {
         /// Permute the order chunks are handed to workers (the output must not change).
         #[arg(long)]
         shuffle_seed: Option<u64>,
+    },
+    /// Render sampled frames in two different ways and fail if any differ.
+    Verify {
+        /// The timing TOML file.
+        timing: PathBuf,
+        /// Compare every frame instead of a sample.
+        #[arg(long)]
+        all: bool,
     },
     /// Validate scene code against the authoring deny list; exit 1 on findings.
     Check {
@@ -228,6 +239,65 @@ fn render_command(
     }
 }
 
+fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
+    let fail = |e: render::RenderError| {
+        eprintln!("verify: {e}");
+        e.exit
+    };
+    let timing = match render::Timing::load(&timing_path) {
+        Ok(t) => t,
+        Err(e) => return fail(e),
+    };
+    let Some(browser) = doctor::browser_path() else {
+        eprintln!("verify: needs EXPLAINER_BROWSER set; run `explainer doctor`");
+        return Exit::Environment;
+    };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("verify: cannot start the async runtime: {e}");
+            return Exit::Environment;
+        }
+    };
+    let report = match runtime.block_on(verify::verify(timing, &verify::Options { browser, all })) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    if json {
+        let differing: Vec<_> = report
+            .differing
+            .iter()
+            .map(|d| {
+                serde_json::json!({
+                    "scene": d.scene,
+                    "dir": d.dir,
+                    "frame": d.frame,
+                    "ms": d.ms,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({ "sampled": report.sampled, "differing": differing })
+        );
+    } else {
+        for d in &report.differing {
+            println!(
+                "scene {} ({}) frame {} ({} ms): differs between in-order and perturbed rendering",
+                d.scene,
+                d.dir.display(),
+                d.frame,
+                d.ms
+            );
+        }
+    }
+    if report.differing.is_empty() {
+        Exit::Success
+    } else {
+        Exit::Findings
+    }
+}
+
 fn main() -> ProcessExitCode {
     let cli = Cli::parse();
     match cli.command {
@@ -245,6 +315,7 @@ fn main() -> ProcessExitCode {
             workers,
             shuffle_seed,
         } => render_command(cli.json, timing, out, frames, workers, shuffle_seed).into(),
+        Command::Verify { timing, all } => verify_command(cli.json, timing, all).into(),
         Command::Check { dir } => check_command(cli.json, dir).into(),
         Command::Voice {
             dir,
