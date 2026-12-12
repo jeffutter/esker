@@ -181,4 +181,116 @@ mod tests {
             Err(StripError::SourceType { .. })
         ));
     }
+
+    /// Every committed scene-shaped `.ts` file: the fixtures, the idioms fixture's
+    /// sibling module, and the embedded kit.
+    fn committed_ts_files() -> Vec<std::path::PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = vec![root.join("src/kit.ts")];
+        for entry in std::fs::read_dir(root.join("tests/fixtures")).unwrap() {
+            let dir = entry.unwrap().path();
+            if !dir.is_dir() {
+                continue;
+            }
+            for file in std::fs::read_dir(&dir).unwrap() {
+                let file = file.unwrap().path();
+                if file.extension().is_some_and(|e| e == "ts") {
+                    files.push(file);
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// Strips `path` and asserts the output is plain JavaScript: it must parse as an
+    /// ES module, so any surviving TypeScript syntax is a parse error.
+    fn assert_strips_to_javascript(path: &Path) -> String {
+        let source = std::fs::read_to_string(path).unwrap();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let out = strip_types(&source, name)
+            .unwrap_or_else(|e| panic!("{} failed to strip: {e}", path.display()));
+        let allocator = Allocator::default();
+        let parsed = Parser::new(&allocator, &out, SourceType::mjs()).parse();
+        assert!(
+            parsed.diagnostics.is_empty(),
+            "{} stripped output is not plain JavaScript: {:?}\n{out}",
+            path.display(),
+            parsed.diagnostics
+        );
+        out
+    }
+
+    #[test]
+    fn every_committed_scene_and_the_kit_strip_to_plain_javascript() {
+        let files = committed_ts_files();
+        assert!(files.len() > 5, "found too few files: {files:?}");
+        for file in files {
+            assert_strips_to_javascript(&file);
+        }
+    }
+
+    #[test]
+    fn pilot_idioms_fixture_keeps_values_and_loses_types() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/strip-pilot-idioms");
+        let out = assert_strips_to_javascript(&dir.join("scene.ts"));
+        for kept in [
+            "import { pick, pt, PALETTE } from \"./helpers.ts\"",
+            "import { rise } from \"/__kit.js\"",
+            "export default",
+            "class Counter",
+            "this.step",
+            "createElement(\"div\")",
+            "rise(scene, el",
+        ] {
+            assert!(out.contains(kept), "missing {kept:?}:\n{out}");
+        }
+        for gone in [
+            "import type",
+            "SceneLike",
+            "interface",
+            "satisfies",
+            " as ",
+            "readonly",
+            "private",
+            "ShadowRoot",
+            ": number",
+            "Record<",
+            "Box",
+            "Point",
+            "s.size!",
+            "b.size!",
+        ] {
+            assert!(!out.contains(gone), "{gone:?} survived:\n{out}");
+        }
+        let helpers = assert_strips_to_javascript(&dir.join("helpers.ts"));
+        assert!(helpers.contains("export function pick("), "{helpers}");
+        assert!(!helpers.contains("interface"), "{helpers}");
+        assert!(!helpers.contains("extends"), "{helpers}");
+    }
+
+    /// Strips every `.ts` under examples/pilot/port when the work content is checked
+    /// out (it is never committed), so a local run covers the real ported scenes.
+    #[test]
+    fn ported_pilot_scenes_strip_when_present() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pilot/port");
+        if !dir.is_dir() {
+            eprintln!("skipping: {} not present", dir.display());
+            return;
+        }
+        let mut stack = vec![dir];
+        let mut count = 0;
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "ts") {
+                    assert_strips_to_javascript(&path);
+                    count += 1;
+                }
+            }
+        }
+        eprintln!("stripped {count} ported pilot files");
+    }
 }
