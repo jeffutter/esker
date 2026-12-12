@@ -15,6 +15,7 @@ mod render_tests;
 mod runtime_tests;
 mod stage;
 mod strip;
+mod typecheck;
 mod verify;
 #[cfg(test)]
 mod verify_tests;
@@ -121,7 +122,7 @@ enum Command {
     },
 }
 
-/// One source of check findings. EXP-2.4 (tsc) and the stale-take check add entries here.
+/// One source of check findings. The stale-take check adds an entry here.
 type FindingSource = fn(&std::path::Path, &project::Video) -> Vec<check::Finding>;
 
 fn check_command(json: bool, dir: PathBuf) -> Exit {
@@ -134,12 +135,35 @@ fn check_command(json: bool, dir: PathBuf) -> Exit {
         }
     };
     let sources: Vec<FindingSource> = vec![check::scan];
-    let findings: Vec<check::Finding> = sources.iter().flat_map(|s| s(&dir, &video)).collect();
+    let mut findings: Vec<check::Finding> = sources.iter().flat_map(|s| s(&dir, &video)).collect();
+    // A checker that cannot run is skipped; one that runs but fails is an environment error.
+    let typecheck = match typecheck::run(&dir, &video) {
+        Err(e) => {
+            eprintln!("check: type check failed: {e}");
+            return Exit::Environment;
+        }
+        Ok(o) => {
+            findings.extend(o.findings);
+            match o.checker {
+                Some(c) => check::TypeCheck {
+                    ran: true,
+                    checker: Some(c),
+                    skipped: None,
+                },
+                None => check::TypeCheck {
+                    ran: false,
+                    checker: None,
+                    skipped: Some("no tsgo or tsc on PATH".into()),
+                },
+            }
+        }
+    };
     if json {
         println!(
             "{}",
             serde_json::to_string(&check::CheckOutput {
-                findings: &findings
+                findings: &findings,
+                typecheck,
             })
             .unwrap()
         );
@@ -149,6 +173,9 @@ fn check_command(json: bool, dir: PathBuf) -> Exit {
                 "{}:{}:{}  {}  {} (use: {})",
                 f.file, f.line, f.col, f.code, f.message, f.use_instead
             );
+        }
+        if let Some(why) = &typecheck.skipped {
+            eprintln!("check: type check skipped ({why})");
         }
     }
     if findings.is_empty() {

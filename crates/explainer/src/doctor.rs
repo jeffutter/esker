@@ -118,7 +118,10 @@ fn tsc() -> ToolReport {
             return probe("tsc", &p, "--version");
         }
     }
-    missing("tsc", "neither tsgo nor tsc found on PATH (optional)")
+    missing(
+        "tsc",
+        "neither tsgo nor tsc found on PATH; `check` skips the type check without one (optional)",
+    )
 }
 
 /// ffmpeg and browser are required (missing is a finding); tsc is optional.

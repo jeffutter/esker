@@ -134,6 +134,11 @@ kit.d.ts imports ./scene, so keep both in one directory. The kit is imported fro
 
 Then run `tsc -p .` (or `tsgo -p .`). Type a scene with `const scene: SceneModule = { ... }`, using `import type { SceneModule }`
 from the relative path of scene.d.ts (e.g. "../../scene" for scenes/<id>/scene.ts).
+
+`explainer check` does this for you: when tsgo or tsc is on PATH it type-checks every scene
+with these declarations (written to a temp dir, not your project) and reports each error as an
+EX-TYPE finding. Without either it says the type check was skipped and the exit code is
+unchanged. `explainer doctor` shows which checker it would use.
 "#;
 
 fn rules_doc() -> String {

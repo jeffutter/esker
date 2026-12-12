@@ -36,6 +36,11 @@ pub const RULES: &[Rule] = &[
         use_instead: "fix the syntax error",
     },
     Rule {
+        code: "EX-TYPE",
+        reason: "scene has a TypeScript type error",
+        use_instead: "fix the type error; see `explainer docs types`",
+    },
+    Rule {
         code: "EX-NO-SCENE",
         reason: "scenes/<id>/scene.ts is missing or unreadable",
         use_instead: "create the file",
@@ -107,7 +112,7 @@ pub const RULES: &[Rule] = &[
     },
 ];
 
-fn rule(code: &str) -> &'static Rule {
+pub(crate) fn rule(code: &str) -> &'static Rule {
     RULES
         .iter()
         .find(|r| r.code == code)
@@ -129,6 +134,15 @@ pub struct Finding {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct CheckOutput<'a> {
     pub findings: &'a [Finding],
+    pub typecheck: TypeCheck,
+}
+
+/// Whether the TypeScript check ran. `skipped` is the reason when it did not.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct TypeCheck {
+    pub ran: bool,
+    pub checker: Option<String>,
+    pub skipped: Option<String>,
 }
 
 /// A rule hit at a byte offset of one source file.
