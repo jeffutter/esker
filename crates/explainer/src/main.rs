@@ -1,6 +1,7 @@
 mod check;
 #[cfg(test)]
 mod check_tests;
+mod contract;
 mod doctor;
 #[cfg(test)]
 mod kit_tests;
@@ -108,6 +109,16 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Print a JSON schema (or TypeScript declarations) for a file or output format.
+    Schema {
+        /// video, take, check, voice, doctor, render, verify, scene or kit. Omit to list them.
+        name: Option<String>,
+    },
+    /// Print authoring documentation. Omit the topic to list the topics.
+    Docs {
+        /// scene, rules, kit or types.
+        topic: Option<String>,
+    },
 }
 
 /// One source of check findings. EXP-2.4 (tsc) and the stale-take check add entries here.
@@ -125,7 +136,13 @@ fn check_command(json: bool, dir: PathBuf) -> Exit {
     let sources: Vec<FindingSource> = vec![check::scan];
     let findings: Vec<check::Finding> = sources.iter().flat_map(|s| s(&dir, &video)).collect();
     if json {
-        println!("{}", serde_json::json!({ "findings": findings }));
+        println!(
+            "{}",
+            serde_json::to_string(&check::CheckOutput {
+                findings: &findings
+            })
+            .unwrap()
+        );
     } else {
         for f in &findings {
             println!(
@@ -216,13 +233,14 @@ fn render_command(
             if json {
                 println!(
                     "{}",
-                    serde_json::json!({
-                        "frames": s.frames,
-                        "workers": s.workers,
-                        "seconds": s.seconds,
-                        "fps_effective": fps,
-                        "out": opts.output.path(),
+                    serde_json::to_string(&render::RenderOutput {
+                        frames: s.frames,
+                        workers: s.workers,
+                        seconds: s.seconds,
+                        fps_effective: fps,
+                        out: opts.output.path().to_path_buf(),
                     })
+                    .unwrap()
                 );
             } else {
                 println!(
@@ -264,22 +282,20 @@ fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
         Err(e) => return fail(e),
     };
     if json {
-        let differing: Vec<_> = report
-            .differing
-            .iter()
-            .map(|d| {
-                serde_json::json!({
-                    "scene": d.scene,
-                    "dir": d.dir,
-                    "frame": d.frame,
-                    "ms": d.ms,
+        let out = verify::VerifyOutput {
+            sampled: report.sampled,
+            differing: report
+                .differing
+                .iter()
+                .map(|d| verify::DifferenceOutput {
+                    scene: d.scene,
+                    dir: d.dir.clone(),
+                    frame: d.frame,
+                    ms: d.ms,
                 })
-            })
-            .collect();
-        println!(
-            "{}",
-            serde_json::json!({ "sampled": report.sampled, "differing": differing })
-        );
+                .collect(),
+        };
+        println!("{}", serde_json::to_string(&out).unwrap());
     } else {
         for d in &report.differing {
             println!(
@@ -295,6 +311,38 @@ fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
         Exit::Success
     } else {
         Exit::Findings
+    }
+}
+
+/// Prints `text` (or the index when `name` is `None`); an unknown name is a usage error.
+fn contract_command(
+    json: bool,
+    kind: &str,
+    name: Option<String>,
+    lookup: fn(&str) -> Option<String>,
+    index: fn() -> String,
+) -> Exit {
+    let Some(name) = name else {
+        print!("{}", index());
+        return Exit::Success;
+    };
+    match lookup(&name) {
+        Some(text) => {
+            // Schemas are JSON already; docs and declarations are wrapped for --json.
+            if json && kind == "docs" {
+                println!("{}", serde_json::json!({ "topic": name, "text": text }));
+            } else {
+                print!("{text}");
+                if !text.ends_with('\n') {
+                    println!();
+                }
+            }
+            Exit::Success
+        }
+        None => {
+            eprintln!("{kind}: unknown name {name:?}; valid names:\n{}", index());
+            Exit::Usage
+        }
     }
 }
 
@@ -322,5 +370,21 @@ fn main() -> ProcessExitCode {
             scene,
             dry_run,
         } => voice_command(cli.json, dir, scene, dry_run).into(),
+        Command::Schema { name } => contract_command(
+            cli.json,
+            "schema",
+            name,
+            contract::schema,
+            contract::schema_index,
+        )
+        .into(),
+        Command::Docs { topic } => contract_command(
+            cli.json,
+            "docs",
+            topic,
+            contract::docs,
+            contract::docs_index,
+        )
+        .into(),
     }
 }

@@ -187,9 +187,9 @@ pub fn tokens(s: &str) -> Vec<String> {
 
 // ---- video.toml ----
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawVideo {
+pub(crate) struct RawVideo {
     schema: u32,
     title: String,
     size: [u32; 2],
@@ -204,37 +204,39 @@ struct RawVideo {
     effect: Vec<RawEffect>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawScene {
+pub(crate) struct RawScene {
+    #[schemars(with = "String")]
     id: Spanned<String>,
     transition: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawMusic {
+pub(crate) struct RawMusic {
     file: String,
     gain_db: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawEffect {
+pub(crate) struct RawEffect {
     file: String,
+    #[schemars(with = "String")]
     at: Spanned<String>,
 }
 
 /// `takes/<id>.words.json`: what the aligner heard, and the hashes of what produced it
 /// (see `voice` for what they cover).
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Take {
     pub text_hash: String,
     pub voice_hash: String,
     pub words: Vec<TakeWord>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TakeWord {
     pub word: String,
     pub start_ms: Ms,

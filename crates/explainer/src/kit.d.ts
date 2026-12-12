@@ -1,5 +1,8 @@
 // Declarations for the effect kit that scenes import from "/__kit.js".
 // Map the specifier to this file with tsconfig `paths`: { "/__kit.js": ["./kit.d.ts"] }.
+// It imports scene.d.ts, so keep the two files in one directory.
+import type { SceneContext } from "./scene";
+
 export interface EffectOptions {
 	/** Start time in milliseconds from scene start. */
 	at?: number;
@@ -9,16 +12,8 @@ export interface EffectOptions {
 	easing?: string;
 }
 
-export interface SceneLike {
-	root: ShadowRoot;
-	random(): number;
-	animate(
-		el: Element,
-		keyframes: Keyframe[],
-		o?: { at?: number; duration?: number; easing?: string },
-	): Animation;
-	onSeek(fn: (t: number) => void | Promise<void>): void;
-}
+/** The `scene` argument of a scene (declared in scene.d.ts, next to this file). */
+export type SceneLike = SceneContext;
 
 /** Opacity 0 to 1. Hidden before `at`. */
 export function fade(scene: SceneLike, el: Element, o?: EffectOptions): void;

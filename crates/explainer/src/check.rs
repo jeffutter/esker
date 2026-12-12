@@ -23,7 +23,6 @@ use std::path::{Path, PathBuf};
 use crate::project::Video;
 use crate::strip::{line_col, typescript_source_type};
 
-#[allow(dead_code)] // `reason` is read by `docs` (EXP-2.3)
 pub struct Rule {
     pub code: &'static str,
     pub reason: &'static str,
@@ -115,7 +114,7 @@ fn rule(code: &str) -> &'static Rule {
         .unwrap_or_else(|| panic!("no rule {code}"))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct Finding {
     pub code: &'static str,
     pub scene: String,
@@ -124,6 +123,12 @@ pub struct Finding {
     pub col: usize,
     pub message: String,
     pub use_instead: &'static str,
+}
+
+/// The `check --json` document.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct CheckOutput<'a> {
+    pub findings: &'a [Finding],
 }
 
 /// A rule hit at a byte offset of one source file.

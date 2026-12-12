@@ -790,7 +790,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
 }
 
 /// What `explainer voice` did for one scene.
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 pub struct SceneReport {
     pub scene: String,
     /// `generated` after a run; `fresh`, `stale` or `missing` for a dry run or an untouched take.

@@ -146,3 +146,18 @@ pub async fn verify(timing: Timing, opts: &Options) -> Result<Report, RenderErro
     }
     Ok(report)
 }
+
+/// The `verify --json` document.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct VerifyOutput {
+    pub sampled: usize,
+    pub differing: Vec<DifferenceOutput>,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct DifferenceOutput {
+    pub scene: usize,
+    pub dir: PathBuf,
+    pub frame: u32,
+    pub ms: f64,
+}

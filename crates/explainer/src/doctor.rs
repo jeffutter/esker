@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct ToolReport {
     pub name: &'static str,
     pub found: bool,
@@ -14,8 +14,8 @@ pub struct ToolReport {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
-struct Report {
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct Report {
     ok: bool,
     tools: Vec<ToolReport>,
 }

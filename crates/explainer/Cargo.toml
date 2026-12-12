@@ -34,3 +34,7 @@ roxmltree = "0.21"
 similar = "2"
 sha2 = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "multipart", "json", "rustls"] }
+schemars = "1.2.3"
+
+[dev-dependencies]
+jsonschema = "0.65.0"

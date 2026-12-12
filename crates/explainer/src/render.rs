@@ -38,6 +38,16 @@ pub const DEFAULT_CHUNK_FRAMES: u32 = 32;
 const MAX_DIMENSION: u32 = 8192;
 const MAX_FPS: u32 = 240;
 
+/// The `render --json` document.
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct RenderOutput {
+    pub frames: usize,
+    pub workers: usize,
+    pub seconds: f64,
+    pub fps_effective: f64,
+    pub out: std::path::PathBuf,
+}
+
 #[derive(Debug)]
 pub struct RenderError {
     pub exit: Exit,

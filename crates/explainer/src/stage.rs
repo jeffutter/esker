@@ -48,8 +48,7 @@ const RUNTIME_JS: &str = include_str!("runtime.js");
 
 /// The effect kit that scenes import as `/__kit.js`, kept as TypeScript and stripped on request.
 const KIT_TS: &str = include_str!("kit.ts");
-/// Declarations for the kit, for the later `schema` and `docs` commands.
-#[allow(dead_code)]
+/// Declarations for the kit, served by `schema kit` and `docs kit`.
 pub const KIT_DTS: &str = include_str!("kit.d.ts");
 
 /// Serves `/__runtime.js`, `/__kit.js`, TypeScript files with their types stripped, and
