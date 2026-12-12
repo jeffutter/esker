@@ -1,0 +1,156 @@
+{
+  "text_hash": "fixture",
+  "voice_hash": "fixture",
+  "words": [
+    {
+      "word": "Most",
+      "start_ms": 0,
+      "end_ms": 200
+    },
+    {
+      "word": "rebuilds",
+      "start_ms": 200,
+      "end_ms": 700
+    },
+    {
+      "word": "don't",
+      "start_ms": 700,
+      "end_ms": 900
+    },
+    {
+      "word": "change",
+      "start_ms": 900,
+      "end_ms": 1300
+    },
+    {
+      "word": "anything",
+      "start_ms": 1300,
+      "end_ms": 1800
+    },
+    {
+      "word": "a",
+      "start_ms": 1800,
+      "end_ms": 1900
+    },
+    {
+      "word": "user",
+      "start_ms": 1900,
+      "end_ms": 2200
+    },
+    {
+      "word": "can",
+      "start_ms": 2200,
+      "end_ms": 2400
+    },
+    {
+      "word": "see.",
+      "start_ms": 2400,
+      "end_ms": 2900
+    },
+    {
+      "word": "It",
+      "start_ms": 3100,
+      "end_ms": 3250
+    },
+    {
+      "word": "takes",
+      "start_ms": 3250,
+      "end_ms": 3600
+    },
+    {
+      "word": "two",
+      "start_ms": 3600,
+      "end_ms": 3800
+    },
+    {
+      "word": "X",
+      "start_ms": 3800,
+      "end_ms": 3900
+    },
+    {
+      "word": "X",
+      "start_ms": 3900,
+      "end_ms": 4000
+    },
+    {
+      "word": "hash",
+      "start_ms": 4000,
+      "end_ms": 4300
+    },
+    {
+      "word": "sixty",
+      "start_ms": 4300,
+      "end_ms": 4700
+    },
+    {
+      "word": "four",
+      "start_ms": 4700,
+      "end_ms": 5000
+    },
+    {
+      "word": "hashes.",
+      "start_ms": 5000,
+      "end_ms": 5500
+    },
+    {
+      "word": "It",
+      "start_ms": 7000,
+      "end_ms": 7150
+    },
+    {
+      "word": "runs",
+      "start_ms": 7150,
+      "end_ms": 7500
+    },
+    {
+      "word": "three",
+      "start_ms": 7500,
+      "end_ms": 7900
+    },
+    {
+      "word": "times",
+      "start_ms": 7900,
+      "end_ms": 8300
+    },
+    {
+      "word": "on",
+      "start_ms": 8300,
+      "end_ms": 8400
+    },
+    {
+      "word": "the",
+      "start_ms": 8400,
+      "end_ms": 8500
+    },
+    {
+      "word": "C",
+      "start_ms": 8500,
+      "end_ms": 8600
+    },
+    {
+      "word": "P",
+      "start_ms": 8600,
+      "end_ms": 8700
+    },
+    {
+      "word": "U",
+      "start_ms": 8700,
+      "end_ms": 8800
+    },
+    {
+      "word": "over",
+      "start_ms": 8800,
+      "end_ms": 9000
+    },
+    {
+      "word": "HTTP",
+      "start_ms": 9000,
+      "end_ms": 9300
+    },
+    {
+      "word": "two.",
+      "start_ms": 9300,
+      "end_ms": 9500
+    }
+  ]
+}

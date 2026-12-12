@@ -1,0 +1,108 @@
+use crate::project::*;
+use std::path::PathBuf;
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+fn load_err(name: &str) -> String {
+    Video::load(&fixture(name))
+        .expect_err("fixture should fail")
+        .to_string()
+}
+
+#[test]
+fn basic_fixture_resolves_every_mark() {
+    let v = Video::load(&fixture("project-basic")).expect("load");
+    assert_eq!(v.title, "Fixture video");
+    assert_eq!(v.size, [1280, 720]);
+    let s = &v.scenes[0];
+    assert_eq!(s.transition.as_deref(), Some("wipe"));
+    assert_eq!(s.cues.len(), 2);
+    assert_eq!(s.cues["two-hashes"], 3100);
+    assert_eq!(s.cues["repeat"], 7000);
+    // "3" heard as "three", "HTTP2" heard as "HTTP two"
+    let times = s.words.iter().find(|w| w.caption == "3").unwrap();
+    assert_eq!((times.start_ms, times.end_ms), (Some(7500), Some(7900)));
+    let http = s.words.iter().find(|w| w.caption == "HTTP2.").unwrap();
+    assert_eq!((http.start_ms, http.end_ms), (Some(9000), Some(9500)));
+    // acronym aliased to spoken words keeps its caption and spans the alias
+    let hash = s.words.iter().find(|w| w.caption == "XXH64").unwrap();
+    assert_eq!((hash.start_ms, hash.end_ms), (Some(3800), Some(5000)));
+    // heard as three letters: only the start is mapped, spanning the run
+    let cpu = s.words.iter().find(|w| w.caption == "CPU").unwrap();
+    assert_eq!((cpu.start_ms, cpu.end_ms), (Some(8500), Some(8800)));
+    assert_eq!(
+        s.breaks,
+        vec![Break {
+            before_word: 14,
+            ms: 1500
+        }]
+    );
+    assert_eq!(v.music[0].gain_db, Some(-18.0));
+    assert_eq!(v.effects[0].at_ms, 3400);
+}
+
+#[test]
+fn resolve_syntax() {
+    let v = Video::load(&fixture("project-basic")).unwrap();
+    let s = &v.scenes[0];
+    assert_eq!(s.resolve("repeat"), Ok(7000));
+    assert_eq!(s.resolve("repeat+0.3s"), Ok(7300));
+    assert_eq!(s.resolve("two-hashes-200ms"), Ok(2900));
+    assert_eq!(s.resolve("two-hashes"), Ok(3100));
+    assert_eq!(s.resolve("0.5s"), Ok(500));
+    assert_eq!(s.resolve("1200"), Ok(1200));
+    assert!(
+        s.resolve("repeat-9s")
+            .unwrap_err()
+            .contains("before the start")
+    );
+    let e = s.resolve("nope").unwrap_err();
+    assert!(
+        e.contains("unknown cue \"nope\"") && e.contains("repeat, two-hashes"),
+        "{e}"
+    );
+}
+
+#[test]
+fn token_normalization() {
+    assert_eq!(tokens("XXH64"), ["xxh", "64"]);
+    assert_eq!(tokens("HTTP2."), ["http", "2"]);
+    assert_eq!(tokens("don't"), ["don", "t"]);
+    assert_eq!(
+        tokens("X X hash sixty four"),
+        ["x", "x", "hash", "sixty", "four"]
+    );
+    assert!(tokens("-- ...").is_empty());
+}
+
+#[test]
+fn unresolvable_mark_names_file_and_line() {
+    let e = load_err("project-bad-mark");
+    assert!(e.contains("scenes/intro/narration.xml:3:"), "{e}");
+    assert!(
+        e.contains("mark \"gone\"") && e.contains("\"brave\""),
+        "{e}"
+    );
+}
+
+#[test]
+fn unsupported_element_names_file_and_line() {
+    let e = load_err("project-bad-xml");
+    assert!(
+        e.contains("scenes/intro/narration.xml:3:") && e.contains("<emphasis>"),
+        "{e}"
+    );
+}
+
+#[test]
+fn unknown_cue_in_effect_names_video_toml_line() {
+    let e = load_err("project-bad-cue");
+    assert!(
+        e.contains("video.toml:11:") && e.contains("unknown cue \"nope\""),
+        "{e}"
+    );
+}

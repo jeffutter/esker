@@ -1,0 +1,11 @@
+schema = 1
+title = "Bad cue"
+size = [1280, 720]
+fps = 30
+
+[[scene]]
+id = "intro"
+
+[[effect]]
+file = "audio/tick.mp3"
+at = "intro:nope"

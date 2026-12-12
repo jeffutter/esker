@@ -1,0 +1,619 @@
+//! A video project on disk: `video.toml`, `scenes/<id>/narration.xml` and
+//! `takes/<id>.words.json`, checked and joined into one `Video`.
+//!
+//! `Video::load` is the only entry point. It parses the three file formats, aligns the script
+//! against the speech aligner's words, resolves every `<mark>` to a scene-local time, and
+//! reports any failure as `path:line: message`. Cue times are milliseconds from the start of
+//! their scene.
+#![allow(dead_code)] // callers (takes, check, render wiring) arrive in later tickets
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use similar::{Algorithm, DiffOp, capture_diff_slices};
+use toml::Spanned;
+
+pub type Ms = u64;
+
+#[derive(Debug)]
+pub struct ProjectError {
+    pub file: PathBuf,
+    pub line: usize,
+    pub message: String,
+}
+
+impl ProjectError {
+    pub fn exit(&self) -> crate::Exit {
+        crate::Exit::Findings
+    }
+}
+
+impl fmt::Display for ProjectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}: {}", self.file.display(), self.line, self.message)
+    }
+}
+
+impl std::error::Error for ProjectError {}
+
+fn err(file: &Path, line: usize, message: impl Into<String>) -> ProjectError {
+    ProjectError {
+        file: file.to_path_buf(),
+        line,
+        message: message.into(),
+    }
+}
+
+#[derive(Debug)]
+pub struct Video {
+    pub title: String,
+    pub size: [u32; 2],
+    pub fps: u32,
+    pub browser: Option<String>,
+    pub voice: Option<String>,
+    pub scenes: Vec<Scene>,
+    pub music: Vec<Music>,
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Debug)]
+pub struct Music {
+    pub file: String,
+    pub gain_db: Option<f64>,
+}
+
+#[derive(Debug)]
+pub struct Effect {
+    pub file: String,
+    pub scene: String,
+    /// Scene-local time the effect plays at.
+    pub at_ms: Ms,
+}
+
+#[derive(Debug)]
+pub struct Scene {
+    pub id: String,
+    pub transition: Option<String>,
+    /// Spoken words in order, as captioned, with the aligner's times where it found them.
+    pub words: Vec<Word>,
+    /// Silences from `<break>`: `before_word` is the index of the word that follows.
+    pub breaks: Vec<Break>,
+    /// Cue name to scene-local start time.
+    pub cues: BTreeMap<String, Ms>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    pub caption: String,
+    pub start_ms: Option<Ms>,
+    pub end_ms: Option<Ms>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Break {
+    pub before_word: usize,
+    pub ms: Ms,
+}
+
+impl Scene {
+    /// Resolves `cue`, `cue+0.3s`, `cue-200ms`, `0.5s` or plain milliseconds to a scene-local
+    /// time. Cue names may contain `-`; a trailing `-<duration>` is an offset only when it
+    /// parses as one.
+    pub fn resolve(&self, at: &str) -> Result<Ms, String> {
+        let at = at.trim();
+        if let Ok(ms) = at.parse::<Ms>() {
+            return Ok(ms);
+        }
+        if let Some(ms) = parse_duration(at) {
+            return Ok(ms as Ms);
+        }
+        for (i, c) in at.char_indices().rev() {
+            if (c == '+' || c == '-')
+                && i > 0
+                && let Some(offset) = parse_duration(&at[i + 1..])
+            {
+                let base = self.cue(&at[..i])? as i64;
+                let ms = if c == '+' {
+                    base + offset
+                } else {
+                    base - offset
+                };
+                return u64::try_from(ms)
+                    .map_err(|_| format!("\"{at}\" is before the start of scene \"{}\"", self.id));
+            }
+        }
+        self.cue(at).map(|ms| ms as Ms)
+    }
+
+    fn cue(&self, name: &str) -> Result<Ms, String> {
+        self.cues.get(name).copied().ok_or_else(|| {
+            let known: Vec<&str> = self.cues.keys().map(String::as_str).collect();
+            format!(
+                "unknown cue \"{name}\" in scene \"{}\" (known: {})",
+                self.id,
+                if known.is_empty() {
+                    "none".into()
+                } else {
+                    known.join(", ")
+                }
+            )
+        })
+    }
+}
+
+/// `1.5s` or `500ms` as whole milliseconds. Digits and `.` only, so cue names never parse.
+fn parse_duration(s: &str) -> Option<i64> {
+    let (num, scale) = match s.strip_suffix("ms") {
+        Some(n) => (n, 1.0),
+        None => (s.strip_suffix('s')?, 1000.0),
+    };
+    if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let v: f64 = num.parse().ok()?;
+    Some((v * scale).round() as i64)
+}
+
+/// Lowercase alphanumeric runs, split again at letter/digit boundaries, so "XXH64" and
+/// "xxh 64", "HTTP2" and "http two" line up token by token. This is the single place that
+/// decides what counts as the same word.
+pub fn tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut kind = 0u8;
+    for c in s.chars() {
+        let k = if c.is_alphabetic() {
+            1
+        } else if c.is_numeric() {
+            2
+        } else {
+            0
+        };
+        if (k == 0 || k != kind) && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if k != 0 {
+            cur.extend(c.to_lowercase());
+        }
+        kind = k;
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+// ---- video.toml ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVideo {
+    schema: u32,
+    title: String,
+    size: [u32; 2],
+    fps: u32,
+    browser: Option<String>,
+    voice: Option<String>,
+    #[serde(default)]
+    scene: Vec<RawScene>,
+    #[serde(default)]
+    music: Vec<RawMusic>,
+    #[serde(default)]
+    effect: Vec<RawEffect>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScene {
+    id: Spanned<String>,
+    transition: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMusic {
+    file: String,
+    gain_db: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEffect {
+    file: String,
+    at: Spanned<String>,
+}
+
+#[derive(Deserialize)]
+struct RawTake {
+    #[allow(dead_code)]
+    text_hash: String,
+    #[allow(dead_code)]
+    voice_hash: String,
+    words: Vec<TakeWord>,
+}
+
+#[derive(Deserialize)]
+struct TakeWord {
+    word: String,
+    start_ms: Ms,
+    end_ms: Ms,
+}
+
+fn line_at(src: &str, offset: usize) -> usize {
+    src[..offset.min(src.len())].matches('\n').count() + 1
+}
+
+impl Video {
+    pub fn load(dir: &Path) -> Result<Video, ProjectError> {
+        let toml_path = dir.join("video.toml");
+        let src = std::fs::read_to_string(&toml_path)
+            .map_err(|e| err(&toml_path, 1, format!("cannot read: {e}")))?;
+        let raw: RawVideo = toml::from_str(&src).map_err(|e| {
+            let line = e.span().map_or(1, |s| line_at(&src, s.start));
+            err(&toml_path, line, e.message().to_string())
+        })?;
+        if raw.schema != 1 {
+            return Err(err(
+                &toml_path,
+                1,
+                format!("unsupported schema {}", raw.schema),
+            ));
+        }
+        if raw.size[0] == 0 || raw.size[1] == 0 || raw.fps == 0 {
+            return Err(err(&toml_path, 1, "size and fps must be positive"));
+        }
+
+        let mut scenes: Vec<Scene> = Vec::new();
+        for rs in &raw.scene {
+            let id = rs.id.get_ref().as_str();
+            let line = line_at(&src, rs.id.span().start);
+            if id.is_empty()
+                || !id
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+            {
+                return Err(err(&toml_path, line, format!("invalid scene id \"{id}\"")));
+            }
+            if scenes.iter().any(|s| s.id == id) {
+                return Err(err(
+                    &toml_path,
+                    line,
+                    format!("duplicate scene id \"{id}\""),
+                ));
+            }
+            let mut scene = load_scene(dir, id, &toml_path, line)?;
+            scene.transition = rs.transition.clone();
+            scenes.push(scene);
+        }
+
+        let mut effects = Vec::new();
+        for e in &raw.effect {
+            let line = line_at(&src, e.at.span().start);
+            let at = e.at.get_ref();
+            let Some((scene_id, rest)) = at.split_once(':') else {
+                return Err(err(
+                    &toml_path,
+                    line,
+                    format!("effect at \"{at}\" must be scene:cue"),
+                ));
+            };
+            let scene = scenes
+                .iter()
+                .find(|s| s.id == scene_id)
+                .ok_or_else(|| err(&toml_path, line, format!("unknown scene \"{scene_id}\"")))?;
+            let at_ms = scene.resolve(rest).map_err(|m| err(&toml_path, line, m))?;
+            effects.push(Effect {
+                file: e.file.clone(),
+                scene: scene_id.to_string(),
+                at_ms,
+            });
+        }
+
+        Ok(Video {
+            title: raw.title,
+            size: raw.size,
+            fps: raw.fps,
+            browser: raw.browser,
+            voice: raw.voice,
+            scenes,
+            music: raw
+                .music
+                .into_iter()
+                .map(|m| Music {
+                    file: m.file,
+                    gain_db: m.gain_db,
+                })
+                .collect(),
+            effects,
+        })
+    }
+}
+
+fn load_scene(
+    dir: &Path,
+    id: &str,
+    toml_path: &Path,
+    toml_line: usize,
+) -> Result<Scene, ProjectError> {
+    let xml_path = dir.join("scenes").join(id).join("narration.xml");
+    let xml = std::fs::read_to_string(&xml_path).map_err(|e| {
+        err(
+            toml_path,
+            toml_line,
+            format!("scene \"{id}\": cannot read {}: {e}", xml_path.display()),
+        )
+    })?;
+    let narration = parse_narration(&xml, &xml_path)?;
+
+    let take_path = dir.join("takes").join(format!("{id}.words.json"));
+    let take_src = std::fs::read_to_string(&take_path)
+        .map_err(|e| err(&take_path, 1, format!("cannot read: {e}")))?;
+    let take: RawTake = serde_json::from_str(&take_src)
+        .map_err(|e| err(&take_path, e.line().max(1), e.to_string()))?;
+    if let Some(w) = take.words.iter().find(|w| w.end_ms < w.start_ms) {
+        return Err(err(
+            &take_path,
+            1,
+            format!("word \"{}\" ends before it starts", w.word),
+        ));
+    }
+
+    // Flatten both sides to tokens; a script word owns the token range it expands to.
+    let mut script: Vec<String> = Vec::new();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for w in &narration.words {
+        let a = script.len();
+        script.extend(tokens(&w.spoken));
+        ranges.push((a, script.len()));
+    }
+    let mut heard: Vec<String> = Vec::new();
+    let mut heard_time: Vec<(Ms, Ms)> = Vec::new();
+    for w in &take.words {
+        for t in tokens(&w.word) {
+            heard.push(t);
+            heard_time.push((w.start_ms, w.end_ms));
+        }
+    }
+    let mapped = align(&script, &heard, &heard_time);
+
+    let mut cues = BTreeMap::new();
+    for m in &narration.marks {
+        let (a, b) = ranges[m.word];
+        let start = mapped
+            .get(a)
+            .filter(|_| a < b)
+            .copied()
+            .flatten()
+            .map(|t| t.0);
+        let Some(start) = start else {
+            return Err(err(
+                &xml_path,
+                m.line,
+                format!(
+                    "mark \"{}\": word \"{}\" (line {}) not found in {}",
+                    m.name,
+                    narration.words[m.word].caption,
+                    narration.words[m.word].line,
+                    take_path.display()
+                ),
+            ));
+        };
+        cues.insert(m.name.clone(), start);
+    }
+
+    let words = narration
+        .words
+        .iter()
+        .zip(&ranges)
+        .map(|(w, &(a, b))| Word {
+            caption: w.caption.clone(),
+            start_ms: mapped[a..b].iter().flatten().next().map(|t| t.0),
+            end_ms: mapped[a..b].iter().flatten().next_back().map(|t| t.1),
+        })
+        .collect();
+
+    Ok(Scene {
+        id: id.to_string(),
+        transition: None,
+        words,
+        breaks: narration.breaks,
+        cues,
+    })
+}
+
+/// Maps each script token to the aligner time of the token it matches. Equal runs map one to
+/// one. A replaced run of equal length maps pairwise ("3" heard as "three"); a replaced run of
+/// different length maps only its first script token, spanning the whole heard run.
+fn align(script: &[String], heard: &[String], heard_time: &[(Ms, Ms)]) -> Vec<Option<(Ms, Ms)>> {
+    let mut out = vec![None; script.len()];
+    for op in capture_diff_slices(Algorithm::Myers, script, heard) {
+        match op {
+            DiffOp::Equal {
+                old_index,
+                new_index,
+                len,
+            } => {
+                for i in 0..len {
+                    out[old_index + i] = Some(heard_time[new_index + i]);
+                }
+            }
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                if old_len == new_len {
+                    for i in 0..old_len {
+                        out[old_index + i] = Some(heard_time[new_index + i]);
+                    }
+                } else {
+                    out[old_index] = Some((
+                        heard_time[new_index].0,
+                        heard_time[new_index + new_len - 1].1,
+                    ));
+                }
+            }
+            DiffOp::Delete { .. } | DiffOp::Insert { .. } => {}
+        }
+    }
+    out
+}
+
+// ---- narration.xml ----
+
+struct ScriptWord {
+    caption: String,
+    spoken: String,
+    line: usize,
+}
+
+struct Mark {
+    name: String,
+    /// Index of the script word the mark precedes.
+    word: usize,
+    line: usize,
+}
+
+struct Narration {
+    words: Vec<ScriptWord>,
+    marks: Vec<Mark>,
+    breaks: Vec<Break>,
+}
+
+fn parse_narration(src: &str, path: &Path) -> Result<Narration, ProjectError> {
+    let doc = roxmltree::Document::parse(src)
+        .map_err(|e| err(path, e.pos().row as usize, e.to_string()))?;
+    let line_of = |n: roxmltree::Node| doc.text_pos_at(n.range().start).row as usize;
+    let root = doc.root_element();
+    if root.tag_name().name() != "speak" {
+        return Err(err(path, line_of(root), "root element must be <speak>"));
+    }
+    if let Some(a) = root.attributes().next() {
+        return Err(err(
+            path,
+            line_of(root),
+            format!("<speak> has unsupported attribute \"{}\"", a.name()),
+        ));
+    }
+
+    let mut out = Narration {
+        words: Vec::new(),
+        marks: Vec::new(),
+        breaks: Vec::new(),
+    };
+    for node in root.children() {
+        let line = line_of(node);
+        if node.is_text() {
+            let text = node.text().unwrap_or("");
+            let mut offset = 0;
+            for piece in text.split_inclusive(char::is_whitespace) {
+                let word = piece.trim();
+                if !word.is_empty() && !tokens(word).is_empty() {
+                    let nl = text[..offset].matches('\n').count();
+                    out.words.push(ScriptWord {
+                        caption: word.into(),
+                        spoken: word.into(),
+                        line: line + nl,
+                    });
+                }
+                offset += piece.len();
+            }
+        } else if node.is_element() {
+            let name = node.tag_name().name();
+            let allowed: &[&str] = match name {
+                "mark" => &["name"],
+                "sub" => &["alias"],
+                "break" => &["time"],
+                _ => {
+                    return Err(err(
+                        path,
+                        line,
+                        format!("unsupported element <{name}> (allowed: mark, sub, break)"),
+                    ));
+                }
+            };
+            if let Some(a) = node.attributes().find(|a| !allowed.contains(&a.name())) {
+                return Err(err(
+                    path,
+                    line,
+                    format!("<{name}> has unsupported attribute \"{}\"", a.name()),
+                ));
+            }
+            let attr = |n: &str| node.attribute(n).map(str::trim).filter(|v| !v.is_empty());
+            match name {
+                "mark" => {
+                    let mark =
+                        attr("name").ok_or_else(|| err(path, line, "<mark> needs a name"))?;
+                    if node.has_children() {
+                        return Err(err(path, line, "<mark> must be empty"));
+                    }
+                    if mark.chars().any(|c| c.is_whitespace() || c == ':') {
+                        return Err(err(
+                            path,
+                            line,
+                            format!("mark name \"{mark}\" must not contain spaces or ':'"),
+                        ));
+                    }
+                    if out.marks.iter().any(|m| m.name == mark) {
+                        return Err(err(path, line, format!("duplicate mark \"{mark}\"")));
+                    }
+                    out.marks.push(Mark {
+                        name: mark.into(),
+                        word: out.words.len(),
+                        line,
+                    });
+                }
+                "sub" => {
+                    let alias =
+                        attr("alias").ok_or_else(|| err(path, line, "<sub> needs an alias"))?;
+                    if node.children().any(|c| !c.is_text()) {
+                        return Err(err(path, line, "<sub> may contain only text"));
+                    }
+                    let caption = node
+                        .text()
+                        .unwrap_or("")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if caption.is_empty() {
+                        return Err(err(path, line, "<sub> needs text to caption"));
+                    }
+                    out.words.push(ScriptWord {
+                        caption,
+                        spoken: alias.into(),
+                        line,
+                    });
+                }
+                _ => {
+                    let time =
+                        attr("time").ok_or_else(|| err(path, line, "<break> needs a time"))?;
+                    if node.has_children() {
+                        return Err(err(path, line, "<break> must be empty"));
+                    }
+                    let ms = parse_duration(time).ok_or_else(|| {
+                        err(
+                            path,
+                            line,
+                            format!("break time \"{time}\" must look like 1.5s or 500ms"),
+                        )
+                    })?;
+                    out.breaks.push(Break {
+                        before_word: out.words.len(),
+                        ms: ms as Ms,
+                    });
+                }
+            }
+        }
+    }
+    if let Some(m) = out.marks.iter().find(|m| m.word >= out.words.len()) {
+        return Err(err(
+            path,
+            m.line,
+            format!("mark \"{}\" has no word after it", m.name),
+        ));
+    }
+    Ok(out)
+}

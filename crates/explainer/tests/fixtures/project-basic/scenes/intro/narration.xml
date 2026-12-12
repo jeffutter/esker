@@ -1,0 +1,6 @@
+<speak>
+Most rebuilds don't change anything a user can see.
+<mark name="two-hashes"/> It takes two <sub alias="X X hash sixty four">XXH64</sub> hashes.
+<break time="1.5s"/>
+<mark name="repeat"/> It runs 3 times on the CPU over HTTP2.
+</speak>

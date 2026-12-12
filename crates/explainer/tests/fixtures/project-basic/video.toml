@@ -1,0 +1,17 @@
+schema = 1
+title = "Fixture video"
+size = [1280, 720]
+fps = 30
+voice = "narrator"
+
+[[scene]]
+id = "intro"
+transition = "wipe"
+
+[[music]]
+file = "audio/bed.mp3"
+gain_db = -18
+
+[[effect]]
+file = "audio/tick.mp3"
+at = "intro:two-hashes+0.3s"
