@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "historyId": "856a1f60-7fc0-49f6-9261-8cd51caeb3a0",
+  "currentRevision": null,
+  "pendingChanges": false,
+  "files": {
+    "AGENTS.md": {
+      "hash": "729e31835a21c7b42ee006e2aacc63016abc05d26883f871ad3bf206943f2cfb",
+      "content": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hfhome/.cache/hyperframes/history/856a1f60-7fc0-49f6-9261-8cd51caeb3a0/blobs/72/729e31835a21c7b42ee006e2aacc63016abc05d26883f871ad3bf206943f2cfb"
+    },
+    "CLAUDE.md": {
+      "hash": "729e31835a21c7b42ee006e2aacc63016abc05d26883f871ad3bf206943f2cfb",
+      "content": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hfhome/.cache/hyperframes/history/856a1f60-7fc0-49f6-9261-8cd51caeb3a0/blobs/72/729e31835a21c7b42ee006e2aacc63016abc05d26883f871ad3bf206943f2cfb"
+    },
+    "hyperframes.json": {
+      "hash": "53dbce1e19aa713cbb12ee0bc4d206143b45ab15e6ffbfcaa8f69572d4d24d50",
+      "content": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hfhome/.cache/hyperframes/history/856a1f60-7fc0-49f6-9261-8cd51caeb3a0/blobs/53/53dbce1e19aa713cbb12ee0bc4d206143b45ab15e6ffbfcaa8f69572d4d24d50"
+    },
+    "index.html": {
+      "hash": "232720bfe18b133f8c41183de14de0a3ce6e44448db4849be40f8655f0d9d04c",
+      "content": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hfhome/.cache/hyperframes/history/856a1f60-7fc0-49f6-9261-8cd51caeb3a0/blobs/23/232720bfe18b133f8c41183de14de0a3ce6e44448db4849be40f8655f0d9d04c"
+    },
+    "meta.json": {
+      "hash": "e97b0afcbbdf3c4143f21eaff19cb6c23e79ffc91566d47b0156376d9de6e492",
+      "content": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hfhome/.cache/hyperframes/history/856a1f60-7fc0-49f6-9261-8cd51caeb3a0/blobs/e9/e97b0afcbbdf3c4143f21eaff19cb6c23e79ffc91566d47b0156376d9de6e492"
+    },
+    "package.json": {
+      "hash": "6a81d44e123a6e4a1eb9145bad3541d3efd38dd620e83d506a914bc1a91bc4d9",
+      "content": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hfhome/.cache/hyperframes/history/856a1f60-7fc0-49f6-9261-8cd51caeb3a0/blobs/6a/6a81d44e123a6e4a1eb9145bad3541d3efd38dd620e83d506a914bc1a91bc4d9"
+    }
+  },
+  "revisions": {},
+  "checks": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "snapshots": {
+    "latest": null,
+    "revisions": {},
+    "unversioned": []
+  },
+  "renders": {
+    "latest": {
+      "id": "f81e0510-5c9d-4560-8ad5-f20844c068bb",
+      "completedAt": 1796018895915,
+      "output": "/private/tmp/claude-501/-Users-jeffutter-src-esker/07ee3ca1-5f65-4dcf-8d71-bbbb1fe31bee/scratchpad/hf/pB",
+      "status": "completed",
+      "revision": null
+    },
+    "retainedRevisions": [
+      "d9ce305d-79f0-49ea-88d4-e5bc17977c29"
+    ]
+  },
+  "pendingArtifactCleanup": []
+}
