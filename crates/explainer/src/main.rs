@@ -1,3 +1,6 @@
+mod check;
+#[cfg(test)]
+mod check_tests;
 mod doctor;
 #[cfg(test)]
 mod kit_tests;
@@ -76,6 +79,12 @@ enum Command {
         #[arg(long)]
         shuffle_seed: Option<u64>,
     },
+    /// Validate scene code against the authoring deny list; exit 1 on findings.
+    Check {
+        /// The project directory (holds video.toml).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
     /// Generate takes/<id>.wav and .words.json for missing or stale scenes.
     Voice {
         /// The project directory (holds video.toml).
@@ -88,6 +97,37 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+}
+
+/// One source of check findings. EXP-2.4 (tsc) and the stale-take check add entries here.
+type FindingSource = fn(&std::path::Path, &project::Video) -> Vec<check::Finding>;
+
+fn check_command(json: bool, dir: PathBuf) -> Exit {
+    let video = match project::Video::load(&dir) {
+        Ok(v) => v,
+        Err(e) => {
+            // The project cannot be loaded at all, which is bad input and not a finding.
+            eprintln!("check: {e}");
+            return Exit::Usage;
+        }
+    };
+    let sources: Vec<FindingSource> = vec![check::scan];
+    let findings: Vec<check::Finding> = sources.iter().flat_map(|s| s(&dir, &video)).collect();
+    if json {
+        println!("{}", serde_json::json!({ "findings": findings }));
+    } else {
+        for f in &findings {
+            println!(
+                "{}:{}:{}  {}  {} (use: {})",
+                f.file, f.line, f.col, f.code, f.message, f.use_instead
+            );
+        }
+    }
+    if findings.is_empty() {
+        Exit::Success
+    } else {
+        Exit::Findings
+    }
 }
 
 fn voice_command(json: bool, dir: PathBuf, scene: Option<String>, dry_run: bool) -> Exit {
@@ -205,6 +245,7 @@ fn main() -> ProcessExitCode {
             workers,
             shuffle_seed,
         } => render_command(cli.json, timing, out, frames, workers, shuffle_seed).into(),
+        Command::Check { dir } => check_command(cli.json, dir).into(),
         Command::Voice {
             dir,
             scene,

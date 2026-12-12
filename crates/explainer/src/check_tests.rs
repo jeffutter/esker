@@ -1,0 +1,179 @@
+use crate::check::scan_source;
+
+fn codes(src: &str) -> Vec<&'static str> {
+    scan_source(src, &[]).into_iter().map(|h| h.code).collect()
+}
+
+fn one(src: &str, code: &str) {
+    assert_eq!(codes(src), vec![code.to_string()], "{src}");
+}
+
+#[test]
+fn each_row_fires() {
+    one("requestAnimationFrame(tick);", "EX-RAF");
+    one("window.requestAnimationFrame(tick);", "EX-RAF");
+    one("setTimeout(f, 10);", "EX-TIMER");
+    one("globalThis.setInterval(f, 10);", "EX-TIMER");
+    one("const t = Date.now();", "EX-CLOCK");
+    one("const t = performance.now();", "EX-CLOCK");
+    one("const d = new Date();", "EX-CLOCK");
+    one("const r = Math.random();", "EX-RANDOM");
+    one(
+        "const v = `<video src=\"a.mp4\" autoplay></video>`;",
+        "EX-AUTOPLAY",
+    );
+    one("v.autoplay = true;", "EX-AUTOPLAY");
+    one("const s = \"spinner.gif\";", "EX-ANIMATED-IMAGE");
+    one("const s = `<img src=\"a.webp\">`;", "EX-ANIMATED-IMAGE");
+    one("const s = \"a.apng\";", "EX-ANIMATED-IMAGE");
+    one(
+        "const s = `.a { animation-timeline: scroll(); }`;",
+        "EX-SCROLL-TIMELINE",
+    );
+    one("new ScrollTimeline({});", "EX-SCROLL-TIMELINE");
+    one(
+        "const b = new Blob([\"setInterval(() => postMessage(1), 10)\"]);",
+        "EX-WORKER-FREE",
+    );
+    one("new Worker(\"w.js\");", "EX-WORKER-FILE");
+    one(
+        "export default { seek(t) { el.animate([], 1); } };",
+        "EX-ANIM-IN-SEEK",
+    );
+    one(
+        "export default { seek(t) { new Animation(); } };",
+        "EX-ANIM-IN-SEEK",
+    );
+    one(
+        "export default { seek: (t) => { el.style.transition = \"all 1s\"; } };",
+        "EX-ANIM-IN-SEEK",
+    );
+    one(
+        "class S { seek(t) { el.style.setProperty(\"animation-name\", \"x\"); } }",
+        "EX-ANIM-IN-SEEK",
+    );
+    one("fetch(\"x\");", "EX-NETWORK");
+    one("new XMLHttpRequest();", "EX-NETWORK");
+    one("new WebSocket(u);", "EX-NETWORK");
+    one("new EventSource(u);", "EX-NETWORK");
+    one("navigator.sendBeacon(u);", "EX-NETWORK");
+    one(
+        "const h = `<img src=\"https://x.test/a.png\">`;",
+        "EX-NETWORK",
+    );
+    one(
+        "const h = `.a { background: url(https://x.test/a.png) }`;",
+        "EX-NETWORK",
+    );
+    one("img.src = \"https://x.test/a.png\";", "EX-NETWORK");
+    one("el.attachShadow({ mode: \"closed\" });", "EX-SHADOW-CLOSED");
+    one("document.createElement(\"iframe\");", "EX-IFRAME");
+    one("const h = `<iframe src=\"a.html\"></iframe>`;", "EX-IFRAME");
+}
+
+#[test]
+fn parse_error_is_a_finding_with_offset() {
+    let hits = scan_source("const x: = 1;\n", &[]);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].code, "EX-PARSE");
+    assert_eq!(hits[0].offset, 9);
+}
+
+#[test]
+fn allowed_patterns_are_clean() {
+    let src = r##"
+export default {
+  mount(root) {
+    const host = document.createElement("div");
+    const r = host.attachShadow({ mode: "open" });
+    r.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg"></svg><style>.a { animation: s 1s infinite }</style>`;
+    host.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, fill: "both" });
+    const w = new Worker(URL.createObjectURL(new Blob(["onmessage = (e) => postMessage(e.data * 2)"])));
+    new Date(1000);
+  },
+  async seek(t) {
+    ctx.fillRect(0, 0, t, 1);
+    await ask(w, t);
+    el.style.transform = `translateX(${t}px)`;
+  },
+};
+"##;
+    assert_eq!(codes(src), Vec::<&str>::new());
+}
+
+#[test]
+fn false_positive_guards() {
+    // Comments, other objects' members and look-alike names do not fire.
+    assert_eq!(
+        codes("// setTimeout(f) and Date.now() and requestAnimationFrame\nconst a = 1;"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("/* new Worker(\"w.js\") */ clock.setTimeout(f);"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("const x = clock.now(); const o = { setTimeout: 1 };"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("const y = rng.random(); const z = Foo.Math.random;"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        codes("const s = \"a.gifts\"; const t = \"my.webpage\";"),
+        Vec::<&str>::new()
+    );
+    // A style write or animate call outside seek is allowed.
+    assert_eq!(
+        codes(
+            "export default { mount() { el.style.transition = \"1s\"; el.animate([], 1); }, seek(t) {} };"
+        ),
+        Vec::<&str>::new()
+    );
+    // Only seek counts as seek, and a later method is outside it.
+    assert_eq!(
+        codes("export default { seek(t) {}, other() { el.animate([], 1); } };"),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn position_points_at_the_construct() {
+    let src = "const a = 1;\nconst b = Math.random();\n";
+    let hits = scan_source(src, &[]);
+    assert_eq!(hits[0].offset as usize, src.find("Math").unwrap());
+}
+
+#[test]
+fn animated_image_is_found_by_content_not_name() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("sneaky.png"), b"GIF89a\x01\x00").unwrap();
+    std::fs::write(
+        dir.path().join("anim.png"),
+        b"\x89PNG\r\n\x1a\n\0\0\0\x08acTL\0\0\0\x01\0\0\0\0",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("still.png"), b"\x89PNG\r\n\x1a\nIDAT").unwrap();
+    let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".to_vec();
+    webp.push(0x02);
+    webp.extend_from_slice(&[0; 8]);
+    std::fs::write(dir.path().join("anim2.png"), webp).unwrap();
+    let roots = [dir.path().to_path_buf()];
+    let src = "const a = `<img src=\"sneaky.png\"><img src=\"anim.png\"><img src='still.png'><img src=\"anim2.png\">`;\nconst b = \"missing.png\";";
+    let hits = scan_source(src, &roots);
+    let codes: Vec<_> = hits.iter().map(|h| h.code).collect();
+    assert_eq!(codes, vec!["EX-ANIMATED-IMAGE"; 3], "{hits:?}");
+    assert!(hits[0].message.contains("GIF"));
+    assert!(hits[1].message.contains("APNG"));
+    assert!(hits[2].message.contains("WebP"));
+}
+
+#[test]
+fn rules_table_has_unique_codes() {
+    let mut seen = std::collections::HashSet::new();
+    for r in crate::check::RULES {
+        assert!(seen.insert(r.code), "{}", r.code);
+        assert!(r.code.starts_with("EX-"));
+    }
+}

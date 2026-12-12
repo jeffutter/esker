@@ -32,17 +32,30 @@ pub enum StripError {
     },
 }
 
+/// The module dialect for a TypeScript file name (`.ts`, `.mts`, `.tsx`).
+pub(crate) fn typescript_source_type(filename: &str) -> Result<SourceType, StripError> {
+    SourceType::from_path(Path::new(filename))
+        .ok()
+        .filter(|t| t.is_typescript())
+        .map(|t| t.with_module(true))
+        .ok_or_else(|| StripError::SourceType {
+            filename: filename.to_string(),
+        })
+}
+
+/// 1-based line and column (in characters) of a byte `offset` into `source`.
+pub(crate) fn line_col(source: &str, offset: u32) -> (usize, usize) {
+    let before = &source[..(offset as usize).min(source.len())];
+    let line = before.matches('\n').count() + 1;
+    let col = before.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
+    (line, col)
+}
+
 /// Strip the types from TypeScript `source`. `filename` selects the dialect by
 /// extension (`.ts`, `.mts`, `.tsx`) and appears in error messages.
 pub fn strip_types(source: &str, filename: &str) -> Result<String, StripError> {
     let path = Path::new(filename);
-    let source_type = SourceType::from_path(path)
-        .ok()
-        .filter(|t| t.is_typescript())
-        .ok_or_else(|| StripError::SourceType {
-            filename: filename.to_string(),
-        })?
-        .with_module(true);
+    let source_type = typescript_source_type(filename)?;
 
     let fail = |stage: &'static str, diagnostics: Vec<_>| -> StripError {
         let details = diagnostics
@@ -50,9 +63,7 @@ pub fn strip_types(source: &str, filename: &str) -> Result<String, StripError> {
             .map(|d: oxc_diagnostics::OxcDiagnostic| {
                 // The rendered snippet has no file name, so lead with `file:line:col`.
                 let at = d.labels.first().map(|l| {
-                    let before = &source[..(l.offset() as usize).min(source.len())];
-                    let line = before.matches('\n').count() + 1;
-                    let col = before.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
+                    let (line, col) = line_col(source, l.offset());
                     format!("{filename}:{line}:{col}")
                 });
                 let text = d.render_with_source_code(source);
