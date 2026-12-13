@@ -251,3 +251,22 @@ fn the_real_checker_flags_a_type_error_and_passes_a_typed_scene() {
     assert_eq!(good.status.code(), Some(0), "{good:?}");
     assert_eq!(findings(&good).len(), 0);
 }
+
+#[test]
+fn video_rich_scene_passes_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&fixture("check-clean"), tmp.path());
+    std::fs::copy(
+        fixture("video-rich").join("scene.ts"),
+        tmp.path().join("scenes/x/scene.ts"),
+    )
+    .unwrap();
+    let out = check(tmp.path(), true);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(findings(&out).is_empty());
+}

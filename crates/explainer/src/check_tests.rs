@@ -177,3 +177,18 @@ fn rules_table_has_unique_codes() {
         assert!(r.code.starts_with("EX-"));
     }
 }
+
+#[test]
+fn raf_paint_wait_inside_seek_is_allowed() {
+    let src = "export default { seek(t) { return (async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); })(); } };";
+    assert!(codes(src).is_empty(), "{:?}", codes(src));
+}
+
+#[test]
+fn raf_outside_seek_still_fires() {
+    one(
+        "export default { mount() { requestAnimationFrame(tick); }, seek(t) {} };",
+        "EX-RAF",
+    );
+    one("function tick() { requestAnimationFrame(tick); }", "EX-RAF");
+}

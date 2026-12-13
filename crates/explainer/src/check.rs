@@ -47,7 +47,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         code: "EX-RAF",
-        reason: "requestAnimationFrame loops make frames depend on order",
+        reason: "requestAnimationFrame loops make frames depend on order (a paint wait inside seek is allowed)",
         use_instead: "seek(t)",
     },
     Rule {
@@ -523,7 +523,11 @@ impl<'a, 's> Visit<'a> for Scanner<'s> {
         let at = it.span.start;
         if let Some(name) = global_name(&it.callee) {
             match name.as_str() {
-                "requestAnimationFrame" => self.hit("EX-RAF", at, "requestAnimationFrame loop"),
+                // A paint wait inside seek (`await new Promise(r => requestAnimationFrame(r))`)
+                // is order-independent; loops and mount-time use are not.
+                "requestAnimationFrame" if !self.in_seek() => {
+                    self.hit("EX-RAF", at, "requestAnimationFrame loop")
+                }
                 "setTimeout" | "setInterval" => {
                     self.hit("EX-TIMER", at, format!("{name} fires in real time"))
                 }
