@@ -51,8 +51,12 @@ guessing, because the rules change with the binary.
    is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
 5. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
    `video.toml`. `--dry-run` only reports missing or stale takes.
-   - The config is found through `EXPLAINER_CONFIG` or `XDG_CONFIG_HOME`; both must be exported, not
-     just set in the shell (`docs voice` has a sandbox example). `base_url` is literal, no `$VAR`.
+   - The config is found through `EXPLAINER_CONFIG`, `XDG_CONFIG_HOME` (absolute only) or
+     `~/.config/explainer/config.toml`; the variables must be exported, not just set in the shell
+     (`docs voice` has a sandbox example). `base_url` is literal, no `$VAR`.
+   - `explainer doctor --install` keeps the browser in `$EXPLAINER_CACHE`, `$XDG_CACHE_HOME/explainer`
+     or `~/.cache/explainer` (a browser installed under `~/Library/Caches` is downloaded again);
+     `EXPLAINER_BROWSER` names one to use instead.
    - With no voice configured it exits 2 (usage) with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.

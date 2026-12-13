@@ -6,7 +6,8 @@
 //! is needed (a browser-downloaded copy hangs on first launch; see PLAN-explainer-maker.md).
 //!
 //! EXPLAINER_BROWSER_URL and EXPLAINER_BROWSER_SHA256 replace the source for a mirror or an
-//! air-gapped copy; both must be set together.
+//! air-gapped copy; both must be set together. This module reads no environment: the caller
+//! passes the cache directory and the overrides.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -48,14 +49,9 @@ fn platform() -> Result<&'static str, String> {
     }
 }
 
-/// `~/Library/Caches/explainer/browser/<version>`; HOME is required.
-fn install_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
-    Some(
-        PathBuf::from(home)
-            .join("Library/Caches/explainer/browser")
-            .join(BROWSER_VERSION),
-    )
+/// `<cache>/browser/<version>`, where `cache` is belay's `cache_dir` for this tool.
+pub(crate) fn install_dir(cache: &Path) -> PathBuf {
+    cache.join("browser").join(BROWSER_VERSION)
 }
 
 fn binary_in(dir: &Path, platform: &str) -> PathBuf {
@@ -65,8 +61,8 @@ fn binary_in(dir: &Path, platform: &str) -> PathBuf {
 }
 
 /// Where a previous `doctor --install` left the browser, if it is there and runnable.
-pub fn installed_browser() -> Option<PathBuf> {
-    let p = binary_in(&install_dir()?, platform().ok()?);
+pub fn installed_browser(cache: &Path) -> Option<PathBuf> {
+    let p = binary_in(&install_dir(cache), platform().ok()?);
     crate::doctor::is_executable(&p).then_some(p)
 }
 
@@ -97,12 +93,16 @@ fn download(url: &str, want_sha256: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Install the pinned browser unless it is already there. Returns the browser path and the URL
-/// it was downloaded from, if a download happened. Extraction goes to a sibling `.partial` directory and is renamed into
+/// Install the pinned browser into `cache` unless it is already there. Returns the browser path
+/// and the URL it was downloaded from, if a download happened. Extraction goes to a sibling `.partial` directory and is renamed into
 /// place, so an interrupted install never looks installed.
-pub fn install() -> Result<Installed, String> {
+pub fn install(
+    cache: &Path,
+    override_url: Option<String>,
+    override_sha: Option<String>,
+) -> Result<Installed, String> {
     let platform = platform()?;
-    let dir = install_dir().ok_or("HOME is not set; cannot choose an install directory")?;
+    let dir = install_dir(cache);
     let bin = binary_in(&dir, platform);
     if crate::doctor::is_executable(&bin) {
         return Ok(Installed {
@@ -111,12 +111,6 @@ pub fn install() -> Result<Installed, String> {
         });
     }
 
-    let override_url = std::env::var("EXPLAINER_BROWSER_URL")
-        .ok()
-        .filter(|v| !v.is_empty());
-    let override_sha = std::env::var("EXPLAINER_BROWSER_SHA256")
-        .ok()
-        .filter(|v| !v.is_empty());
     let (url, sha256) = match (override_url, override_sha) {
         (Some(u), Some(s)) => (u, s),
         (None, None) => {

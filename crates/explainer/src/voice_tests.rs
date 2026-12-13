@@ -36,7 +36,7 @@ struct Setup {
 impl Setup {
     /// A copy of the fixture project plus a config whose voice "stub" runs the stub provider.
     fn new() -> Option<Setup> {
-        if doctor::find_on_path("ffmpeg").is_none() {
+        if doctor::find_on_path("ffmpeg", &crate::runtime_tests::process_env()).is_none() {
             eprintln!("ffmpeg missing: skipping voice test");
             return None;
         }
@@ -80,8 +80,14 @@ impl Setup {
         scene: Option<&str>,
         dry_run: bool,
     ) -> Result<Vec<(String, String)>, VoiceError> {
-        voice::run(&self.dir, scene, dry_run, Some(&self.config))
-            .map(|r| r.into_iter().map(|r| (r.scene, r.status)).collect())
+        voice::run(
+            &self.dir,
+            scene,
+            dry_run,
+            &self.config,
+            &crate::runtime_tests::process_env(),
+        )
+        .map(|r| r.into_iter().map(|r| (r.scene, r.status)).collect())
     }
 
     fn calls(&self) -> usize {
@@ -274,7 +280,14 @@ fn bad_config_is_usage_naming_file_and_voice() {
             && e.message.contains("stub"),
         "{e}"
     );
-    let e = voice::run(&s.dir, None, true, Some(&s.dir.join("absent.toml"))).unwrap_err();
+    let e = voice::run(
+        &s.dir,
+        None,
+        true,
+        &s.dir.join("absent.toml"),
+        &crate::runtime_tests::process_env(),
+    )
+    .unwrap_err();
     assert_eq!(e.category, Category::Usage);
     assert!(e.message.contains("absent.toml"), "{e}");
 }

@@ -1,6 +1,5 @@
-use belay_core::{Categorize, Category, Render, Status, Style, Warning};
+use belay_core::{Categorize, Category, Env, Render, Status, Style, Warning};
 use serde::Serialize;
-use std::env;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,8 +78,8 @@ pub fn is_executable(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-pub fn find_on_path(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH")?)
+pub fn find_on_path(name: &str, env: &Env) -> Option<PathBuf> {
+    std::env::split_paths(env.get_os("PATH")?)
         .map(|d| d.join(name))
         .find(|p| is_executable(p))
 }
@@ -127,33 +126,32 @@ fn probe(name: &'static str, path: &Path, flag: &str) -> ToolReport {
     r
 }
 
-fn ffmpeg() -> ToolReport {
-    match find_on_path("ffmpeg") {
+fn ffmpeg(env: &Env) -> ToolReport {
+    match find_on_path("ffmpeg", env) {
         Some(p) => probe("ffmpeg", &p, "-version"),
         None => missing("ffmpeg", "not found on PATH; run inside `nix develop`"),
     }
 }
 
-/// The browser from EXPLAINER_BROWSER when set and executable, else the one `doctor --install`
-/// put in the cache. A set but broken EXPLAINER_BROWSER does not fall back.
-pub fn browser_path() -> Option<PathBuf> {
-    match env::var_os("EXPLAINER_BROWSER").filter(|v| !v.is_empty()) {
-        Some(v) => Some(PathBuf::from(v)).filter(|p| is_executable(p)),
-        None => crate::install::installed_browser(),
+/// The browser named by `explicit` (`EXPLAINER_BROWSER`) when set and executable, else the one
+/// `doctor --install` put in `cache` (`None` when no cache directory can be located). A set but broken `explicit` does not fall back.
+pub fn browser_path(explicit: Option<PathBuf>, cache: Option<&Path>) -> Option<PathBuf> {
+    match explicit {
+        Some(p) => Some(p).filter(|p| is_executable(p)),
+        None => crate::install::installed_browser(cache?),
     }
 }
 
-fn browser() -> ToolReport {
-    match env::var_os("EXPLAINER_BROWSER").filter(|v| !v.is_empty()) {
-        None => match crate::install::installed_browser() {
+fn browser(explicit: Option<PathBuf>, cache: Option<&Path>) -> ToolReport {
+    match explicit {
+        None => match cache.and_then(crate::install::installed_browser) {
             Some(p) => probe("browser", &p, "--version"),
             None => missing(
                 "browser",
                 "EXPLAINER_BROWSER is not set and none is installed; run `explainer doctor --install` (or `nix develop`)",
             ),
         },
-        Some(v) => {
-            let p = PathBuf::from(v);
+        Some(p) => {
             if is_executable(&p) {
                 probe("browser", &p, "--version")
             } else {
@@ -169,9 +167,9 @@ fn browser() -> ToolReport {
     }
 }
 
-fn tsc() -> ToolReport {
+fn tsc(env: &Env) -> ToolReport {
     for name in ["tsgo", "tsc"] {
-        if let Some(p) = find_on_path(name) {
+        if let Some(p) = find_on_path(name, env) {
             return probe("tsc", &p, "--version");
         }
     }
@@ -201,8 +199,13 @@ pub fn verdict(tools: &[ToolReport]) -> Result<Status, BrokenTool> {
 }
 
 /// Probes every tool. `warnings` are notes from earlier steps of the command, such as an install.
-pub fn run(warnings: Vec<Warning>) -> Result<DoctorReport, BrokenTool> {
-    let tools = vec![ffmpeg(), browser(), tsc()];
+pub fn run(
+    env: &Env,
+    explicit_browser: Option<PathBuf>,
+    cache: Option<&Path>,
+    warnings: Vec<Warning>,
+) -> Result<DoctorReport, BrokenTool> {
+    let tools = vec![ffmpeg(env), browser(explicit_browser, cache), tsc(env)];
     let status = verdict(&tools)?;
     Ok(DoctorReport {
         ok: status == Status::Done,

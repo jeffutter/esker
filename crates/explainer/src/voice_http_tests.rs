@@ -148,7 +148,7 @@ struct Setup {
 
 impl Setup {
     fn new(speech: &str, align: &str) -> Option<Setup> {
-        if doctor::find_on_path("ffmpeg").is_none() {
+        if doctor::find_on_path("ffmpeg", &crate::runtime_tests::process_env()).is_none() {
             eprintln!("ffmpeg missing: skipping voice http test");
             return None;
         }
@@ -170,7 +170,12 @@ impl Setup {
     }
 
     fn run(&self) -> Result<(), voice::VoiceError> {
-        voice::run(&self.dir, None, false, Some(&self.config)).map(|_| ())
+        self.run_with(&crate::runtime_tests::process_env())
+    }
+
+    /// Runs with `env` as the environment API keys are read from.
+    fn run_with(&self, env: &belay_core::Env) -> Result<(), voice::VoiceError> {
+        voice::run(&self.dir, None, false, &self.config, env).map(|_| ())
     }
 
     fn takes(&self) -> usize {
@@ -251,13 +256,14 @@ fn speech_and_align_produce_takes_with_words() {
 fn bearer_key_is_read_from_the_environment_and_never_hashed() {
     let (url, seen) = serve(StatusCode::OK);
     let key = "EXPLAINER_TEST_KEY_PRESENT";
-    // SAFETY: only this test touches this variable name.
-    unsafe { std::env::set_var(key, "s3cret-value") };
     let (sp, al) = kinds(&url, &format!(", api_key_env = \"{key}\""), "");
     let Some(s) = Setup::new(&sp, &al) else {
         return;
     };
-    s.run().unwrap();
+    // The key lives only in this Env, so no process variable is touched.
+    let mut env = crate::runtime_tests::process_env();
+    env.vars.insert(key.into(), "s3cret-value".into());
+    s.run_with(&env).unwrap();
     let seen = seen.lock().unwrap();
     let speech = seen.iter().find(|r| r.path.ends_with("speech")).unwrap();
     assert_eq!(speech.auth.as_deref(), Some("Bearer s3cret-value"));
@@ -362,7 +368,14 @@ fn voice_hash_covers_http_settings() {
         format!("[voice.stub]\nspeech = {{ {sp2} }}\nalign = {{ {al2} }}\n"),
     )
     .unwrap();
-    let states = voice::run(&s.dir, None, true, Some(&s.config)).unwrap();
+    let states = voice::run(
+        &s.dir,
+        None,
+        true,
+        &s.config,
+        &crate::runtime_tests::process_env(),
+    )
+    .unwrap();
     assert!(states.iter().all(|r| r.status == "stale"), "{states:?}");
     assert!(!a.is_empty());
 }

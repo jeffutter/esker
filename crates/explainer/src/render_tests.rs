@@ -224,8 +224,8 @@ struct Env {
 }
 
 fn env() -> Option<Env> {
-    let browser = doctor::browser_path();
-    let ffmpeg = doctor::find_on_path("ffmpeg");
+    let browser = crate::runtime_tests::browser_path();
+    let ffmpeg = doctor::find_on_path("ffmpeg", &crate::runtime_tests::process_env());
     match (browser, ffmpeg) {
         (Some(browser), Some(ffmpeg)) => Some(Env { browser, ffmpeg }),
         _ => {

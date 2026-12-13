@@ -3,7 +3,6 @@
 //! EXPLAINER_BROWSER is missing.
 
 use crate::check::scan_source;
-use crate::doctor;
 use crate::render::Timing;
 use crate::verify::{Options, perturbed_order, sample_indices, verify};
 use std::path::{Path, PathBuf};
@@ -56,7 +55,7 @@ fn the_hidden_clock_fixture_is_invisible_to_check() {
 }
 
 async fn run(timing: &str) -> Option<crate::verify::Report> {
-    let Some(browser) = doctor::browser_path() else {
+    let Some(browser) = crate::runtime_tests::browser_path() else {
         eprintln!("EXPLAINER_BROWSER missing: skipping verify browser test");
         return None;
     };

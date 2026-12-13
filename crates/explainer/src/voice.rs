@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use belay_core::{Categorize, Category};
+use belay_core::{Categorize, Category, Env};
 
 use crate::doctor;
 use crate::project::{
@@ -69,18 +69,6 @@ struct Config {
 struct RawVoice {
     speech: toml::Table,
     align: Option<toml::Table>,
-}
-
-/// Where the user config lives: `EXPLAINER_CONFIG`, else the XDG config dir, else `~/.config`.
-pub fn config_path() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("EXPLAINER_CONFIG") {
-        return Some(PathBuf::from(p));
-    }
-    if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|x| !x.is_empty()) {
-        return Some(PathBuf::from(x).join("explainer/config.toml"));
-    }
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".config/explainer/config.toml"))
 }
 
 /// A voice from the user config with its providers built.
@@ -181,6 +169,8 @@ struct Request<'a> {
     audio: Option<&'a Path>,
     /// Where a command may write the audio it produces.
     out: &'a Path,
+    /// Where an HTTP provider finds the value of its `api_key_env`.
+    env: &'a Env,
 }
 
 struct Response {
@@ -241,6 +231,7 @@ fn http_send(
     req: reqwest::blocking::RequestBuilder,
     url: &str,
     api_key_env: &Option<String>,
+    env: &Env,
 ) -> Result<Vec<u8>, VoiceError> {
     let env_err = |message: String| VoiceError {
         category: Category::Unavailable,
@@ -248,7 +239,7 @@ fn http_send(
     };
     let req = match api_key_env {
         Some(name) => {
-            let key = std::env::var(name).map_err(|_| VoiceError {
+            let key = env.get(name).ok_or_else(|| VoiceError {
                 category: Category::Usage,
                 message: format!("{url}: environment variable {name} is not set"),
             })?;
@@ -396,7 +387,12 @@ impl Provider {
                 let url = format!("{base_url}/v1/audio/speech");
                 let mut payload = body.clone();
                 payload.insert("input".into(), json!(req.text));
-                let reply = http_send(http_client()?.post(&url).json(&payload), &url, api_key_env)?;
+                let reply = http_send(
+                    http_client()?.post(&url).json(&payload),
+                    &url,
+                    api_key_env,
+                    req.env,
+                )?;
                 std::fs::write(req.out, reply).map_err(|e| io_err(req.out, e))?;
                 if let Err(m) = wav_info(req.out) {
                     return fail(
@@ -436,8 +432,12 @@ impl Provider {
                     .text("model", model.clone())
                     .text("text", req.text.to_string())
                     .text("language", language.clone());
-                let reply =
-                    http_send(http_client()?.post(&url).multipart(form), &url, api_key_env)?;
+                let reply = http_send(
+                    http_client()?.post(&url).multipart(form),
+                    &url,
+                    api_key_env,
+                    req.env,
+                )?;
                 let parsed: AlignReply = serde_json::from_slice(&reply).map_err(|e| {
                     let text = String::from_utf8_lossy(&reply);
                     VoiceError {
@@ -658,7 +658,7 @@ fn io_err(path: &Path, e: std::io::Error) -> VoiceError {
 }
 
 /// Generates one scene's take: speech and words per segment, joined with the break silences.
-fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceError> {
+fn generate(dir: &Path, scene: &SceneScript, voice: &Voice, env: &Env) -> Result<(), VoiceError> {
     let scratch = tempfile::tempdir().map_err(|e| io_err(Path::new("tempdir"), e))?;
     let n = scene.segments.len();
 
@@ -679,6 +679,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
                 text: &seg.text,
                 audio: None,
                 out: &out,
+                env,
             },
             dir,
         )?;
@@ -703,6 +704,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
                         text: &seg.text,
                         audio: Some(&spoken.audio),
                         out: &scratch.path().join(format!("align-{i}.wav")),
+                        env,
                     },
                     dir,
                 )?;
@@ -753,7 +755,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
             category: Category::Unavailable,
             message: m,
         })?;
-        let Some(ffmpeg) = doctor::find_on_path("ffmpeg") else {
+        let Some(ffmpeg) = doctor::find_on_path("ffmpeg", env) else {
             return fail(
                 Category::Unavailable,
                 "joining segments needs ffmpeg on PATH; run `explainer doctor`",
@@ -818,7 +820,8 @@ pub fn run(
     dir: &Path,
     only_scene: Option<&str>,
     dry_run: bool,
-    config: Option<&Path>,
+    config: &Path,
+    env: &Env,
 ) -> Result<Vec<SceneReport>, VoiceError> {
     let script = Script::load(dir).map_err(|e| VoiceError {
         category: Category::Invalid,
@@ -835,12 +838,6 @@ pub fn run(
     let Some(name) = script.voice.as_deref() else {
         return fail(Category::Usage, "video.toml names no voice");
     };
-    let Some(config) = config else {
-        return fail(
-            Category::Usage,
-            "no voice config: set EXPLAINER_CONFIG or HOME",
-        );
-    };
     let voice = Voice::load(name, dir, config)?;
     let mut report = Vec::new();
     let states = take_status(dir, &script, &voice);
@@ -851,7 +848,7 @@ pub fn run(
         let status = if state == TakeState::Fresh || dry_run {
             state.as_str()
         } else {
-            generate(dir, scene, &voice)?;
+            generate(dir, scene, &voice, env)?;
             "generated"
         };
         report.push(SceneReport {

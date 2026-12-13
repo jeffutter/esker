@@ -16,6 +16,8 @@ mod layout;
 mod mix;
 #[cfg(test)]
 mod mix_tests;
+#[cfg(test)]
+mod paths_tests;
 mod preview;
 #[cfg(test)]
 mod preview_tests;
@@ -240,6 +242,9 @@ enum MainError {
     Doctor(#[from] doctor::BrokenTool),
     #[error(transparent)]
     Cli(#[from] CliError),
+    /// No config file or cache directory can be located from the environment.
+    #[error(transparent)]
+    Paths(#[from] belay_core::PathError),
     /// A required program or browser that `explainer doctor` would report missing.
     #[error("{0}")]
     Missing(&'static str),
@@ -275,11 +280,23 @@ impl Categorize for MainError {
             Self::Preview(e) => e.category(),
             Self::Doctor(e) => e.category(),
             Self::Cli(e) => e.category(),
+            Self::Paths(e) => e.category(),
             Self::Missing(_) | Self::Install(_) | Self::Typecheck(_) => Category::Unavailable,
             Self::UnknownName { .. } => Category::Usage,
             Self::Runtime(_) => Category::Storage,
         }
     }
+}
+
+/// The browser the user named with `EXPLAINER_BROWSER`; empty counts as unset.
+fn browser_override(cli: &Cli) -> Option<PathBuf> {
+    cli.env().get_os("EXPLAINER_BROWSER").map(PathBuf::from)
+}
+
+/// The browser to drive: `EXPLAINER_BROWSER`, else the one `doctor --install` cached.
+fn browser(cli: &Cli) -> Option<PathBuf> {
+    let cache = belay_core::cache_dir(&TOOL, cli.env()).ok();
+    doctor::browser_path(browser_override(cli), cache.as_deref())
 }
 
 fn init_command(dir: PathBuf) -> Result<Output<init::InitOutput>, MainError> {
@@ -297,7 +314,7 @@ fn init_command(dir: PathBuf) -> Result<Output<init::InitOutput>, MainError> {
 /// One source of check findings. The stale-take check adds an entry here.
 type FindingSource = fn(&Path, &project::Video) -> Vec<check::Finding>;
 
-fn check_command(dir: PathBuf) -> Result<Output<check::CheckOutput>, MainError> {
+fn check_command(cli: &Cli, dir: PathBuf) -> Result<Output<check::CheckOutput>, MainError> {
     // The project cannot be loaded at all: bad input, not a finding.
     let video = project::Video::load(&dir)?;
     let ids: Vec<String> = video.scenes.iter().map(|s| s.id.clone()).collect();
@@ -308,7 +325,8 @@ fn check_command(dir: PathBuf) -> Result<Output<check::CheckOutput>, MainError> 
     let sources: Vec<FindingSource> = vec![check::scan];
     let mut findings: Vec<check::Finding> = sources.iter().flat_map(|s| s(&dir, &video)).collect();
     // A checker that cannot run is skipped; one that runs but fails is unavailable.
-    let outcome = typecheck::run(&dir, &video).map_err(|m| MainError::Typecheck(Message(m)))?;
+    let outcome =
+        typecheck::run(&dir, &video, cli.env()).map_err(|m| MainError::Typecheck(Message(m)))?;
     findings.extend(outcome.findings);
     let typecheck = match outcome.checker {
         Some(c) => check::TypeCheck {
@@ -366,12 +384,8 @@ fn voice_command(
         .into_iter()
         .map(Warning)
         .collect();
-    let report = match voice::run(
-        &dir,
-        scene.as_deref(),
-        dry_run,
-        voice::config_path().as_deref(),
-    ) {
+    let config = belay_core::config_path(&TOOL, None, cli.env())?;
+    let report = match voice::run(&dir, scene.as_deref(), dry_run, &config, cli.env()) {
         Ok(r) => r,
         Err(e) => {
             // The command is about to fail, so its warnings would never be written.
@@ -438,6 +452,7 @@ fn timing_warnings(timing: &render::Timing, silent_check: bool) -> Vec<Warning> 
 }
 
 fn render_command(
+    cli: &Cli,
     timing_path: PathBuf,
     out: Option<PathBuf>,
     frames: Option<PathBuf>,
@@ -447,7 +462,7 @@ fn render_command(
 ) -> Result<Output<render::RenderOutput>, MainError> {
     let timing = render::Timing::resolve(&timing_path)?;
     let warnings = timing_warnings(&timing, frames.is_none());
-    let (Some(browser), Some(ffmpeg)) = (doctor::browser_path(), doctor::find_on_path("ffmpeg"))
+    let (Some(browser), Some(ffmpeg)) = (browser(cli), doctor::find_on_path("ffmpeg", cli.env()))
     else {
         return Err(MainError::Missing(
             "needs ffmpeg on PATH and a browser; run `explainer doctor`",
@@ -494,6 +509,7 @@ fn render_command(
 }
 
 fn still_command(
+    cli: &Cli,
     dir: PathBuf,
     scene: String,
     at: String,
@@ -502,7 +518,7 @@ fn still_command(
     let video = project::Video::load(&dir)?;
     // Resolve before the browser check so a bad scene or cue is reported without one.
     let target = still::resolve(&video, &dir, &scene, &at, out)?;
-    let Some(browser) = doctor::browser_path() else {
+    let Some(browser) = browser(cli) else {
         return Err(MainError::Missing(
             "needs a browser; run `explainer doctor`",
         ));
@@ -519,6 +535,7 @@ fn still_command(
 }
 
 fn layout_command(
+    cli: &Cli,
     dir: PathBuf,
     scene: Option<String>,
     min_area: f64,
@@ -526,7 +543,7 @@ fn layout_command(
     let video = project::Video::load(&dir)?;
     // Plan before the browser check so a bad scene or option is reported without one.
     let plan = layout::plan(&video, &dir, scene.as_deref(), min_area)?;
-    let Some(browser) = doctor::browser_path() else {
+    let Some(browser) = browser(cli) else {
         return Err(MainError::Missing(
             "needs a browser; run `explainer doctor`",
         ));
@@ -572,12 +589,13 @@ fn preview_command(cli: &Cli, dir: PathBuf, port: u16, open: bool) -> Result<(),
 }
 
 fn verify_command(
+    cli: &Cli,
     timing_path: PathBuf,
     all: bool,
 ) -> Result<Output<verify::VerifyOutput>, MainError> {
     let timing = render::Timing::resolve(&timing_path)?;
     let warnings = timing_warnings(&timing, true);
-    let Some(browser) = doctor::browser_path() else {
+    let Some(browser) = browser(cli) else {
         return Err(MainError::Missing(
             "needs a browser; run `explainer doctor`",
         ));
@@ -616,10 +634,15 @@ fn verify_command(
     Ok(Output::done(out, text).status(found).warnings(warnings))
 }
 
-fn doctor_command(install: bool) -> Result<doctor::DoctorReport, MainError> {
+fn doctor_command(cli: &Cli, install: bool) -> Result<doctor::DoctorReport, MainError> {
     let mut warnings = Vec::new();
     if install {
-        let installed = install::install().map_err(|m| MainError::Install(Message(m)))?;
+        let cache = belay_core::cache_dir(&TOOL, cli.env())?;
+        // Both or neither: `install` rejects one without the other.
+        let url = cli.env().get("EXPLAINER_BROWSER_URL").map(str::to_owned);
+        let sha256 = cli.env().get("EXPLAINER_BROWSER_SHA256").map(str::to_owned);
+        let installed =
+            install::install(&cache, url, sha256).map_err(|m| MainError::Install(Message(m)))?;
         warnings.push(Warning(match installed.downloaded_from {
             Some(url) => format!(
                 "installed {} (downloaded from {url})",
@@ -628,7 +651,13 @@ fn doctor_command(install: bool) -> Result<doctor::DoctorReport, MainError> {
             None => format!("already installed: {}", installed.path.display()),
         }));
     }
-    Ok(doctor::run(warnings)?)
+    let cache = belay_core::cache_dir(&TOOL, cli.env()).ok();
+    Ok(doctor::run(
+        cli.env(),
+        browser_override(cli),
+        cache.as_deref(),
+        warnings,
+    )?)
 }
 
 #[derive(Serialize)]
@@ -680,7 +709,10 @@ fn main() -> ExitCode {
         return cli.help_as_usage(Root::command());
     };
     match command {
-        Command::Doctor { install } => cli.finish(doctor_command(install)),
+        Command::Doctor { install } => {
+            let result = doctor_command(&cli, install);
+            cli.finish(result)
+        }
         Command::Init { dir } => cli.finish(init_command(dir)),
         Command::Render {
             timing,
@@ -689,32 +721,40 @@ fn main() -> ExitCode {
             workers,
             shuffle_seed,
             captions,
-        } => cli.finish(render_command(
-            timing,
-            out,
-            frames,
-            workers,
-            shuffle_seed,
-            captions,
-        )),
+        } => {
+            let result = render_command(&cli, timing, out, frames, workers, shuffle_seed, captions);
+            cli.finish(result)
+        }
         Command::Captions { dir, format, out } => cli.finish(captions_command(dir, format, out)),
         Command::Preview { dir, port, open } => match preview_command(&cli, dir, port, open) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => cli.finish(Err::<RawText, _>(error)),
         },
-        Command::Verify { timing, all } => cli.finish(verify_command(timing, all)),
+        Command::Verify { timing, all } => {
+            let result = verify_command(&cli, timing, all);
+            cli.finish(result)
+        }
         Command::Still {
             scene,
             at,
             dir,
             out,
-        } => cli.finish(still_command(dir, scene, at, out)),
-        Command::Check { dir } => cli.finish(check_command(dir)),
+        } => {
+            let result = still_command(&cli, dir, scene, at, out);
+            cli.finish(result)
+        }
+        Command::Check { dir } => {
+            let result = check_command(&cli, dir);
+            cli.finish(result)
+        }
         Command::Layout {
             dir,
             scene,
             min_area,
-        } => cli.finish(layout_command(dir, scene, min_area)),
+        } => {
+            let result = layout_command(&cli, dir, scene, min_area);
+            cli.finish(result)
+        }
         Command::Voice {
             dir,
             scene,

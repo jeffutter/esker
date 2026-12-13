@@ -25,6 +25,21 @@ pub(crate) fn browser() -> Option<PathBuf> {
     p
 }
 
+/// The process environment as belay's `Env`, for tests that look for real tools.
+pub(crate) fn process_env() -> belay_core::Env {
+    belay_cli::env_from_process()
+}
+
+/// The browser a real run would use: `EXPLAINER_BROWSER`, else the installed one.
+pub(crate) fn browser_path() -> Option<PathBuf> {
+    let env = process_env();
+    let cache = belay_core::cache_dir(&crate::TOOL, &env).ok();
+    crate::doctor::browser_path(
+        env.get_os("EXPLAINER_BROWSER").map(PathBuf::from),
+        cache.as_deref(),
+    )
+}
+
 pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")

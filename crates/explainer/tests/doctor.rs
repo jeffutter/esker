@@ -139,6 +139,8 @@ mod install {
             .env("PATH", bin.path())
             .env("HOME", home)
             .env_remove("EXPLAINER_BROWSER")
+            .env_remove("EXPLAINER_CACHE")
+            .env_remove("XDG_CACHE_HOME")
             .env("EXPLAINER_BROWSER_URL", url)
             .env("EXPLAINER_BROWSER_SHA256", sha)
             .output()
@@ -146,7 +148,7 @@ mod install {
     }
 
     fn cache(home: &Path) -> PathBuf {
-        home.join("Library/Caches/explainer/browser")
+        home.join(".cache/explainer/browser")
     }
 
     #[test]

@@ -159,7 +159,7 @@ fn filtergraph_snapshot() {
 // ---- ffmpeg tests ----
 
 fn ffmpeg() -> Option<PathBuf> {
-    let f = doctor::find_on_path("ffmpeg");
+    let f = doctor::find_on_path("ffmpeg", &crate::runtime_tests::process_env());
     if f.is_none() {
         eprintln!("ffmpeg missing: skipping mix test");
     }
@@ -379,7 +379,7 @@ fn video_hash(ffmpeg: &Path, mp4: &Path) -> String {
 
 #[tokio::test]
 async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
-    let (Some(ff), Some(browser)) = (ffmpeg(), doctor::browser_path()) else {
+    let (Some(ff), Some(browser)) = (ffmpeg(), crate::runtime_tests::browser_path()) else {
         eprintln!("EXPLAINER_BROWSER missing: skipping audio render test");
         return;
     };

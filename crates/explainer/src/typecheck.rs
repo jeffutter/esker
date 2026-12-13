@@ -64,10 +64,10 @@ fn scene_of<'a>(path: &str, video: &'a Video) -> Option<(&'a str, String)> {
 
 /// Type-checks every existing scene. `Err` is an environment failure: the checker could not be
 /// run or its output was not understood, which must not read as a pass.
-pub fn run(dir: &Path, video: &Video) -> Result<Outcome, String> {
+pub fn run(dir: &Path, video: &Video, env: &belay_core::Env) -> Result<Outcome, String> {
     let Some((name, checker)) = ["tsgo", "tsc"]
         .into_iter()
-        .find_map(|n| find_on_path(n).map(|p| (n, p)))
+        .find_map(|n| find_on_path(n, env).map(|p| (n, p)))
     else {
         return Ok(Outcome {
             checker: None,
