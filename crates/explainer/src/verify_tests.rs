@@ -60,17 +60,19 @@ async fn run(timing: &str) -> Option<crate::verify::Report> {
         return None;
     };
     let timing = Timing::load(&fixtures().join(timing)).unwrap();
-    Some(
-        verify(
-            timing,
-            &Options {
-                browser,
-                all: false,
-            },
-        )
-        .await
-        .unwrap(),
+    let progress = crate::runtime_tests::Recorder::default();
+    let report = verify(
+        timing,
+        &Options {
+            browser,
+            all: false,
+        },
+        &progress,
     )
+    .await
+    .unwrap();
+    progress.assert_completed(report.sampled as u64);
+    Some(report)
 }
 
 #[tokio::test]

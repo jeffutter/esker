@@ -55,6 +55,7 @@ use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
 use crate::project::{DEFAULT_TRANSITION_MS, Video};
 use crate::stage::{Stage, StageError};
 use crate::transition::{self, Kind};
+use belay_core::Progress;
 use belay_core::{Categorize, Category};
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
@@ -817,11 +818,14 @@ async fn write_frames(
     mut rx: mpsc::Receiver<Frame>,
     total: usize,
     mut sink: Sink,
+    progress: &dyn Progress,
 ) -> Result<(), RenderError> {
     let mut reorder = Reorder::new();
+    progress.report(0, Some(total as u64), "frames");
     while let Some((i, png)) = rx.recv().await {
         for (j, data) in reorder.push(i, png) {
             sink.write(j, &data).await?;
+            progress.report(j as u64 + 1, Some(total as u64), "frames");
         }
     }
     if reorder.next != total {
@@ -846,7 +850,11 @@ pub(crate) fn check_output_size(timing: &Timing, output: &Output) -> Result<(), 
 }
 
 /// Render every frame of `timing` into `opts.output`.
-pub async fn render(timing: Timing, opts: &Options) -> Result<Summary, RenderError> {
+pub async fn render(
+    timing: Timing,
+    opts: &Options,
+    progress: &dyn Progress,
+) -> Result<Summary, RenderError> {
     check_output_size(&timing, &opts.output)?;
     let started = Instant::now();
     let total = timing.total_frames();
@@ -886,7 +894,7 @@ pub async fn render(timing: Timing, opts: &Options) -> Result<Summary, RenderErr
     }
     drop(tx);
 
-    let writer = write_frames(rx, total, sink);
+    let writer = write_frames(rx, total, sink, progress);
     let supervisor = supervise(set);
     tokio::pin!(writer, supervisor);
     // A worker failure ends the render at once (dropping the writer kills

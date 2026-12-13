@@ -167,7 +167,13 @@ pub fn plan(
 }
 
 /// Measures every planned scene at every sample time.
-pub async fn run(plan: &Plan, browser: &Path) -> Result<LayoutOutput, LayoutError> {
+pub async fn run(
+    plan: &Plan,
+    browser: &Path,
+    progress: &dyn belay_core::Progress,
+) -> Result<LayoutOutput, LayoutError> {
+    let total: u64 = plan.scenes.iter().map(|s| s.times.len() as u64).sum();
+    progress.report(0, Some(total), "samples");
     let opts = serde_json::json!({
         "minArea": plan.min_area,
         "w": plan.size.0,
@@ -195,6 +201,7 @@ pub async fn run(plan: &Plan, browser: &Path) -> Result<LayoutOutput, LayoutErro
                 })?;
             at_scene.push((t, raw));
             sampled += 1;
+            progress.report(sampled as u64, Some(total), &scene.id);
         }
         let _ = stage.close().await;
         seen.extend(merge(&scene.id, at_scene));

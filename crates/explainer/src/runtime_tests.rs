@@ -25,6 +25,30 @@ pub(crate) fn browser() -> Option<PathBuf> {
     p
 }
 
+/// A `Progress` that keeps every report, for tests of what a command reports.
+#[derive(Default)]
+pub(crate) struct Recorder(std::sync::Mutex<Vec<(u64, Option<u64>)>>);
+
+impl belay_core::Progress for Recorder {
+    fn report(&self, done: u64, total: Option<u64>, _message: &str) {
+        self.0.lock().unwrap().push((done, total));
+    }
+}
+
+impl Recorder {
+    pub(crate) fn assert_silent(&self) {
+        let got = self.0.lock().unwrap();
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    /// Panics unless the counts never decrease and the last report is `total` of `total`.
+    pub(crate) fn assert_completed(&self, total: u64) {
+        let got = self.0.lock().unwrap();
+        assert!(got.windows(2).all(|w| w[0].0 <= w[1].0), "{got:?}");
+        assert_eq!(got.last(), Some(&(total, Some(total))), "{got:?}");
+    }
+}
+
 /// The process environment as belay's `Env`, for tests that look for real tools.
 pub(crate) fn process_env() -> belay_core::Env {
     belay_cli::env_from_process()

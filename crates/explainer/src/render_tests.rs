@@ -46,7 +46,7 @@ async fn mp4_rejects_odd_size_before_launching_a_browser() {
         chunk_frames: DEFAULT_CHUNK_FRAMES,
         captions: None,
     };
-    let err = render(t, &opts).await.unwrap_err();
+    let err = render(t, &opts, &belay_core::NoProgress).await.unwrap_err();
     assert!(err.message.contains("must both be even"), "{}", err.message);
     assert!(err.message.contains("[321, 181]"), "{}", err.message);
 }
@@ -253,8 +253,10 @@ async fn frame_hashes(env: &Env, timing: &Path, workers: usize, seed: Option<u64
     let opts = options(env, workers, Output::Frames(out.path().into()), seed, 4);
     let t = Timing::load(timing).unwrap();
     let total = t.total_frames();
-    let summary = render(t, &opts).await.unwrap();
+    let progress = crate::runtime_tests::Recorder::default();
+    let summary = render(t, &opts, &progress).await.unwrap();
     assert_eq!(summary.frames, total);
+    progress.assert_completed(total as u64);
     (0..total)
         .map(|i| {
             let png = std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap();
@@ -389,7 +391,13 @@ async fn mp4_has_the_right_shape_and_identical_pixels_for_any_worker_count() {
     for (workers, seed) in [(1, None), (4, None), (4, Some(3))] {
         let out = tmp.path().join(format!("w{workers}-{seed:?}.mp4"));
         let opts = options(&env, workers, Output::Mp4(out.clone()), seed, 4);
-        let s = render(Timing::load(&timing).unwrap(), &opts).await.unwrap();
+        let s = render(
+            Timing::load(&timing).unwrap(),
+            &opts,
+            &belay_core::NoProgress,
+        )
+        .await
+        .unwrap();
         assert_eq!(s.frames, 30);
 
         assert_eq!(
@@ -421,9 +429,12 @@ async fn a_failing_browser_fails_the_render_without_hanging() {
     let mut opts = options(&env, 3, Output::Mp4(tmp.path().join("x.mp4")), None, 4);
     opts.browser = tmp.path().join("no-such-browser");
     let t = Timing::load(&fixtures().join("small.toml")).unwrap();
-    let r = tokio::time::timeout(std::time::Duration::from_secs(60), render(t, &opts))
-        .await
-        .expect("render must not hang");
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        render(t, &opts, &belay_core::NoProgress),
+    )
+    .await
+    .expect("render must not hang");
     let err = r.unwrap_err();
     assert!(err.message.contains("scene"), "{err}");
 }
@@ -443,7 +454,7 @@ async fn render_throughput() {
         DEFAULT_CHUNK_FRAMES,
     );
     let t = Timing::load(&fixtures().join("long.toml")).unwrap();
-    let s = render(t, &opts).await.unwrap();
+    let s = render(t, &opts, &belay_core::NoProgress).await.unwrap();
     eprintln!(
         "{} frames, {} workers, {:.1}s, {:.1} frames/s",
         s.frames,
@@ -477,7 +488,13 @@ async fn burned_in_captions_show_text_only_inside_a_cue() {
         let out = tmp.path().join(format!("{name}.mp4"));
         let mut opts = options(&env, 2, Output::Mp4(out.clone()), None, 8);
         opts.captions = captions;
-        render(Timing::load(&timing).unwrap(), &opts).await.unwrap();
+        render(
+            Timing::load(&timing).unwrap(),
+            &opts,
+            &belay_core::NoProgress,
+        )
+        .await
+        .unwrap();
         let hashes: Vec<String> = framehash(&env.ffmpeg, &out)
             .lines()
             .map(str::to_owned)
@@ -580,7 +597,7 @@ async fn render_frames(env: &Env, timing: &Path) -> Vec<Vec<u8>> {
     let t = Timing::load(timing).unwrap();
     let total = t.total_frames();
     let opts = options(env, 2, Output::Frames(out.path().into()), None, 4);
-    render(t, &opts).await.unwrap();
+    render(t, &opts, &belay_core::NoProgress).await.unwrap();
     (0..total)
         .map(|i| std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap())
         .collect()
@@ -657,7 +674,9 @@ async fn mp4_creates_a_missing_output_directory_before_any_frame_renders() {
     let out = dirs.path().join("missing/sub/x.mp4");
     let t = parse(ONE_SCENE, dirs.path()).unwrap();
     // The fake ffmpeg and browser fail the render, but only after the sink opened.
-    let err = render(t, &mp4_options(out.clone())).await.unwrap_err();
+    let err = render(t, &mp4_options(out.clone()), &belay_core::NoProgress)
+        .await
+        .unwrap_err();
     assert!(err.message.contains("cannot run ffmpeg"), "{}", err.message);
     assert!(out.parent().unwrap().is_dir());
 }
@@ -668,9 +687,13 @@ async fn mp4_fails_with_the_directory_named_when_it_cannot_be_created() {
     let file = dirs.path().join("a_file");
     std::fs::write(&file, "x").unwrap();
     let t = parse(ONE_SCENE, dirs.path()).unwrap();
-    let err = render(t, &mp4_options(file.join("sub/x.mp4")))
-        .await
-        .unwrap_err();
+    let err = render(
+        t,
+        &mp4_options(file.join("sub/x.mp4")),
+        &belay_core::NoProgress,
+    )
+    .await
+    .unwrap_err();
     assert!(err.message.contains("cannot create"), "{}", err.message);
     assert_eq!(err.category, belay_core::Category::Storage);
 }
@@ -721,7 +744,13 @@ async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
     let (_tmp, dir) = crate::project_timing_tests::project();
     let out = dir.join("out/video.mp4");
     let opts = options(&env, 2, Output::Mp4(out.clone()), None, 8);
-    let s = render(Timing::resolve(&dir).unwrap(), &opts).await.unwrap();
+    let s = render(
+        Timing::resolve(&dir).unwrap(),
+        &opts,
+        &belay_core::NoProgress,
+    )
+    .await
+    .unwrap();
     assert_eq!(s.frames, 147);
     assert!(s.audio.is_some(), "the takes make a mix");
     assert_eq!(

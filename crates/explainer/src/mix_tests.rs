@@ -410,7 +410,11 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
             captions: None,
         };
         let timing = Timing::load(&tmp.path().join(toml)).unwrap();
-        async move { render(timing, &opts).await.unwrap() }
+        async move {
+            render(timing, &opts, &belay_core::NoProgress)
+                .await
+                .unwrap()
+        }
     };
     let loud = go("audio.toml", "audio.mp4").await;
     let quiet = go("silent.toml", "silent.mp4").await;

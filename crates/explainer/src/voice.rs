@@ -822,6 +822,7 @@ pub fn run(
     dry_run: bool,
     config: &Path,
     env: &Env,
+    progress: &dyn belay_core::Progress,
 ) -> Result<Vec<SceneReport>, VoiceError> {
     let script = Script::load(dir).map_err(|e| VoiceError {
         category: Category::Invalid,
@@ -840,15 +841,31 @@ pub fn run(
     };
     let voice = Voice::load(name, dir, config)?;
     let mut report = Vec::new();
-    let states = take_status(dir, &script, &voice);
-    for (scene, (_, state)) in script.scenes.iter().zip(states) {
-        if only_scene.is_some_and(|id| id != scene.id) {
-            continue;
-        }
+    let states: Vec<_> = script
+        .scenes
+        .iter()
+        .zip(take_status(dir, &script, &voice))
+        .filter(|(scene, _)| only_scene.is_none_or(|id| id == scene.id))
+        .collect();
+    let total = if dry_run {
+        0
+    } else {
+        states
+            .iter()
+            .filter(|(_, (_, state))| *state != TakeState::Fresh)
+            .count() as u64
+    };
+    let mut generated = 0;
+    if total > 0 {
+        progress.report(0, Some(total), "scenes");
+    }
+    for (scene, (_, state)) in states {
         let status = if state == TakeState::Fresh || dry_run {
             state.as_str()
         } else {
             generate(dir, scene, &voice, env)?;
+            generated += 1;
+            progress.report(generated, Some(total), &scene.id);
             "generated"
         };
         report.push(SceneReport {

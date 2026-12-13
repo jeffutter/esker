@@ -382,7 +382,14 @@ fn voice_command(
         .map(Warning)
         .collect();
     let config = belay_core::config_path(&TOOL, None, cli.env())?;
-    let report = match voice::run(&dir, scene.as_deref(), dry_run, &config, cli.env()) {
+    let report = match voice::run(
+        &dir,
+        scene.as_deref(),
+        dry_run,
+        &config,
+        cli.env(),
+        &cli.progress(),
+    ) {
         Ok(r) => r,
         Err(e) => {
             // The command is about to fail, so its warnings would never be written.
@@ -478,7 +485,7 @@ fn render_command(
         chunk_frames: render::DEFAULT_CHUNK_FRAMES,
         captions,
     };
-    let s = run_async(render::render(timing, &opts))??;
+    let s = run_async(render::render(timing, &opts, &cli.progress()))??;
     let fps = s.frames as f64 / s.seconds;
     let mut text = format!(
         "rendered {} frames with {} workers in {:.1}s ({:.1} frames/s) -> {}\n",
@@ -545,7 +552,7 @@ fn layout_command(
             "needs a browser; run `explainer doctor`",
         ));
     };
-    let out = run_async(layout::run(&plan, &browser))??;
+    let out = run_async(layout::run(&plan, &browser, &cli.progress()))??;
     let text = layout::format_text(&out);
     let found = !out.findings.is_empty();
     Ok(Output::done(out, text).status(found))
@@ -597,7 +604,11 @@ fn verify_command(
             "needs a browser; run `explainer doctor`",
         ));
     };
-    let report = run_async(verify::verify(timing, &verify::Options { browser, all }))??;
+    let report = run_async(verify::verify(
+        timing,
+        &verify::Options { browser, all },
+        &cli.progress(),
+    ))??;
     let mut text = String::new();
     for d in &report.differing {
         text.push_str(&format!(

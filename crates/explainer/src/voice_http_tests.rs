@@ -175,7 +175,15 @@ impl Setup {
 
     /// Runs with `env` as the environment API keys are read from.
     fn run_with(&self, env: &belay_core::Env) -> Result<(), voice::VoiceError> {
-        voice::run(&self.dir, None, false, &self.config, env).map(|_| ())
+        voice::run(
+            &self.dir,
+            None,
+            false,
+            &self.config,
+            env,
+            &belay_core::NoProgress,
+        )
+        .map(|_| ())
     }
 
     fn takes(&self) -> usize {
@@ -374,6 +382,7 @@ fn voice_hash_covers_http_settings() {
         true,
         &s.config,
         &crate::runtime_tests::process_env(),
+        &belay_core::NoProgress,
     )
     .unwrap();
     assert!(states.iter().all(|r| r.status == "stale"), "{states:?}");

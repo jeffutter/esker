@@ -26,6 +26,7 @@
 
 use crate::render::{RenderError, Timing, shuffle, stage_err};
 use crate::stage::Stage;
+use belay_core::Progress;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -118,7 +119,17 @@ async fn render_hashes(
 }
 
 /// Compare the reference and the perturbed rendering of every scene's sample.
-pub async fn verify(timing: Timing, opts: &Options) -> Result<Report, RenderError> {
+pub async fn verify(
+    timing: Timing,
+    opts: &Options,
+    progress: &dyn Progress,
+) -> Result<Report, RenderError> {
+    let total: u64 = timing
+        .scenes
+        .iter()
+        .map(|sc| sample_indices(sc.frames, opts.all).len() as u64)
+        .sum();
+    progress.report(0, Some(total), "frames");
     let mut report = Report {
         sampled: 0,
         differing: Vec::new(),
@@ -132,6 +143,7 @@ pub async fn verify(timing: Timing, opts: &Options) -> Result<Report, RenderErro
         let perturbed = render_hashes(&opts.browser, &timing, scene, &order, Some(GAP)).await?;
 
         report.sampled += indices.len();
+        progress.report(report.sampled as u64, Some(total), "frames");
         for (pos, &frame) in indices.iter().enumerate() {
             let k = order.iter().position(|&o| o == frame).expect("permutation");
             if reference[pos] != perturbed[k] {

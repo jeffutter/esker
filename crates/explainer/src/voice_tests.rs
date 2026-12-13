@@ -86,6 +86,7 @@ impl Setup {
             dry_run,
             &self.config,
             &crate::runtime_tests::process_env(),
+            &belay_core::NoProgress,
         )
         .map(|r| r.into_iter().map(|r| (r.scene, r.status)).collect())
     }
@@ -144,6 +145,30 @@ fn three_scene_fixture_gets_takes_through_a_command_provider() {
     let outro = &v.scenes[2].words;
     assert_eq!(outro.last().unwrap().caption, "thanks");
     assert!(outro.iter().all(|w| w.start_ms.is_some()));
+}
+
+#[test]
+fn generating_reports_scenes_done_of_scenes_to_generate() {
+    let Some(s) = Setup::new() else { return };
+    let progress = crate::runtime_tests::Recorder::default();
+    let run = |only: Option<&str>, dry_run: bool, progress: &crate::runtime_tests::Recorder| {
+        voice::run(
+            &s.dir,
+            only,
+            dry_run,
+            &s.config,
+            &crate::runtime_tests::process_env(),
+            progress,
+        )
+        .unwrap()
+    };
+    run(None, true, &progress);
+    progress.assert_silent();
+    run(None, false, &progress);
+    progress.assert_completed(3);
+    let again = crate::runtime_tests::Recorder::default();
+    run(None, false, &again);
+    again.assert_silent();
 }
 
 #[test]
@@ -286,6 +311,7 @@ fn bad_config_is_usage_naming_file_and_voice() {
         true,
         &s.dir.join("absent.toml"),
         &crate::runtime_tests::process_env(),
+        &belay_core::NoProgress,
     )
     .unwrap_err();
     assert_eq!(e.category, Category::Usage);
