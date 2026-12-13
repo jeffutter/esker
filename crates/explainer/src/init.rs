@@ -113,7 +113,7 @@ pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
 
     // The spoken text comes from the sources just assembled, so the takes follow the narration.
     // `Script::load` reads a directory, so load them from a scratch copy.
-    let scratch = tempfile::tempdir().map_err(|e| env(&std::env::temp_dir(), e))?;
+    let scratch = tempfile::tempdir().map_err(|e| env(Path::new("temporary directory"), e))?;
     write_tree(
         scratch.path(),
         sources.iter().map(|(p, t)| TreeFile {

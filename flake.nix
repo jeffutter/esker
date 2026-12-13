@@ -41,6 +41,19 @@
         default = explainer;
       });
 
+      # `nix flake check` runs clippy with the belay lint list in clippy.toml. The browser tests
+      # stay in the devShell (cargo test).
+      checks = forAll (system: pkgs: {
+        clippy = self.packages.${system}.explainer.overrideAttrs (old: {
+          pname = "explainer-clippy";
+          nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.clippy ];
+          buildPhase = "runHook preBuild; cargo clippy --all-targets -- -D warnings; runHook postBuild";
+          installPhase = "touch $out";
+          postInstall = "";
+          dontFixup = true;
+        });
+      });
+
       apps = forAll (system: pkgs: {
         default = {
           type = "app";

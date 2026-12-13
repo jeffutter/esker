@@ -52,7 +52,7 @@ impl Render for DoctorReport {
 /// it; a unit test keeps the two in step.
 #[derive(schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "exists only to derive the JSON schema; its fields are never read")]
 pub struct DoctorSchema {
     format: Option<FormatSchema>,
     config: Option<PathSchema>,
@@ -66,7 +66,7 @@ pub struct DoctorSchema {
 }
 
 #[derive(schemars::JsonSchema)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "exists only to derive the JSON schema; its fields are never read")]
 struct FormatSchema {
     /// `json` or `text`.
     format: String,
@@ -75,7 +75,7 @@ struct FormatSchema {
 }
 
 #[derive(schemars::JsonSchema)]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "exists only to derive the JSON schema; its fields are never read")]
 struct PathSchema {
     path: String,
 }

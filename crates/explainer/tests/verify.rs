@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros, reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code")]
 //! Integration tests run `explainer verify` on timing files written for the
 //! purpose. Skipped with a message when EXPLAINER_BROWSER is not set.
 mod common;

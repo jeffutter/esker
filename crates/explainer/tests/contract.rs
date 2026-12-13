@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros, reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code")]
 //! Integration tests for `explainer schema` and `explainer docs`: the emitted schemas validate
 //! the fixture projects, and the emitted declarations type-check the fixture scenes.
 mod common;

@@ -335,6 +335,7 @@ impl Stage {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, clippy::disallowed_macros, reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code")]
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};

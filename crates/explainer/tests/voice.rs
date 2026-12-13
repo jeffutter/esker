@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros, reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code")]
 //! Runs the real binary: `voice --dry-run` exit codes, and `render` with a provider that must
 //! never start and a network that does not exist. Needs ffmpeg; the render test also needs
 //! EXPLAINER_BROWSER. Each is skipped with a message when its tools are missing.
