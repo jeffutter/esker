@@ -1,10 +1,11 @@
 // Typed against the generated declarations: `schema scene` and `schema kit`.
 import { build, fade } from "/__kit.js";
 import type { SceneModule } from "../../scene";
+import { greeting } from "./helper.ts";
 
 const scene: SceneModule = {
   mount(root, ctx) {
-    root.innerHTML = `<h1>Title</h1><svg width="10" height="10"><rect width="10" height="10"/></svg>`;
+    root.innerHTML = `<h1>${greeting}</h1><svg width="10" height="10"><rect width="10" height="10"/></svg>`;
     const h1 = root.querySelector("h1")!;
     fade(ctx, h1, { at: 100, duration: 300, easing: "ease-out" });
     build(ctx, root.querySelector("svg")!, { at: 400 });

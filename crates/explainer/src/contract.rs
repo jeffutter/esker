@@ -123,6 +123,7 @@ kit.d.ts imports ./scene, so keep both in one directory. The kit is imported fro
     "compilerOptions": {
       "strict": true,
       "noEmit": true,
+      "allowImportingTsExtensions": true,
       "module": "esnext",
       "moduleResolution": "bundler",
       "target": "es2022",
@@ -131,6 +132,9 @@ kit.d.ts imports ./scene, so keep both in one directory. The kit is imported fro
     },
     "include": ["scenes/**/*.ts"]
   }
+
+A scene imports its own helper modules with the .ts extension (the browser needs the exact path), so
+allowImportingTsExtensions is required.
 
 Then run `tsc -p .` (or `tsgo -p .`). Type a scene with `const scene: SceneModule = { ... }`, using `import type { SceneModule }`
 from the relative path of scene.d.ts (e.g. "../../scene" for scenes/<id>/scene.ts).

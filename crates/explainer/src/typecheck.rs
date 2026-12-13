@@ -98,6 +98,7 @@ pub fn run(dir: &Path, video: &Video) -> Result<Outcome, String> {
         "compilerOptions": {
             "strict": true,
             "noEmit": true,
+            "allowImportingTsExtensions": true,
             "module": "esnext",
             "moduleResolution": "bundler",
             "target": "es2022",
