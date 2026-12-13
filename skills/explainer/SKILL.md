@@ -36,7 +36,7 @@ guessing, because the rules change with the binary.
      (they are identical). Render fails without it.
 2. `explainer check <dir>` after every edit. Exit 0 clean, 1 findings (each line has file:line:col,
    a code and `use:` the replacement). Add `--json` for machine output.
-3. `explainer still <scene> --at <time> --dir <dir>` writes a PNG; open it and look at it. `--at`
+3. `explainer still <scene> --at <time> --dir <dir>` writes a PNG to `<dir>/out/<scene>-<ms>ms.png` (`--dir` defaults to `.`, so from inside the project omit it); open it and look at it. `--at`
    is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
 4. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
    `video.toml`. `--dry-run` only reports missing or stale takes.
@@ -48,9 +48,9 @@ guessing, because the rules change with the binary.
    per scene by hand. When you add, remove or retime a scene, edit it to match, so each
    `duration_ms` covers that scene's narration and last animation. Sound goes in an `[audio]` table
    (narration `file` + `at_ms`, `music`, `effect`); with no `[audio]` the MP4 is silent and `verify`
-   still passes. `at_ms` is on the final timeline, and each transition overlaps scenes and shortens
+   still passes (`render` and `verify` print a warning when takes exist but `[audio]` is missing). `at_ms` is on the final timeline, and each transition overlaps scenes and shortens
    it, so a scene after a transition starts earlier than the sum of durations (`docs timing`).
-6. `explainer render <timing>` writes the MP4 (`--out` to choose the path; its directory, e.g. `out/`, must exist). `explainer captions <dir>`
+6. `explainer render <timing>` writes the MP4 (default: the timing file with `.mp4`, so no `--dir` is needed; `--out` chooses the path and creates missing directories). `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
 ## Exit codes

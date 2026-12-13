@@ -135,6 +135,31 @@ fn clean_project_has_no_findings() {
 }
 
 #[test]
+fn clean_text_run_prints_an_ok_summary_saying_the_type_check_was_skipped() {
+    let out = check(&fixture("check-clean"), false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("check: ok - 1 scenes, "), "{text}");
+    assert!(text.contains(" rules, type check skipped"), "{text}");
+}
+
+#[test]
+fn clean_text_run_prints_an_ok_summary_naming_the_checker_that_ran() {
+    let tsc = fake_tsc("", 0);
+    let out = check_with_path(&fixture("check-clean"), false, tsc.path());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("type check ran with tsc"), "{text}");
+}
+
+#[test]
+fn text_run_with_findings_has_no_ok_line() {
+    let out = check(&fixture("check-ex-raf"), false);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains("check: ok"), "{text}");
+}
+
+#[test]
 fn broken_video_toml_exits_two() {
     let out = check(&fixture("check-broken-toml"), true);
     assert_eq!(out.status.code(), Some(2), "{out:?}");

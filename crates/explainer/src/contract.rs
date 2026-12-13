@@ -212,7 +212,7 @@ timing file. `explainer schema timing` is its JSON schema.
   transition = "crossfade"    # or "wipe"; not allowed on the first scene
   transition_ms = 700         # default 700; rounded to whole frames
 
-  [audio]                     # leave it out and the MP4 is silent
+  [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)
   target_lufs = -16           # the default
   [[audio.narration]]
   file = "takes/intro.wav"

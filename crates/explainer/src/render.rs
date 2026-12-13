@@ -303,6 +303,33 @@ impl Timing {
         })
     }
 
+    /// A warning when the file has no `[audio]` table yet some scene has a take
+    /// (`<project>/takes/<id>.wav`, with scene dirs laid out as
+    /// `<project>/scenes/<id>`), which would make the MP4 silent by accident.
+    pub fn silent_audio_warning(&self) -> Option<String> {
+        if self.audio.is_some() {
+            return None;
+        }
+        let ids: Vec<String> = self
+            .scenes
+            .iter()
+            .filter_map(|s| {
+                let id = s.dir.file_name()?.to_str()?;
+                let project = s.dir.parent()?.parent()?;
+                crate::project::take_audio_path(project, id)
+                    .is_file()
+                    .then(|| id.to_string())
+            })
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "timing file has no [audio] table but takes exist for scene(s) {}: the MP4 will be silent; add [[audio.narration]] (see `explainer docs timing`)",
+            ids.join(", ")
+        ))
+    }
+
     pub fn total_frames(&self) -> usize {
         total_frames(&self.scenes)
     }
@@ -591,6 +618,13 @@ impl Sink {
                 Ok(Sink::Dir(dir.clone()))
             }
             Output::Mp4(out) => {
+                // Create the output directory now, before any frame renders, as
+                // --frames and `still` do.
+                if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    tokio::fs::create_dir_all(parent)
+                        .await
+                        .map_err(|e| env_err(format!("cannot create {}: {e}", parent.display())))?;
+                }
                 let mut cmd = tokio::process::Command::new(&opts.ffmpeg);
                 cmd.args(["-v", "error", "-y", "-f", "image2pipe", "-framerate"])
                     .arg(timing.fps.to_string())

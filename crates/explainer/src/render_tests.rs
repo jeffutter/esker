@@ -635,3 +635,72 @@ async fn transition_frames_are_the_composite_of_the_cut_frames() {
     assert!(wipe_edge(0, 10, w) < w / 4);
     assert!(wipe_edge(9, 10, w) > w * 3 / 4);
 }
+
+fn mp4_options(out: PathBuf) -> Options {
+    Options {
+        browser: PathBuf::from("/nonexistent/browser"),
+        ffmpeg: PathBuf::from("/nonexistent/ffmpeg"),
+        workers: 1,
+        output: Output::Mp4(out),
+        shuffle_seed: None,
+        chunk_frames: DEFAULT_CHUNK_FRAMES,
+        captions: None,
+    }
+}
+
+const ONE_SCENE: &str =
+    "schema = 1\nsize = [320, 180]\nfps = 30\n\n[[scene]]\ndir = \"a\"\nduration_ms = 1000\n";
+
+#[tokio::test]
+async fn mp4_creates_a_missing_output_directory_before_any_frame_renders() {
+    let dirs = scene_dirs(&["a"]);
+    let out = dirs.path().join("missing/sub/x.mp4");
+    let t = parse(ONE_SCENE, dirs.path()).unwrap();
+    // The fake ffmpeg and browser fail the render, but only after the sink opened.
+    let err = render(t, &mp4_options(out.clone())).await.unwrap_err();
+    assert!(err.message.contains("cannot run ffmpeg"), "{}", err.message);
+    assert!(out.parent().unwrap().is_dir());
+}
+
+#[tokio::test]
+async fn mp4_fails_with_the_directory_named_when_it_cannot_be_created() {
+    let dirs = scene_dirs(&["a"]);
+    let file = dirs.path().join("a_file");
+    std::fs::write(&file, "x").unwrap();
+    let t = parse(ONE_SCENE, dirs.path()).unwrap();
+    let err = render(t, &mp4_options(file.join("sub/x.mp4")))
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("cannot create"), "{}", err.message);
+    assert_eq!(err.exit, crate::Exit::Environment);
+}
+
+/// A project with scene `a`, optionally with a take, and a timing file text.
+fn silent_fixture(take: bool, audio: bool) -> Timing {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.keep();
+    std::fs::create_dir_all(project.join("scenes/a")).unwrap();
+    std::fs::write(project.join("scenes/a/index.html"), "<html>").unwrap();
+    std::fs::create_dir_all(project.join("takes")).unwrap();
+    if take {
+        std::fs::write(project.join("takes/a.wav"), "x").unwrap();
+    }
+    let mut text = "schema = 1\nsize = [320, 180]\nfps = 30\n\n[[scene]]\ndir = \"scenes/a\"\nduration_ms = 1000\n".to_string();
+    if audio {
+        text.push_str("\n[audio]\n");
+    }
+    parse(&text, &project).unwrap()
+}
+
+#[test]
+fn a_timing_with_takes_but_no_audio_table_warns_naming_the_scene() {
+    let w = silent_fixture(true, false).silent_audio_warning().unwrap();
+    assert!(w.contains("scene(s) a"), "{w}");
+    assert!(w.contains("silent"), "{w}");
+}
+
+#[test]
+fn no_silent_warning_with_an_audio_table_or_without_takes() {
+    assert_eq!(silent_fixture(true, true).silent_audio_warning(), None);
+    assert_eq!(silent_fixture(false, false).silent_audio_warning(), None);
+}

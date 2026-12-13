@@ -93,7 +93,7 @@ enum Command {
     Render {
         /// The timing TOML file.
         timing: PathBuf,
-        /// MP4 to write (default: the timing file with an .mp4 extension).
+        /// MP4 to write; missing directories are created (default: the timing file with an .mp4 extension).
         #[arg(long, conflicts_with = "frames")]
         out: Option<PathBuf>,
         /// Write numbered PNGs into this directory instead of an MP4.
@@ -150,7 +150,7 @@ enum Command {
         /// The project directory (holds video.toml).
         #[arg(long, default_value = ".")]
         dir: PathBuf,
-        /// File to write (default: out/<scene>-<ms>ms.png in the project).
+        /// File to write (default: out/<scene>-<ms>ms.png under --dir).
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -261,6 +261,18 @@ fn check_command(json: bool, dir: PathBuf) -> Exit {
                 f.file, f.line, f.col, f.code, f.message, f.use_instead
             );
         }
+        if findings.is_empty() {
+            let tc = match (&typecheck.checker, &typecheck.skipped) {
+                (Some(c), _) => format!("ran with {c}"),
+                (None, Some(why)) => format!("skipped ({why})"),
+                (None, None) => "skipped".to_string(),
+            };
+            println!(
+                "check: ok - {} scenes, {} rules, type check {tc}",
+                video.scenes.len(),
+                check::RULES.len()
+            );
+        }
         if let Some(why) = &typecheck.skipped {
             eprintln!("check: type check skipped ({why})");
         }
@@ -344,6 +356,11 @@ fn render_command(
         Ok(t) => t,
         Err(e) => return fail(e),
     };
+    if frames.is_none()
+        && let Some(w) = timing.silent_audio_warning()
+    {
+        eprintln!("warning: {w}");
+    }
     let (Some(browser), Some(ffmpeg)) = (doctor::browser_path(), doctor::find_on_path("ffmpeg"))
     else {
         eprintln!("render: needs ffmpeg on PATH and a browser; run `explainer doctor`");
@@ -502,6 +519,9 @@ fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
         Ok(t) => t,
         Err(e) => return fail(e),
     };
+    if let Some(w) = timing.silent_audio_warning() {
+        eprintln!("warning: {w}");
+    }
     let Some(browser) = doctor::browser_path() else {
         eprintln!("verify: needs a browser; run `explainer doctor`");
         return Exit::Environment;
