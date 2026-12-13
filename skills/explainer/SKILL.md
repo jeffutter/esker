@@ -65,6 +65,33 @@ guessing, because the rules change with the binary.
    directories). With placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
+## Layout
+
+Numbers are for a 1280x720 canvas. `explainer layout <dir>` reports text overlap, clipping and off-canvas
+elements at sampled times; `explainer docs layout` lists the findings and the `data-overlap-ok` attribute.
+
+- Keep text and media at least 64px inside every edge: padding on the scene's root frame.
+- Text beside media goes in one flex or grid container (`display: grid; grid-template-columns: 1fr 1fr; gap: 48px`),
+  children in normal flow. Never use `position: absolute` or hand-set top/left for text next to an image,
+  video, canvas or svg. Absolute is only for deliberate stacked layers; mark those `data-overlap-ok`.
+- Captions and labels share the media's flow (a `figure` with `figcaption`, or a flex column) so they
+  reserve space. Never float them over the media's box.
+- Size media with width, max-width and `object-fit`, not fixed pixel offsets. Give text a `max-width` and
+  let it wrap; a fixed height clips it.
+- Animate with transform and opacity (`rise`, `fade`, `build`) so animation does not reflow neighbours.
+- Run `explainer layout`, then `still` at several times (Loop step 4), before `render`.
+
+Worked example (the init sample's `kit` scene):
+
+```html
+<div class="frame" style="position: absolute; inset: 0; padding: 64px; box-sizing: border-box;
+     display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center">
+  <div><h2>The effect kit</h2><p style="max-width: 480px">Text and media share one grid.</p></div>
+  <figure style="margin: 0"><svg width="360" height="160">...</svg>
+    <figcaption>Caption reserves its own space</figcaption></figure>
+</div>
+```
+
 ## Exit codes
 
 0 success. 1 findings (check, layout, verify, voice --dry-run). 2 usage, bad input or a project that cannot load (read the message).

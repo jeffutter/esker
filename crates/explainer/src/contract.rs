@@ -459,6 +459,14 @@ mod tests {
     }
 
     #[test]
+    fn skill_has_layout_guidance() {
+        let skill = include_str!("../../../skills/explainer/SKILL.md");
+        for w in ["## Layout", "64px", "figcaption", "position: absolute", "data-overlap-ok"] {
+            assert!(skill.contains(w), "{w}");
+        }
+    }
+
+    #[test]
     fn scene_doc_promises_cue_names_in_scene_code() {
         let t = docs("scene").unwrap();
         for w in ["scene.cues", "scene.at(", "\"x+0.3s\""] {

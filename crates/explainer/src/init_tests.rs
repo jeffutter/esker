@@ -131,3 +131,15 @@ fn sample_scenes_use_the_documented_parameter_name_and_no_stale_claims() {
         );
     }
 }
+
+#[test]
+fn kit_scene_follows_the_layout_guidance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_into(tmp.path());
+    let ts = std::fs::read_to_string(dir.join("scenes/kit/scene.ts")).unwrap();
+    for w in ["display: grid", "padding: 64px", "figcaption"] {
+        assert!(ts.contains(w), "{w}");
+    }
+    // Only the root frame is absolutely positioned.
+    assert_eq!(ts.matches("position: absolute").count(), 1);
+}
