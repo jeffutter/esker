@@ -1,0 +1,16 @@
+schema = 1
+title = "Sample explainer"
+size = [1280, 720]
+fps = 30
+# Name a voice from your voice config to run `explainer voice`:
+# voice = "narrator"
+
+[[scene]]
+id = "intro"
+
+[[scene]]
+id = "kit"
+transition = "crossfade"
+
+[[scene]]
+id = "outro"

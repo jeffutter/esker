@@ -3,7 +3,7 @@
 //! JSON schemas are derived from the same types the commands parse and print, so they cannot
 //! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
 
-use crate::{check, doctor, project, render, stage, verify, voice};
+use crate::{check, doctor, init, project, render, stage, verify, voice};
 use schemars::{JsonSchema, schema_for};
 
 /// What a schema name produces.
@@ -28,6 +28,11 @@ const SCHEMAS: &[(&str, &str, Kind)] = &[
         "take",
         "JSON schema of takes/<id>.words.json",
         Kind::Json(json_of::<project::Take>),
+    ),
+    (
+        "init",
+        "JSON schema of `init --json` output",
+        Kind::Json(json_of::<init::InitOutput>),
     ),
     (
         "check",

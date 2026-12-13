@@ -6,6 +6,9 @@ mod check;
 mod check_tests;
 mod contract;
 mod doctor;
+mod init;
+#[cfg(test)]
+mod init_tests;
 #[cfg(test)]
 mod kit_tests;
 mod mix;
@@ -70,6 +73,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write a minimal sample project into an empty or new directory.
+    Init {
+        /// The directory to create.
+        dir: PathBuf,
+    },
     /// Report whether ffmpeg, the browser and a TypeScript checker are available.
     Doctor {
         /// Download a missing browser (not implemented yet).
@@ -135,7 +143,7 @@ enum Command {
     },
     /// Print a JSON schema (or TypeScript declarations) for a file or output format.
     Schema {
-        /// video, take, check, voice, doctor, render, verify, scene or kit. Omit to list them.
+        /// video, take, init, check, voice, doctor, render, verify, scene or kit. Omit to list them.
         name: Option<String>,
     },
     /// Print authoring documentation. Omit the topic to list the topics.
@@ -143,6 +151,31 @@ enum Command {
         /// scene, rules, kit or types.
         topic: Option<String>,
     },
+}
+
+fn init_command(json: bool, dir: PathBuf) -> Exit {
+    match init::run(&dir) {
+        Err(e) => {
+            eprintln!("init: {e}");
+            e.exit
+        }
+        Ok(files) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&init::InitOutput { dir, files }).unwrap()
+                );
+            } else {
+                println!("wrote {} files -> {}", files.len(), dir.display());
+                println!("next: explainer check {}", dir.display());
+                println!(
+                    "      explainer render {}",
+                    dir.join("timing.toml").display()
+                );
+            }
+            Exit::Success
+        }
+    }
 }
 
 /// One source of check findings. The stale-take check adds an entry here.
@@ -442,6 +475,7 @@ fn main() -> ProcessExitCode {
             }
             doctor::run(cli.json).into()
         }
+        Command::Init { dir } => init_command(cli.json, dir).into(),
         Command::Render {
             timing,
             out,

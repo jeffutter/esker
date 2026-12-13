@@ -1,0 +1,115 @@
+use std::path::Path;
+
+use crate::Exit;
+use crate::init;
+use crate::project::{Script, Video};
+use crate::render::Timing;
+
+fn init_into(parent: &Path) -> std::path::PathBuf {
+    let dir = parent.join("proj");
+    init::run(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn writes_the_expected_file_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("nested/proj");
+    let files = init::run(&dir).unwrap();
+    let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+    assert_eq!(
+        names,
+        [
+            "scenes/intro/index.html",
+            "scenes/intro/narration.xml",
+            "scenes/intro/scene.ts",
+            "scenes/kit/index.html",
+            "scenes/kit/narration.xml",
+            "scenes/kit/scene.ts",
+            "scenes/outro/index.html",
+            "scenes/outro/narration.xml",
+            "scenes/outro/scene.ts",
+            "takes/intro.words.json",
+            "takes/kit.words.json",
+            "takes/outro.words.json",
+            "timing.toml",
+            "video.toml",
+        ]
+    );
+    for f in &files {
+        assert!(dir.join(f).is_file(), "{}", f.display());
+    }
+}
+
+#[test]
+fn the_project_loads_and_every_cue_resolves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_into(tmp.path());
+    let video = Video::load(&dir).unwrap();
+    assert_eq!(video.scenes.len(), 3);
+    assert_eq!(video.scenes[1].transition.as_deref(), Some("crossfade"));
+    assert!(video.scenes[0].cues.contains_key("subtitle"));
+    assert!(video.scenes[1].cues.contains_key("draw"));
+    // Placeholder words are spread evenly, so cues are in narration order.
+    assert!(video.scenes[0].cues["subtitle"] > 0);
+}
+
+#[test]
+fn timing_parses_and_matches_the_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_into(tmp.path());
+    let text = std::fs::read_to_string(dir.join("timing.toml")).unwrap();
+    let timing = Timing::parse(&text, &dir).unwrap();
+    assert_eq!(timing.size, (1280, 720));
+    assert_eq!(timing.fps, 30);
+    assert_eq!(timing.scenes.len(), 3);
+    assert!(timing.scenes[0].transition.is_none());
+    assert!(timing.scenes[1].transition.is_some());
+    assert!(timing.scenes[2].transition.is_none());
+    // Each scene outlasts its placeholder narration.
+    let script = Script::load(&dir).unwrap();
+    for (scene, t) in script.scenes.iter().zip(&timing.scenes) {
+        let words: usize = scene
+            .segments
+            .iter()
+            .map(|s| s.text.split_whitespace().count())
+            .sum();
+        assert!(u64::from(t.frames) * 1000 / 30 > words as u64 * 300);
+    }
+}
+
+#[test]
+fn refuses_a_non_empty_directory_and_leaves_it_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("keep.txt"), "mine").unwrap();
+    let e = init::run(&dir).unwrap_err();
+    assert_eq!(e.exit, Exit::Usage);
+    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("keep.txt")).unwrap(),
+        "mine"
+    );
+    // No staging directory is left beside it.
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn accepts_an_existing_empty_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    std::fs::create_dir(&dir).unwrap();
+    init::run(&dir).unwrap();
+    assert!(dir.join("video.toml").is_file());
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn refuses_a_file_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("f");
+    std::fs::write(&file, "x").unwrap();
+    assert_eq!(init::run(&file).unwrap_err().exit, Exit::Usage);
+}
