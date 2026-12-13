@@ -68,6 +68,26 @@ fn resolve_syntax() {
 }
 
 #[test]
+fn resolve_cue_names_that_look_like_offsets() {
+    let s = Scene {
+        id: "s".into(),
+        transition: None,
+        transition_ms: None,
+        words: vec![],
+        breaks: vec![],
+        cues: [("step-2s".to_string(), 5000), ("step".to_string(), 1000)].into(),
+    };
+    assert_eq!(s.resolve("step-2s"), Ok(5000));
+    assert_eq!(s.resolve("step-2s+1s"), Ok(6000));
+    assert_eq!(s.resolve("step-500ms"), Ok(500));
+    assert!(
+        s.resolve("other-2s")
+            .unwrap_err()
+            .contains("unknown cue \"other-2s\"")
+    );
+}
+
+#[test]
 fn token_normalization() {
     assert_eq!(tokens("XXH64"), ["xxh", "64"]);
     assert_eq!(tokens("HTTP2."), ["http", "2"]);

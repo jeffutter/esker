@@ -115,12 +115,16 @@ impl Scene {
         if let Some(ms) = parse_duration(at) {
             return Ok(ms as Ms);
         }
+        if let Some(&ms) = self.cues.get(at) {
+            return Ok(ms);
+        }
         for (i, c) in at.char_indices().rev() {
             if (c == '+' || c == '-')
                 && i > 0
                 && let Some(offset) = parse_duration(&at[i + 1..])
+                && let Some(&base) = self.cues.get(&at[..i])
             {
-                let base = self.cue(&at[..i])? as i64;
+                let base = base as i64;
                 let ms = if c == '+' {
                     base + offset
                 } else {
