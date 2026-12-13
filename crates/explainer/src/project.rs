@@ -5,7 +5,10 @@
 //! against the speech aligner's words, resolves every `<mark>` to a scene-local time, and
 //! reports any failure as `path:line: message`. Cue times are milliseconds from the start of
 //! their scene.
-#![allow(dead_code, reason = "callers (takes, check, render wiring) arrive in later tickets")]
+#![allow(
+    dead_code,
+    reason = "callers (takes, check, render wiring) arrive in later tickets"
+)]
 
 use std::collections::BTreeMap;
 use std::fmt;

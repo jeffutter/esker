@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: 825da4462fd7b369719bdf98874a3f31ffb4ecb610e52c345ca06513bc954d19
+hash: 479655afcdef30d0a5f82d3c7bd44fb6f4c196c47c2a218ca1ddf10c5983e4fd
 ---
 
 # Explainer
@@ -169,9 +169,9 @@ Render sampled frames in two different ways and fail if any differ
 Write one frame of a scene as a PNG
 
 - `<SCENE>`: Scene id from video.toml (required)
-- `--at <AT>`: Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from <mark> in narration.xml (required)
+- `--at <AT>`: Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from `<mark>` in narration.xml (required)
 - `--dir <DIR>`: The project directory (holds video.toml) (default .)
-- `--out <OUT>`: File to write (default: out/<scene>-<ms>ms.png under --dir)
+- `--out <OUT>`: File to write (default: `out/<scene>-<ms>ms.png` under --dir)
 
 ### `explainer check [DIR]`
 
@@ -189,7 +189,7 @@ Measure each scene's boxes at sampled times; report overlaps, clipped text and o
 
 ### `explainer voice [DIR] [OPTIONS]`
 
-Generate takes/<id>.wav and .words.json for missing or stale scenes
+Generate `takes/<id>.wav` and .words.json for missing or stale scenes
 
 - `<DIR>`: The project directory (holds video.toml) (default .)
 - `--scene <SCENE>`: Only this scene

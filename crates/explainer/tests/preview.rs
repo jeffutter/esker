@@ -1,4 +1,8 @@
-#![allow(clippy::disallowed_methods, clippy::disallowed_macros, reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code")]
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code"
+)]
 //! Runs `explainer preview` as a process. The browser test is skipped with a message when
 //! EXPLAINER_BROWSER is not set; the server routes are tested in src/preview_tests.rs.
 mod common;
