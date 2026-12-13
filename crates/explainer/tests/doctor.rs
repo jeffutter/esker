@@ -33,6 +33,7 @@ impl Env {
         let mut c = Command::new(env!("CARGO_BIN_EXE_explainer"));
         c.args(args)
             .env("PATH", self.dir.path())
+            .env("HOME", self.dir.path())
             .env_remove("EXPLAINER_BROWSER");
         if let Some(b) = &self.browser {
             c.env("EXPLAINER_BROWSER", b);
@@ -78,10 +79,129 @@ fn bad_usage_exits_2() {
     assert_eq!(out.status.code(), Some(2));
 }
 
-#[test]
-fn install_is_not_implemented_exits_3() {
-    let out = Env::new(true, true, true).run(&["doctor", "--install"]);
-    assert_eq!(out.status.code(), Some(3));
+#[cfg(target_os = "macos")]
+mod install {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn platform() -> &'static str {
+        if cfg!(target_arch = "aarch64") {
+            "mac-arm64"
+        } else {
+            "mac-x64"
+        }
+    }
+
+    /// A zip laid out like Chrome for Testing's, holding a fake browser script.
+    fn fake_zip() -> Vec<u8> {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        w.start_file(
+            format!("chrome-headless-shell-{}/chrome-headless-shell", platform()),
+            opts,
+        )
+        .unwrap();
+        w.write_all(b"#!/bin/sh\necho 'Fake Chrome 156'\n").unwrap();
+        w.finish().unwrap().into_inner()
+    }
+
+    /// Serve `body` to every request on 127.0.0.1; returns the URL and a request counter.
+    fn serve(body: Vec<u8>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/browser.zip", listener.local_addr().unwrap());
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut req = [0u8; 4096];
+                let _ = conn.read(&mut req);
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = conn.write_all(head.as_bytes());
+                let _ = conn.write_all(&body);
+            }
+        });
+        (url, hits)
+    }
+
+    fn run(home: &Path, url: &str, sha: &str, args: &[&str]) -> Output {
+        let bin = tempfile::tempdir().unwrap();
+        fake(bin.path(), "ffmpeg", "ffmpeg version 9.9");
+        Command::new(env!("CARGO_BIN_EXE_explainer"))
+            .args(args)
+            .env("PATH", bin.path())
+            .env("HOME", home)
+            .env_remove("EXPLAINER_BROWSER")
+            .env("EXPLAINER_BROWSER_URL", url)
+            .env("EXPLAINER_BROWSER_SHA256", sha)
+            .output()
+            .unwrap()
+    }
+
+    fn cache(home: &Path) -> PathBuf {
+        home.join("Library/Caches/explainer/browser")
+    }
+
+    #[test]
+    fn checksum_mismatch_exits_3_and_installs_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let (url, _) = serve(fake_zip());
+        let out = run(home.path(), &url, &"0".repeat(64), &["doctor", "--install"]);
+        assert_eq!(out.status.code(), Some(3));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("checksum mismatch"));
+        let left: Vec<_> = std::fs::read_dir(cache(home.path()))
+            .map(|d| d.flatten().collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    #[test]
+    fn install_succeeds_then_doctor_finds_the_browser_and_rerun_is_a_noop() {
+        let home = tempfile::tempdir().unwrap();
+        let zip = fake_zip();
+        let sha = format!("{:x}", Sha256::digest(&zip));
+        let (url, hits) = serve(zip);
+
+        let out = run(home.path(), &url, &sha, &["doctor", "--install"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let out = run(home.path(), &url, &sha, &["doctor", "--json"]);
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["tools"][1]["version"], "Fake Chrome 156");
+
+        let out = run(home.path(), &url, &sha, &["doctor", "--install"]);
+        assert_eq!(out.status.code(), Some(0));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("already installed"));
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "rerun must not download"
+        );
+    }
+
+    #[test]
+    fn url_without_checksum_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_explainer"))
+            .args(["doctor", "--install"])
+            .env("HOME", home.path())
+            .env("EXPLAINER_BROWSER_URL", "http://127.0.0.1:1/x.zip")
+            .env_remove("EXPLAINER_BROWSER_SHA256")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(3));
+    }
 }
 
 #[test]

@@ -9,6 +9,7 @@ mod doctor;
 mod init;
 #[cfg(test)]
 mod init_tests;
+mod install;
 #[cfg(test)]
 mod kit_tests;
 mod mix;
@@ -84,7 +85,7 @@ enum Command {
     },
     /// Report whether ffmpeg, the browser and a TypeScript checker are available.
     Doctor {
-        /// Download a missing browser (not implemented yet).
+        /// Download the pinned browser into the user cache if none is available.
         #[arg(long)]
         install: bool,
     },
@@ -345,7 +346,7 @@ fn render_command(
     };
     let (Some(browser), Some(ffmpeg)) = (doctor::browser_path(), doctor::find_on_path("ffmpeg"))
     else {
-        eprintln!("render: needs ffmpeg on PATH and EXPLAINER_BROWSER set; run `explainer doctor`");
+        eprintln!("render: needs ffmpeg on PATH and a browser; run `explainer doctor`");
         return Exit::Environment;
     };
     let output = match frames {
@@ -429,7 +430,7 @@ fn still_command(
         }
     };
     let Some(browser) = doctor::browser_path() else {
-        eprintln!("still: needs EXPLAINER_BROWSER set; run `explainer doctor`");
+        eprintln!("still: needs a browser; run `explainer doctor`");
         return Exit::Environment;
     };
     let runtime = match tokio::runtime::Runtime::new() {
@@ -502,7 +503,7 @@ fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
         Err(e) => return fail(e),
     };
     let Some(browser) = doctor::browser_path() else {
-        eprintln!("verify: needs EXPLAINER_BROWSER set; run `explainer doctor`");
+        eprintln!("verify: needs a browser; run `explainer doctor`");
         return Exit::Environment;
     };
     let runtime = match tokio::runtime::Runtime::new() {
@@ -586,8 +587,14 @@ fn main() -> ProcessExitCode {
     match cli.command {
         Command::Doctor { install } => {
             if install {
-                eprintln!("doctor --install: not implemented yet");
-                return Exit::Environment.into();
+                match install::install() {
+                    Ok((path, true)) => eprintln!("installed {}", path.display()),
+                    Ok((path, false)) => eprintln!("already installed: {}", path.display()),
+                    Err(e) => {
+                        eprintln!("doctor --install: {e}");
+                        return Exit::Environment.into();
+                    }
+                }
             }
             doctor::run(cli.json).into()
         }

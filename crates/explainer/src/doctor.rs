@@ -20,7 +20,7 @@ pub struct Report {
     tools: Vec<ToolReport>,
 }
 
-fn is_executable(p: &Path) -> bool {
+pub fn is_executable(p: &Path) -> bool {
     p.metadata()
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
@@ -81,20 +81,24 @@ fn ffmpeg() -> ToolReport {
     }
 }
 
-/// The pinned browser from EXPLAINER_BROWSER, when set and executable.
+/// The browser from EXPLAINER_BROWSER when set and executable, else the one `doctor --install`
+/// put in the cache. A set but broken EXPLAINER_BROWSER does not fall back.
 pub fn browser_path() -> Option<PathBuf> {
-    env::var_os("EXPLAINER_BROWSER")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .filter(|p| is_executable(p))
+    match env::var_os("EXPLAINER_BROWSER").filter(|v| !v.is_empty()) {
+        Some(v) => Some(PathBuf::from(v)).filter(|p| is_executable(p)),
+        None => crate::install::installed_browser(),
+    }
 }
 
 fn browser() -> ToolReport {
     match env::var_os("EXPLAINER_BROWSER").filter(|v| !v.is_empty()) {
-        None => missing(
-            "browser",
-            "EXPLAINER_BROWSER is not set; run inside `nix develop`",
-        ),
+        None => match crate::install::installed_browser() {
+            Some(p) => probe("browser", &p, "--version"),
+            None => missing(
+                "browser",
+                "EXPLAINER_BROWSER is not set and none is installed; run `explainer doctor --install` (or `nix develop`)",
+            ),
+        },
         Some(v) => {
             let p = PathBuf::from(v);
             if is_executable(&p) {
