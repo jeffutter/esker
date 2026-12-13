@@ -65,6 +65,11 @@ const SCHEMAS: &[(&str, &str, Kind)] = &[
         Kind::Json(json_of::<still::StillOutput>),
     ),
     (
+        "timing",
+        "JSON schema of timing.toml (parse the TOML to JSON first)",
+        Kind::Json(json_of::<render::RawTiming>),
+    ),
+    (
         "scene",
         "TypeScript declarations for scene.ts (save as scene.d.ts)",
         Kind::Text(SCENE_DTS),
@@ -111,7 +116,12 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
 - Time inside a scene starts at 0 when the scene starts and is in milliseconds.
 - Each scene mounts in its own open shadow root, so styles cannot leak between scenes.
 - scene.animate(el, keyframes, { at, duration, easing }) makes a paused Web Animation.
-  `at` is a number of milliseconds; named cues are not supported yet.
+  `at` is a number of milliseconds; named cues are not supported here.
+- Cue names come from `<mark name="x"/>` in narration.xml. They resolve only in
+  `explainer still --at x` (and are listed by the preview), never inside scene.ts. In scene code
+  use milliseconds, read from takes/<id>.words.json (`explainer schema take`).
+- A new scene needs scenes/<id>/index.html as well as scene.ts. Copy it from any scene that
+  `explainer init` wrote (they are identical); render fails without it.
 - scene.random() is a seeded generator: the same sequence on every run.
 - scene.onSeek(fn) runs fn(t) on every seek before the scene's own seek; a returned promise
   is awaited.
@@ -184,6 +194,78 @@ fn rules_doc() -> String {
     out
 }
 
+const TIMING_DOC: &str = r#"timing.toml is the file `verify` and `render` take. It lists the scenes in
+order with a duration each, and optionally the sound. Write it by hand; paths are relative to the
+timing file. `explainer schema timing` is its JSON schema.
+
+  schema = 1
+  size = [1920, 1080]
+  fps = 30
+
+  [[scene]]
+  dir = "scenes/intro"        # holds index.html, scene.ts
+  duration_ms = 2000
+
+  [[scene]]
+  dir = "scenes/middle"
+  duration_ms = 4000
+  transition = "crossfade"    # or "wipe"; not allowed on the first scene
+  transition_ms = 700         # default 700; rounded to whole frames
+
+  [audio]                     # leave it out and the MP4 is silent
+  target_lufs = -16           # the default
+  [[audio.narration]]
+  file = "takes/intro.wav"
+  at_ms = 0
+  [[audio.narration]]
+  file = "takes/middle.wav"
+  at_ms = 1300
+  [[audio.music]]
+  file = "bed.wav"
+  gain_db = -12
+  [[audio.effect]]
+  file = "tick.wav"
+  at_ms = 1500
+
+- A scene lasts duration_ms (frames = round(duration_ms * fps / 1000)). It must cover that
+  scene's narration and its last animation. `voice` writes takes/<id>.words.json with the word
+  times inside the scene, in milliseconds from the scene start.
+- Every at_ms is on the FINAL video timeline, not scene-local.
+- A transition overlaps the end of the previous scene with the start of this one, so each one
+  makes the video shorter by round(transition_ms * fps / 1000) frames. A scene starts at the
+  sum of the earlier duration_ms minus the sum of the earlier transitions' overlaps.
+  Example: fps 30, scene a 2000 ms, scene b with transition_ms 700 (21 frames = 700 ms). b
+  starts at 2000 - 700 = 1300 ms, so b's narration take plays at at_ms = 1300 (plus any pause
+  you want), not 2000. A word at 400 ms in b's words.json is at 1700 ms in the video.
+- narration and effect clips need at_ms. music is a bed under everything (gain_db optional).
+  Audio is mixed to target_lufs; `render --json` reports what was measured.
+"#;
+
+const VOICE_DOC: &str = r#"A voice turns narration.xml into takes/<id>.wav and takes/<id>.words.json. video.toml names it
+(`voice = "narrator"`); the providers live in your user config, outside the project.
+
+Config file, first that applies:
+  1. $EXPLAINER_CONFIG
+  2. $XDG_CONFIG_HOME/explainer/config.toml
+  3. ~/.config/explainer/config.toml
+
+  [voice.narrator]
+  speech = { kind = "openai-speech", base_url = "http://localhost:8080", model = "kokoro", voice = "af_heart" }
+  align  = { kind = "audiocpp-align", base_url = "http://localhost:8080", model = "qwen3-align" }
+
+- Each voice has a `speech` table (required) and an `align` table (optional). Each table has a
+  `kind`: command (run = ["program", "arg"...], JSON on stdin), file (dir = "recordings", speech
+  only), openai-speech (POST /v1/audio/speech; base_url and model required, other keys are sent
+  as is), audiocpp-align (POST /v1/audio/alignments; base_url and model required, language
+  defaults to "en").
+- The align table is needed when the speech provider returns no word times.
+- The align model id is sent as written and must match the server's id exactly. For the audio.cpp
+  aligner behind llama-swap it is `qwen3-align`; an alias such as `align` is rejected.
+- A key is named by `api_key_env = "OPENAI_API_KEY"` (the variable's name, never the value).
+- With no config or no voice in video.toml, `explainer voice` exits 2. The placeholder takes that
+  `init` writes still render; say that no real narration was produced.
+"#;
+
 const TOPICS: &[(&str, &str)] = &[
     ("scene", "the scene contract: mount, seek, scene.animate"),
     (
@@ -193,6 +275,11 @@ const TOPICS: &[(&str, &str)] = &[
     ("kit", "the effect kit declarations (kit.d.ts)"),
     ("types", "how to type-check scenes with tsc"),
     ("preview", "the local preview server and its live reload"),
+    (
+        "timing",
+        "timing.toml: scenes, durations, [audio], transitions",
+    ),
+    ("voice", "the voice config: speech and align providers"),
 ];
 
 /// One line per docs topic.
@@ -211,6 +298,8 @@ pub fn docs(topic: &str) -> Option<String> {
         "kit" => stage::KIT_DTS.to_owned(),
         "types" => TYPES_DOC.to_owned(),
         "preview" => PREVIEW_DOC.to_owned(),
+        "timing" => TIMING_DOC.to_owned(),
+        "voice" => VOICE_DOC.to_owned(),
         _ => return None,
     })
 }
@@ -243,6 +332,39 @@ mod tests {
         for r in check::RULES {
             assert!(t.contains(r.code) && t.contains(r.reason), "{}", r.code);
         }
+    }
+
+    #[test]
+    fn timing_and_voice_docs_cover_what_the_trial_missed() {
+        let t = docs("timing").unwrap();
+        for w in ["[[audio.narration]]", "at_ms", "transition_ms", "[audio]"] {
+            assert!(t.contains(w), "{w}");
+        }
+        let v = docs("voice").unwrap();
+        for w in ["qwen3-align", "XDG_CONFIG_HOME", "audiocpp-align"] {
+            assert!(v.contains(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn skill_covers_the_trial_gaps() {
+        let skill = include_str!("../../../skills/explainer/SKILL.md");
+        for w in [
+            "index.html",
+            "[audio]",
+            "at_ms",
+            "docs voice",
+            "docs timing",
+            "schema timing",
+        ] {
+            assert!(skill.contains(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn timing_schema_rejects_unknown_keys() {
+        let v: serde_json::Value = serde_json::from_str(&schema("timing").unwrap()).unwrap();
+        assert_eq!(v["additionalProperties"], false);
     }
 
     #[test]

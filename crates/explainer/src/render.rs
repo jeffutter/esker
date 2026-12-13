@@ -110,9 +110,9 @@ fn env_err(message: impl Into<String>) -> RenderError {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawTiming {
+pub struct RawTiming {
     schema: u32,
     size: [u32; 2],
     fps: u32,
@@ -121,9 +121,9 @@ struct RawTiming {
     audio: Option<RawAudio>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawAudio {
+pub struct RawAudio {
     target_lufs: Option<f64>,
     #[serde(default)]
     narration: Vec<RawClip>,
@@ -133,23 +133,23 @@ struct RawAudio {
     effect: Vec<RawClip>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawClip {
+pub struct RawClip {
     file: PathBuf,
     at_ms: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawBed {
+pub struct RawBed {
     file: PathBuf,
     gain_db: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RawScene {
+pub struct RawScene {
     dir: PathBuf,
     duration_ms: u64,
     transition: Option<String>,

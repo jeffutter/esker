@@ -144,7 +144,7 @@ enum Command {
     Still {
         /// Scene id from video.toml.
         scene: String,
-        /// Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds.
+        /// Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from <mark> in narration.xml and work only here.
         #[arg(long)]
         at: String,
         /// The project directory (holds video.toml).

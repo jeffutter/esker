@@ -18,32 +18,39 @@ guessing, because the rules change with the binary.
 
 ## Read first, before writing a scene
 
-1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`.
+1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `voice`.
 2. `explainer docs scene` is the scene contract. `explainer docs rules` lists every code `check`
    can report and what to use instead. `explainer docs kit` lists the effects (build, rise and others).
-3. `explainer schema video` is the shape of `video.toml`. `explainer schema` lists the others.
+3. `explainer schema video` is the shape of `video.toml`, `explainer schema timing` of `timing.toml`.
+   `explainer schema` lists the others. `explainer docs timing` explains `[audio]` and transitions;
+   `explainer docs voice` explains the voice config.
 
 ## Loop
 
 1. `explainer init <dir>` writes a three-scene sample that passes `check` and renders. Edit it.
    - `video.toml`: title, size, fps, and one `[[scene]] id = "..."` per scene.
-   - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue.
+   - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
+     (usable in `still --at` and the preview only, not in scene.ts; use milliseconds there).
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
-   - `scenes/<id>/index.html`: leave as written by `init`.
+   - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
+     (they are identical). Render fails without it.
 2. `explainer check <dir>` after every edit. Exit 0 clean, 1 findings (each line has file:line:col,
    a code and `use:` the replacement). Add `--json` for machine output.
 3. `explainer still <scene> --at <time> --dir <dir>` writes a PNG; open it and look at it. `--at`
    is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
 4. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
    `video.toml`. `--dry-run` only reports missing or stale takes.
-   - With no voice configured it exits 2 with "video.toml names no voice". `init` ships placeholder
+   - With no voice configured it exits 2 with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.
 5. `explainer verify <timing>` renders sampled frames two ways and fails if they differ.
    `<timing>` is the project's `timing.toml`, which is interim: it lists `dir` and `duration_ms`
    per scene by hand. When you add, remove or retime a scene, edit it to match, so each
-   `duration_ms` covers that scene's narration and last animation.
-6. `explainer render <timing>` writes the MP4 (`--out` to choose the path). `explainer captions <dir>`
+   `duration_ms` covers that scene's narration and last animation. Sound goes in an `[audio]` table
+   (narration `file` + `at_ms`, `music`, `effect`); with no `[audio]` the MP4 is silent and `verify`
+   still passes. `at_ms` is on the final timeline, and each transition overlaps scenes and shortens
+   it, so a scene after a transition starts earlier than the sum of durations (`docs timing`).
+6. `explainer render <timing>` writes the MP4 (`--out` to choose the path; its directory, e.g. `out/`, must exist). `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
 ## Exit codes

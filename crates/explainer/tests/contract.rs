@@ -205,3 +205,32 @@ fn a_type_error_in_a_scene_fails_the_check() {
     assert!(!ok, "expected a type error");
     assert!(text.contains("TS2322"), "{text}");
 }
+
+fn timing_toml(path: &Path) -> Value {
+    let text = std::fs::read_to_string(path).unwrap();
+    serde_json::to_value(text.parse::<toml::Table>().unwrap()).unwrap()
+}
+
+#[test]
+fn timing_schema_validates_fixtures_and_rejects_unknown_keys() {
+    let timing = schema("timing");
+    for rel in ["render-basic/timing.toml", "audio-basic/timing.toml"] {
+        let doc = timing_toml(&fixture(rel));
+        let errors: Vec<_> = timing.iter_errors(&doc).map(|e| e.to_string()).collect();
+        assert!(errors.is_empty(), "{rel}: {errors:?}");
+    }
+    let mut doc = timing_toml(&fixture("audio-basic/timing.toml"));
+    doc["audio"]["narration"][0]["volume"] = Value::from(3);
+    assert!(!timing.is_valid(&doc));
+}
+
+#[test]
+fn docs_index_lists_voice_and_timing() {
+    let index = stdout(&["docs"]);
+    assert!(
+        index.contains("voice") && index.contains("timing"),
+        "{index}"
+    );
+    assert!(stdout(&["docs", "voice"]).contains("qwen3-align"));
+    assert!(stdout(&["docs", "timing"]).contains("[[audio.narration]]"));
+}
