@@ -17,10 +17,27 @@
 //! duration_ms = 2000
 //! ```
 //!
+//! An optional `[audio]` table adds sound (paths relative to the timing file, times absolute):
+//!
+//! ```toml
+//! [audio]
+//! target_lufs = -16            # default
+//! [[audio.narration]]
+//! file = "intro.wav"
+//! at_ms = 0
+//! [[audio.music]]
+//! file = "bed.wav"
+//! gain_db = -12
+//! [[audio.effect]]
+//! file = "tick.wav"
+//! at_ms = 1500
+//! ```
+//!
 //! Scenes play back to back and each seeks from t = 0. A scene's frame count
 //! is `round(duration_ms * fps / 1000)`.
 
 use crate::Exit;
+use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
 use crate::stage::{Stage, StageError};
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
@@ -46,6 +63,9 @@ pub struct RenderOutput {
     pub seconds: f64,
     pub fps_effective: f64,
     pub out: std::path::PathBuf,
+    /// What the audio mix measured; absent when the timing file has no `[audio]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<MixReport>,
 }
 
 #[derive(Debug)]
@@ -82,6 +102,33 @@ struct RawTiming {
     fps: u32,
     #[serde(default)]
     scene: Vec<RawScene>,
+    audio: Option<RawAudio>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAudio {
+    target_lufs: Option<f64>,
+    #[serde(default)]
+    narration: Vec<RawClip>,
+    #[serde(default)]
+    music: Vec<RawBed>,
+    #[serde(default)]
+    effect: Vec<RawClip>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawClip {
+    file: PathBuf,
+    at_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBed {
+    file: PathBuf,
+    gain_db: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +149,7 @@ pub struct Timing {
     pub size: (u32, u32),
     pub fps: u32,
     pub scenes: Vec<SceneTiming>,
+    pub audio: Option<AudioPlan>,
 }
 
 impl Timing {
@@ -149,10 +197,45 @@ impl Timing {
                 frames: frames as u32,
             });
         }
+        let audio = match raw.audio {
+            None => None,
+            Some(a) => {
+                let frames: u64 = scenes.iter().map(|s| s.frames as u64).sum();
+                let total_ms = (frames as f64 * 1000.0 / raw.fps as f64).round() as u64;
+                let at = |p: &PathBuf| mix::existing(base.join(p)).map_err(|e| e.to_string());
+                let mut plan = AudioPlan {
+                    total_ms,
+                    narration: Vec::new(),
+                    music: Vec::new(),
+                    effects: Vec::new(),
+                    target_lufs: a.target_lufs.unwrap_or(mix::DEFAULT_TARGET_LUFS),
+                };
+                for c in &a.narration {
+                    plan.narration.push(Narration {
+                        path: at(&c.file)?,
+                        start_ms: c.at_ms,
+                    });
+                }
+                for m in &a.music {
+                    plan.music.push(Bed {
+                        path: at(&m.file)?,
+                        gain_db: m.gain_db.unwrap_or(0.0),
+                    });
+                }
+                for e in &a.effect {
+                    plan.effects.push(Cue {
+                        path: at(&e.file)?,
+                        at_ms: e.at_ms,
+                    });
+                }
+                Some(plan)
+            }
+        };
         Ok(Timing {
             size: (w, h),
             fps: raw.fps,
             scenes,
+            audio,
         })
     }
 
@@ -275,6 +358,7 @@ pub struct Summary {
     pub frames: usize,
     pub workers: usize,
     pub seconds: f64,
+    pub audio: Option<MixReport>,
 }
 
 type Frame = (usize, Vec<u8>);
@@ -364,7 +448,11 @@ enum Sink {
 }
 
 impl Sink {
-    async fn open(timing: &Timing, opts: &Options) -> Result<Sink, RenderError> {
+    async fn open(
+        timing: &Timing,
+        opts: &Options,
+        audio: Option<&Path>,
+    ) -> Result<Sink, RenderError> {
         match &opts.output {
             Output::Frames(dir) => {
                 tokio::fs::create_dir_all(dir)
@@ -373,12 +461,22 @@ impl Sink {
                 Ok(Sink::Dir(dir.clone()))
             }
             Output::Mp4(out) => {
-                let mut child = tokio::process::Command::new(&opts.ffmpeg)
-                    .args(["-v", "error", "-y", "-f", "image2pipe", "-framerate"])
+                let mut cmd = tokio::process::Command::new(&opts.ffmpeg);
+                cmd.args(["-v", "error", "-y", "-f", "image2pipe", "-framerate"])
                     .arg(timing.fps.to_string())
-                    .args(["-c:v", "png", "-i", "-", "-c:v", "libx264"])
+                    .args(["-c:v", "png", "-i", "-"]);
+                if let Some(wav) = audio {
+                    cmd.arg("-i").arg(wav);
+                }
+                cmd.args(["-c:v", "libx264"])
                     .args(["-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "18"])
-                    .args(["-fflags", "+bitexact", "-flags:v", "+bitexact"])
+                    .args(["-fflags", "+bitexact", "-flags:v", "+bitexact"]);
+                if audio.is_some() {
+                    // The mix is exactly as long as the video; -shortest only guards rounding.
+                    cmd.args(["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"])
+                        .args(["-flags:a", "+bitexact", "-shortest"]);
+                }
+                let mut child = cmd
                     .args(["-movflags", "+faststart"])
                     .arg(out)
                     .stdin(Stdio::piped())
@@ -488,7 +586,22 @@ pub async fn render(timing: Timing, opts: &Options) -> Result<Summary, RenderErr
     let queue = Arc::new(Mutex::new(VecDeque::from(order)));
     let timing = Arc::new(timing);
 
-    let sink = Sink::open(&timing, opts).await?;
+    // Mix first so a bad audio file fails before any browser starts. The wav lives
+    // until the ffmpeg encode has read it.
+    let mixed = match (&timing.audio, &opts.output) {
+        (Some(plan), Output::Mp4(_)) => {
+            let dir = tempfile::tempdir()
+                .map_err(|e| env_err(format!("cannot create a temp dir: {e}")))?;
+            let wav = dir.path().join("mix.wav");
+            let report = mix::mix(plan, &opts.ffmpeg, &wav).map_err(|e| match e {
+                MixError::Input(m) => input_err(m),
+                MixError::Environment(m) => env_err(m),
+            })?;
+            Some((dir, wav, report))
+        }
+        _ => None,
+    };
+    let sink = Sink::open(&timing, opts, mixed.as_ref().map(|m| m.1.as_path())).await?;
     let (tx, rx) = mpsc::channel(workers * 4);
     let mut set = JoinSet::new();
     for _ in 0..workers {
@@ -521,5 +634,6 @@ pub async fn render(timing: Timing, opts: &Options) -> Result<Summary, RenderErr
         frames: total,
         workers,
         seconds: started.elapsed().as_secs_f64(),
+        audio: mixed.map(|m| m.2),
     })
 }

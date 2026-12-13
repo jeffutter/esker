@@ -5,6 +5,9 @@ mod contract;
 mod doctor;
 #[cfg(test)]
 mod kit_tests;
+mod mix;
+#[cfg(test)]
+mod mix_tests;
 mod project;
 #[cfg(test)]
 mod project_tests;
@@ -266,6 +269,7 @@ fn render_command(
                         seconds: s.seconds,
                         fps_effective: fps,
                         out: opts.output.path().to_path_buf(),
+                        audio: s.audio.clone(),
                     })
                     .unwrap()
                 );
@@ -278,6 +282,12 @@ fn render_command(
                     fps,
                     opts.output.path().display()
                 );
+                if let Some(a) = &s.audio {
+                    println!(
+                        "audio: {:.1} LUFS integrated, {:.1} dBTP true peak ({})",
+                        a.integrated_lufs, a.true_peak_dbtp, a.mode
+                    );
+                }
             }
             Exit::Success
         }

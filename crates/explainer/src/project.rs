@@ -53,6 +53,7 @@ pub struct Video {
     pub fps: u32,
     pub browser: Option<String>,
     pub voice: Option<String>,
+    pub loudness_lufs: Option<f64>,
     pub scenes: Vec<Scene>,
     pub music: Vec<Music>,
     pub effects: Vec<Effect>,
@@ -196,6 +197,8 @@ pub(crate) struct RawVideo {
     fps: u32,
     browser: Option<String>,
     voice: Option<String>,
+    /// Integrated loudness target in LUFS; the mix defaults to -16.
+    loudness_lufs: Option<f64>,
     #[serde(default)]
     scene: Vec<RawScene>,
     #[serde(default)]
@@ -400,6 +403,7 @@ impl Video {
             size: raw.size,
             fps: raw.fps,
             browser: raw.browser,
+            loudness_lufs: raw.loudness_lufs,
             voice: raw.voice,
             scenes,
             music: raw
