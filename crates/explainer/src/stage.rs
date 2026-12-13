@@ -53,7 +53,7 @@ pub const KIT_DTS: &str = include_str!("kit.d.ts");
 
 /// Serves `/__runtime.js`, `/__kit.js`, TypeScript files with their types stripped, and
 /// every other file from `scene_dir` unchanged.
-fn scene_server(scene_dir: &Path) -> axum::Router {
+pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
     use axum::http::{StatusCode, Uri, header};
     use axum::response::IntoResponse;
     use tower::ServiceExt;

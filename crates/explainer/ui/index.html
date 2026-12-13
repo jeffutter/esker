@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>explainer preview</title>
+<link rel="stylesheet" href="/ui/player.css">
+</head>
+<body>
+<header>
+  <strong id="title">explainer preview</strong>
+  <select id="scene" aria-label="Scene"></select>
+</header>
+<div id="error" role="alert" hidden></div>
+<main>
+  <div id="viewport"><iframe id="frame" title="scene"></iframe></div>
+</main>
+<footer>
+  <button id="play" type="button">Play</button>
+  <input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Time">
+  <output id="time">0 ms</output>
+  <select id="cues" aria-label="Jump to cue"><option value="">cue...</option></select>
+  <audio id="audio" preload="auto"></audio>
+</footer>
+<script src="/ui/player.js"></script>
+</body>
+</html>

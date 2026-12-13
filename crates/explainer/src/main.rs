@@ -14,6 +14,9 @@ mod kit_tests;
 mod mix;
 #[cfg(test)]
 mod mix_tests;
+mod preview;
+#[cfg(test)]
+mod preview_tests;
 mod project;
 #[cfg(test)]
 mod project_tests;
@@ -105,6 +108,18 @@ enum Command {
         #[arg(long, conflicts_with = "frames")]
         captions: Option<PathBuf>,
     },
+    /// Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change.
+    Preview {
+        /// The project directory (holds video.toml).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Port to listen on (0 picks a free one).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Open the page in the default browser.
+        #[arg(long)]
+        open: bool,
+    },
     /// Write captions (SRT or WebVTT) from the narration text and word times.
     Captions {
         /// The project directory (holds video.toml and takes/).
@@ -163,7 +178,7 @@ enum Command {
     },
     /// Print authoring documentation. Omit the topic to list the topics.
     Docs {
-        /// scene, rules, kit or types.
+        /// scene, rules, kit, types or preview.
         topic: Option<String>,
     },
 }
@@ -446,6 +461,37 @@ fn still_command(
     }
 }
 
+fn preview_command(json: bool, dir: PathBuf, port: u16, open: bool) -> Exit {
+    if let Err(e) = project::Video::load(&dir) {
+        eprintln!("preview: {e}");
+        return Exit::Usage;
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("preview: cannot start the async runtime: {e}");
+            return Exit::Environment;
+        }
+    };
+    let announce = |url: &str| {
+        if json {
+            println!("{}", serde_json::json!({ "url": url }));
+        } else {
+            println!("preview: {url}");
+        }
+        if open {
+            preview::open_in_browser(url);
+        }
+    };
+    match runtime.block_on(preview::run(&dir, port, announce)) {
+        Ok(()) => Exit::Success,
+        Err(e) => {
+            eprintln!("preview: {e}");
+            Exit::Environment
+        }
+    }
+}
+
 fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
     let fail = |e: render::RenderError| {
         eprintln!("verify: {e}");
@@ -566,6 +612,7 @@ fn main() -> ProcessExitCode {
         Command::Captions { dir, format, out } => {
             captions_command(cli.json, dir, format, out).into()
         }
+        Command::Preview { dir, port, open } => preview_command(cli.json, dir, port, open).into(),
         Command::Verify { timing, all } => verify_command(cli.json, timing, all).into(),
         Command::Still {
             scene,

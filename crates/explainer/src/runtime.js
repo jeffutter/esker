@@ -1,7 +1,7 @@
 // Explainer in-page runtime. Embedded in the binary and served as /__runtime.js.
 //
 // A scene page loads this with <script type="module" src="/__runtime.js">. It imports
-// /scene.ts (types already stripped by the server), mounts the scene once into an open
+// scene.ts beside the page (types already stripped by the server), mounts the scene once into an open
 // shadow root, waits for fonts and images, and only then defines window.__seek(ms).
 // The Stage polls for __seek, so its existence means "ready". If loading fails the
 // message is left in window.__sceneError and Stage reports it.
@@ -14,7 +14,8 @@
 //   scene.root                                              - the shadow root
 // Everything a scene shows must be a pure function of the time passed to __seek.
 
-const SCENE_URL = "/scene.ts";
+// Relative to the page, so the same page works at /index.html and under /scene/<id>/ in preview.
+const SCENE_URL = new URL("scene.ts", location.href).href;
 
 // mulberry32: tiny seeded generator. The seed is fixed so renders repeat exactly.
 function makeRandom(seed) {

@@ -1,0 +1,178 @@
+//! Runs `explainer preview` as a process. The browser test is skipped with a message when
+//! EXPLAINER_BROWSER is not set; the server routes are tested in src/preview_tests.rs.
+use chromiumoxide::browser::{Browser, BrowserConfig};
+use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
+use chromiumoxide::page::Page;
+use futures::StreamExt;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_explainer"))
+}
+
+fn init(tmp: &Path) -> PathBuf {
+    let dir = tmp.join("proj");
+    let out = bin().arg("init").arg(&dir).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    dir
+}
+
+/// A running `explainer preview`, killed when dropped.
+struct Preview {
+    child: Child,
+    url: String,
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn preview(dir: &Path) -> Preview {
+    let mut child = bin()
+        .args(["--json", "preview"])
+        .arg(dir)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&line).expect(&line);
+    Preview {
+        child,
+        url: v["url"].as_str().unwrap().to_string(),
+    }
+}
+
+#[test]
+fn preview_prints_a_loopback_url_that_serves_the_player() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = preview(&init(tmp.path()));
+    assert!(p.url.starts_with("http://127.0.0.1:"), "{}", p.url);
+    let page = reqwest::blocking::get(&p.url).unwrap();
+    assert_eq!(page.status(), 200);
+    assert!(page.text().unwrap().contains("player.js"));
+}
+
+#[test]
+fn preview_of_a_directory_without_a_project_exits_two() {
+    let tmp = tempfile::tempdir().unwrap();
+    let o = bin().arg("preview").arg(tmp.path()).output().unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("preview:"));
+}
+
+#[test]
+fn preview_port_in_use_exits_three() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port().to_string();
+    let o = bin()
+        .args(["preview", "--port", &port])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+}
+
+fn browser_path() -> Option<PathBuf> {
+    let p = std::env::var_os("EXPLAINER_BROWSER").filter(|v| !v.is_empty());
+    if p.is_none() {
+        eprintln!("EXPLAINER_BROWSER missing: skipping preview browser test");
+    }
+    p.map(PathBuf::from)
+}
+
+async fn eval<T: serde::de::DeserializeOwned>(page: &Page, js: &str) -> T {
+    page.evaluate(js).await.unwrap().into_value().unwrap()
+}
+
+async fn wait_for(page: &Page, js: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !eval::<bool>(page, js).await {
+        assert!(Instant::now() < deadline, "timed out waiting for {js}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The scene's pixels only: the player's own controls (focus rings and the like) are not
+/// part of what must be order independent.
+async fn shot(page: &Page) -> Vec<u8> {
+    page.find_element("#viewport")
+        .await
+        .unwrap()
+        .screenshot(CaptureScreenshotFormat::Png)
+        .await
+        .unwrap()
+}
+
+/// Seeks the player to `scene` at `ms` and returns a screenshot of the scene.
+async fn seek_shot(page: &Page, scene: &str, ms: u32) -> Vec<u8> {
+    let js = format!("window.__preview.seek('{scene}', {ms}).then(() => true)");
+    assert!(eval::<bool>(page, &js).await);
+    // One more frame so the compositor has painted what __seek set.
+    eval::<bool>(
+        page,
+        "new Promise(r => requestAnimationFrame(() => r(true)))",
+    )
+    .await;
+    shot(page).await
+}
+
+#[test]
+fn preview_scrubbing_is_order_independent_and_an_edit_reloads_the_page() {
+    let Some(browser_path) = browser_path() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let p = preview(&dir);
+    let profile = tempfile::tempdir().unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let config = BrowserConfig::builder()
+            .chrome_executable(&browser_path)
+            .arg("hide-scrollbars")
+            .window_size(1400, 900)
+            .viewport(None)
+            .user_data_dir(profile.path())
+            .build()
+            .unwrap();
+        let (mut browser, mut events) = Browser::launch(config).await.unwrap();
+        let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
+        let page = browser.new_page(p.url.as_str()).await.unwrap();
+        wait_for(&page, "!!window.__preview && window.__preview.state().loaded === 'intro'").await;
+
+        // Criterion: the picture at A is the same before and after visiting B.
+        let a1 = seek_shot(&page, "intro", 2400).await;
+        let b = seek_shot(&page, "intro", 300).await;
+        let c = seek_shot(&page, "kit", 1500).await;
+        let a2 = seek_shot(&page, "intro", 2400).await;
+        assert!(a1 == a2, "intro at 2400 ms differs after visiting other times");
+        assert!(a1 != b && a1 != c, "different times should look different");
+
+        // An edit to a scene reloads the page, back at the same scene and time.
+        eval::<bool>(&page, "window.__marker = 1; true").await;
+        let scene = dir.join("scenes/intro/scene.ts");
+        let src = std::fs::read_to_string(&scene).unwrap();
+        assert!(src.contains("A sample explainer"));
+        std::fs::write(&scene, src.replace("A sample explainer", "An edited title")).unwrap();
+        wait_for(&page, "window.__marker === undefined && window.__preview && window.__preview.state().loaded === 'intro'").await;
+        assert_eq!(eval::<u32>(&page, "window.__preview.state().t").await, 2400);
+        let shows_edit = r#"(() => {
+            const doc = document.getElementById('frame').contentDocument;
+            return [...doc.querySelectorAll('*')].some(e => e.shadowRoot && e.shadowRoot.textContent.includes('An edited title'));
+        })()"#;
+        wait_for(&page, shows_edit).await;
+
+        let _ = browser.close().await;
+        handler.abort();
+    });
+}

@@ -155,6 +155,22 @@ EX-TYPE finding. Without either it says the type check was skipped and the exit 
 unchanged. `explainer doctor` shows which checker it would use.
 "#;
 
+const PREVIEW_DOC: &str = r#"Previewing a project in your own browser:
+
+  explainer preview [DIR] [--port N] [--open]
+
+serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the URL; with
+--json it prints {"url": "..."}. The page plays one scene at a time with its own narration take
+(takes/<id>.wav) when there is one. Pick a scene, drag the scrubber or press Play.
+
+- The page sets the scene's time by calling its window.__seek(ms); it keeps no state but that
+  time, so scrubbing in any order gives the same picture.
+- Editing anything under scenes/ or takes/, or video.toml, reloads the page at the same scene
+  and time. Files under out/ are not watched.
+- Errors in video.toml or a scene are shown on the page; the server keeps running.
+- This is a viewer for scenes, not the final video: transitions and music are not mixed in.
+"#;
+
 fn rules_doc() -> String {
     let mut out = String::from(
         "`explainer check` reports these codes in scene code. Each has a replacement.\n\n",
@@ -176,6 +192,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     ("kit", "the effect kit declarations (kit.d.ts)"),
     ("types", "how to type-check scenes with tsc"),
+    ("preview", "the local preview server and its live reload"),
 ];
 
 /// One line per docs topic.
@@ -193,6 +210,7 @@ pub fn docs(topic: &str) -> Option<String> {
         "rules" => rules_doc(),
         "kit" => stage::KIT_DTS.to_owned(),
         "types" => TYPES_DOC.to_owned(),
+        "preview" => PREVIEW_DOC.to_owned(),
         _ => return None,
     })
 }
