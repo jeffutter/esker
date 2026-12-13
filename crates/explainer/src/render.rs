@@ -708,8 +708,21 @@ async fn write_frames(
     sink.finish().await
 }
 
+/// The MP4 sink encodes libx264 with yuv420p, which halves chroma and so needs even
+/// dimensions. Reject odd ones up front instead of after the browsers have rendered.
+pub(crate) fn check_output_size(timing: &Timing, output: &Output) -> Result<(), RenderError> {
+    let (w, h) = timing.size;
+    if matches!(output, Output::Mp4(_)) && (w % 2 != 0 || h % 2 != 0) {
+        return Err(input_err(format!(
+            "size [{w}, {h}] is not valid for mp4 output: width and height must both be even (yuv420p); use even values or --frames"
+        )));
+    }
+    Ok(())
+}
+
 /// Render every frame of `timing` into `opts.output`.
 pub async fn render(timing: Timing, opts: &Options) -> Result<Summary, RenderError> {
+    check_output_size(&timing, &opts.output)?;
     let started = Instant::now();
     let total = timing.total_frames();
     let mut order = chunks(&timing, opts.chunk_frames);

@@ -4,7 +4,8 @@
 
 use crate::doctor;
 use crate::render::{
-    Chunk, DEFAULT_CHUNK_FRAMES, Options, Output, Reorder, Timing, chunks, render, shuffle,
+    Chunk, DEFAULT_CHUNK_FRAMES, Options, Output, Reorder, Timing, check_output_size, chunks,
+    render, shuffle,
 };
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,41 @@ fn parse(text: &str, base: &Path) -> Result<Timing, String> {
 }
 
 const HEAD: &str = "schema = 1\nsize = [640, 360]\nfps = 30\n";
+
+#[tokio::test]
+async fn mp4_rejects_odd_size_before_launching_a_browser() {
+    let dirs = scene_dirs(&["a"]);
+    let text =
+        "schema = 1\nsize = [321, 181]\nfps = 30\n\n[[scene]]\ndir = \"a\"\nduration_ms = 1000\n";
+    let t = parse(text, dirs.path()).unwrap();
+    let opts = Options {
+        browser: PathBuf::from("/nonexistent/browser"),
+        ffmpeg: PathBuf::from("/nonexistent/ffmpeg"),
+        workers: 1,
+        output: Output::Mp4(PathBuf::from("/nonexistent/o.mp4")),
+        shuffle_seed: None,
+        chunk_frames: DEFAULT_CHUNK_FRAMES,
+        captions: None,
+    };
+    let err = render(t, &opts).await.unwrap_err();
+    assert!(err.message.contains("must both be even"), "{}", err.message);
+    assert!(err.message.contains("[321, 181]"), "{}", err.message);
+}
+
+#[test]
+fn odd_size_is_accepted_for_frames_output_and_even_for_mp4() {
+    let dirs = scene_dirs(&["a"]);
+    let scene = "\n[[scene]]\ndir = \"a\"\nduration_ms = 1000\n";
+    let odd = parse(
+        &format!("schema = 1\nsize = [321, 181]\nfps = 30\n{scene}"),
+        dirs.path(),
+    )
+    .unwrap();
+    assert!(check_output_size(&odd, &Output::Frames(PathBuf::from("out"))).is_ok());
+    assert!(check_output_size(&odd, &Output::Mp4(PathBuf::from("o.mp4"))).is_err());
+    let even = parse(&format!("{HEAD}{scene}"), dirs.path()).unwrap();
+    assert!(check_output_size(&even, &Output::Mp4(PathBuf::from("o.mp4"))).is_ok());
+}
 
 #[test]
 fn timing_frame_counts_round_and_scenes_concatenate() {
