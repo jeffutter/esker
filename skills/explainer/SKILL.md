@@ -1,0 +1,59 @@
+---
+name: explainer
+description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
+---
+
+# Explainer
+
+`explainer` turns a project directory into an MP4. Scenes are HTML and TypeScript animated by time.
+Any frame can be rendered in any order. The CLI documents itself; read its output instead of
+guessing, because the rules change with the binary.
+
+## Setup
+
+- The binary is `explainer` (build it with `cargo build -p explainer` in the repo, or use the path
+  you were given). In the repo run it inside `nix develop`, which provides ffmpeg, a browser and tsc.
+- `explainer doctor` lists what is missing. Exit 3 means the environment is the problem, not your files.
+- Work in a scratch directory. Never commit generated projects or `examples/`.
+
+## Read first, before writing a scene
+
+1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`.
+2. `explainer docs scene` is the scene contract. `explainer docs rules` lists every code `check`
+   can report and what to use instead. `explainer docs kit` lists the effects (build, rise and others).
+3. `explainer schema video` is the shape of `video.toml`. `explainer schema` lists the others.
+
+## Loop
+
+1. `explainer init <dir>` writes a three-scene sample that passes `check` and renders. Edit it.
+   - `video.toml`: title, size, fps, and one `[[scene]] id = "..."` per scene.
+   - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue.
+   - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
+   - `scenes/<id>/index.html`: leave as written by `init`.
+2. `explainer check <dir>` after every edit. Exit 0 clean, 1 findings (each line has file:line:col,
+   a code and `use:` the replacement). Add `--json` for machine output.
+3. `explainer still <scene> --at <time> --dir <dir>` writes a PNG; open it and look at it. `--at`
+   is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
+4. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
+   `video.toml`. `--dry-run` only reports missing or stale takes.
+   - With no voice configured it exits 2 with "video.toml names no voice". `init` ships placeholder
+     takes, so you can still render. Do not invent a voice or provider; say that no real narration
+     was produced.
+5. `explainer verify <timing>` renders sampled frames two ways and fails if they differ.
+   `<timing>` is the project's `timing.toml`, which is interim: it lists `dir` and `duration_ms`
+   per scene by hand. When you add, remove or retime a scene, edit it to match, so each
+   `duration_ms` covers that scene's narration and last animation.
+6. `explainer render <timing>` writes the MP4 (`--out` to choose the path). `explainer captions <dir>`
+   writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
+
+## Exit codes
+
+0 success. 1 findings (check, verify, voice --dry-run). 2 usage or bad input (read the message).
+3 environment (see `explainer doctor`).
+
+## Rules that matter
+
+- A frame must be a pure function of time. No timers, `Date.now`, `Math.random` (use
+  `scene.random()`), autoplay, or requestAnimationFrame loops. `check` rejects them.
+- Start animations in `mount` with `scene.animate` or the kit, with `at` in milliseconds.
+- Done means `check` exits 0, `verify` exits 0, and you looked at stills of every scene.

@@ -232,3 +232,22 @@ fn write_makes_an_srt_from_a_project_with_takes() {
         "{srt}"
     );
 }
+
+#[test]
+fn write_without_a_take_wav_says_to_run_voice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project-basic");
+    for rel in [
+        "video.toml",
+        "scenes/intro/narration.xml",
+        "takes/intro.words.json",
+    ] {
+        let to = tmp.path().join(rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(src.join(rel), to).unwrap();
+    }
+    let out = tmp.path().join("out/captions.srt");
+    let err = crate::captions::write(tmp.path(), crate::captions::Format::Srt, &out).unwrap_err();
+    assert!(err.contains("scene \"intro\" has no take audio"), "{err}");
+    assert!(err.contains("explainer voice"), "{err}");
+}

@@ -145,7 +145,15 @@ pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, String> {
     let video = Video::load(dir).map_err(|e| e.to_string())?;
     let mut scene_ms = Vec::new();
     for scene in &video.scenes {
-        let (_, _, ms) = wav_info(&take_audio_path(dir, &scene.id))?;
+        let wav = take_audio_path(dir, &scene.id);
+        if !wav.exists() {
+            return Err(format!(
+                "scene \"{}\" has no take audio ({}); captions need a real take, so run `explainer voice` first (it needs a voice named in video.toml)",
+                scene.id,
+                wav.display()
+            ));
+        }
+        let (_, _, ms) = wav_info(&wav)?;
         scene_ms.push(frame_rounded_ms(ms, video.fps));
     }
     let cues = cues(&video, &scene_starts(&scene_ms, &overlaps_ms(&video)));
