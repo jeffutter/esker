@@ -114,7 +114,7 @@ fn voice_schema_describes_a_scene_report_list() {
 fn no_name_lists_names_and_unknown_name_is_a_usage_error() {
     let list = stdout(&["schema"]);
     for n in [
-        "video", "take", "check", "voice", "doctor", "render", "verify", "scene", "kit",
+        "video", "take", "check", "voice", "doctor", "render", "verify", "still", "scene", "kit",
     ] {
         assert!(list.contains(n), "{n}");
     }

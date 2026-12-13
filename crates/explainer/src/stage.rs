@@ -3,7 +3,7 @@
 //! Everything about the browser (flags, CDP, the local scene server, readiness
 //! polling and the frame wait before each capture) is hidden here. The scene page must define
 //! `window.__seek(ms)`, a pure function that puts the page in the state for
-//! that time. Callers see `Stage::launch`, `Stage::frame` and `Stage::close`.
+//! that time. Callers see `Stage::launch`, `Stage::frame`, `Stage::frame_at` and `Stage::close`.
 
 use base64::Engine;
 use chromiumoxide::browser::{Browser, BrowserConfig};
@@ -219,14 +219,18 @@ impl Stage {
     }
 
     /// PNG bytes of frame `i` at `fps`. The time is computed from the integer
-    /// index so no rounding error accumulates. After the seek the page waits for
+    /// index so no rounding error accumulates.
+    pub async fn frame(&self, i: u32, fps: u32) -> Result<Vec<u8>, StageError> {
+        self.frame_at(i as f64 * 1000.0 / fps as f64).await
+    }
+
+    /// PNG bytes of the page seeked to `ms`. After the seek the page waits for
     /// one animation frame before the screenshot. Capturing right after a seek
     /// gave frames that differed between runs (27 of 750 in a shuffled 7-worker
     /// pilot render); waiting a frame, or capturing twice and keeping the
     /// second, gave 0 of 750 on every run, and the frame wait is the cheaper of
     /// the two. [checked on the pilot scene; the reason is not understood]
-    pub async fn frame(&self, i: u32, fps: u32) -> Result<Vec<u8>, StageError> {
-        let ms = i as f64 * 1000.0 / fps as f64;
+    pub async fn frame_at(&self, ms: f64) -> Result<Vec<u8>, StageError> {
         self.page
             .evaluate(format!("__seek({ms})"))
             .await

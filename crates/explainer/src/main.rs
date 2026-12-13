@@ -23,6 +23,7 @@ mod render_tests;
 #[cfg(test)]
 mod runtime_tests;
 mod stage;
+mod still;
 mod strip;
 mod transition;
 #[cfg(test)]
@@ -123,6 +124,20 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
+    /// Write one frame of a scene as a PNG.
+    Still {
+        /// Scene id from video.toml.
+        scene: String,
+        /// Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds.
+        #[arg(long)]
+        at: String,
+        /// The project directory (holds video.toml).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// File to write (default: out/<scene>-<ms>ms.png in the project).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Validate scene code against the authoring deny list; exit 1 on findings.
     Check {
         /// The project directory (holds video.toml).
@@ -143,7 +158,7 @@ enum Command {
     },
     /// Print a JSON schema (or TypeScript declarations) for a file or output format.
     Schema {
-        /// video, take, init, check, voice, doctor, render, verify, scene or kit. Omit to list them.
+        /// video, take, init, check, voice, doctor, render, verify, still, scene or kit. Omit to list them.
         name: Option<String>,
     },
     /// Print authoring documentation. Omit the topic to list the topics.
@@ -376,6 +391,61 @@ fn render_command(
     }
 }
 
+fn still_command(
+    json: bool,
+    dir: PathBuf,
+    scene: String,
+    at: String,
+    out: Option<PathBuf>,
+) -> Exit {
+    let video = match project::Video::load(&dir) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("still: {e}");
+            return Exit::Usage;
+        }
+    };
+    // Resolve before the browser check so a bad scene or cue is reported without one.
+    let target = match still::resolve(&video, &dir, &scene, &at, out) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("still: {e}");
+            return Exit::Usage;
+        }
+    };
+    let Some(browser) = doctor::browser_path() else {
+        eprintln!("still: needs EXPLAINER_BROWSER set; run `explainer doctor`");
+        return Exit::Environment;
+    };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("still: cannot start the async runtime: {e}");
+            return Exit::Environment;
+        }
+    };
+    match runtime.block_on(still::still(&target, &browser)) {
+        Ok(o) => {
+            if json {
+                println!("{}", serde_json::to_string(&o).unwrap());
+            } else {
+                println!(
+                    "wrote {} ({}x{}, {} ms)",
+                    o.out.display(),
+                    o.width,
+                    o.height,
+                    o.at_ms
+                );
+            }
+            Exit::Success
+        }
+        Err(e) => {
+            eprintln!("still: {e}");
+            Exit::Environment
+        }
+    }
+}
+
 fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
     let fail = |e: render::RenderError| {
         eprintln!("verify: {e}");
@@ -497,6 +567,12 @@ fn main() -> ProcessExitCode {
             captions_command(cli.json, dir, format, out).into()
         }
         Command::Verify { timing, all } => verify_command(cli.json, timing, all).into(),
+        Command::Still {
+            scene,
+            at,
+            dir,
+            out,
+        } => still_command(cli.json, dir, scene, at, out).into(),
         Command::Check { dir } => check_command(cli.json, dir).into(),
         Command::Voice {
             dir,
