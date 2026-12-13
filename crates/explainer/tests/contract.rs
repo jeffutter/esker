@@ -103,6 +103,20 @@ fn doctor_json_output_matches_its_schema() {
 }
 
 #[test]
+fn doctor_json_with_problems_matches_its_schema() {
+    let out = common::explainer()
+        .args(["--json", "doctor"])
+        .env("PATH", "")
+        .env_remove("EXPLAINER_BROWSER")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(doc["problems"].is_array(), "{doc}");
+    assert!(schema("doctor").is_valid(&doc), "{doc}");
+}
+
+#[test]
 fn voice_schema_describes_a_scene_report_list() {
     let voice = schema("voice");
     assert!(voice.is_valid(&serde_json::json!([{ "scene": "intro", "status": "fresh" }])));

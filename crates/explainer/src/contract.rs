@@ -52,7 +52,7 @@ const SCHEMAS: &[(&str, &str, Kind)] = &[
     (
         "doctor",
         "JSON schema of `doctor --json` output",
-        Kind::Json(json_of::<doctor::DoctorReport>),
+        Kind::Json(json_of::<doctor::DoctorSchema>),
     ),
     (
         "render",

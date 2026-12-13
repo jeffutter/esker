@@ -49,22 +49,47 @@ fn all_found_exits_0_and_reports_versions() {
     let out = Env::new(true, true, true).run(&["doctor", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["ok"], true);
-    assert_eq!(v["tools"][0]["version"], "ffmpeg version 9.9");
-    assert_eq!(v["tools"][1]["version"], "Fake Browser 1.2");
-    assert_eq!(v["tools"][2]["version"], "Version 7.7");
+    assert!(v.get("ok").is_none() && v.get("problems").is_none());
+    assert_eq!(v["ffmpeg"]["version"], "ffmpeg version 9.9");
+    assert_eq!(v["browser"]["version"], "Fake Browser 1.2");
+    assert_eq!(v["tsc"]["version"], "Version 7.7");
+    assert_eq!(v["format"]["format"], "json");
+    assert!(v["config"]["path"].as_str().unwrap().contains("explainer"));
+    assert!(v["cache"]["path"].as_str().unwrap().contains("explainer"));
+}
+
+#[test]
+fn text_shows_each_program_and_the_paths() {
+    let out = Env::new(true, true, true).run(&["doctor", "--text"]);
+    assert_eq!(out.status.code(), Some(0));
+    let t = String::from_utf8_lossy(&out.stdout);
+    for prefix in [
+        "format: text",
+        "config: ",
+        "cache: ",
+        "ffmpeg: {",
+        "browser: {",
+        "tsc: {",
+    ] {
+        assert!(t.contains(prefix), "{prefix} missing from {t}");
+    }
+    assert!(t.ends_with('\n'));
 }
 
 #[test]
 fn missing_browser_exits_1() {
-    let out = Env::new(true, false, true).run(&["doctor"]);
+    let out = Env::new(true, false, true).run(&["doctor", "--json"]);
     assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["browser"]["found"], false);
+    assert!(v["problems"][0].as_str().unwrap().starts_with("browser:"));
 }
 
 #[test]
 fn missing_ffmpeg_exits_1() {
-    let out = Env::new(false, true, true).run(&["doctor"]);
+    let out = Env::new(false, true, true).run(&["doctor", "--text"]);
     assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("problem: ffmpeg:"));
 }
 
 #[test]
@@ -72,7 +97,7 @@ fn missing_tsc_exits_0() {
     let out = Env::new(true, true, false).run(&["doctor", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["tools"][2]["found"], false);
+    assert_eq!(v["tsc"]["found"], false);
 }
 
 #[test]
@@ -182,7 +207,7 @@ mod install {
 
         let out = run(home.path(), &url, &sha, &["doctor", "--json"]);
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(v["tools"][1]["version"], "Fake Chrome 156");
+        assert_eq!(v["browser"]["version"], "Fake Chrome 156");
 
         let out = run(home.path(), &url, &sha, &["doctor", "--install"]);
         assert_eq!(out.status.code(), Some(0));
@@ -209,9 +234,16 @@ mod install {
 }
 
 #[test]
-fn unrunnable_tool_is_unavailable_exit_six() {
+fn unrunnable_tool_is_a_finding() {
     let env = Env::new(true, true, true);
     std::fs::write(env.dir.path().join("ffmpeg"), "#!/nonexistent/interp\n").unwrap();
-    let out = env.run(&["doctor"]);
-    assert_eq!(out.status.code(), Some(6));
+    let out = env.run(&["doctor", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        v["problems"][0]
+            .as_str()
+            .unwrap()
+            .contains("ffmpeg was found but cannot run")
+    );
 }

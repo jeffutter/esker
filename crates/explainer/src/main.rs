@@ -239,8 +239,6 @@ enum MainError {
     #[error(transparent)]
     Preview(#[from] preview::PreviewError),
     #[error(transparent)]
-    Doctor(#[from] doctor::BrokenTool),
-    #[error(transparent)]
     Cli(#[from] CliError),
     /// No config file or cache directory can be located from the environment.
     #[error(transparent)]
@@ -278,7 +276,6 @@ impl Categorize for MainError {
             Self::Still(e) => e.category(),
             Self::Layout(e) => e.category(),
             Self::Preview(e) => e.category(),
-            Self::Doctor(e) => e.category(),
             Self::Cli(e) => e.category(),
             Self::Paths(e) => e.category(),
             Self::Missing(_) | Self::Install(_) | Self::Typecheck(_) => Category::Unavailable,
@@ -652,12 +649,15 @@ fn doctor_command(cli: &Cli, install: bool) -> Result<doctor::DoctorReport, Main
         }));
     }
     let cache = belay_core::cache_dir(&TOOL, cli.env()).ok();
+    let config = belay_core::config_path(&TOOL, None, cli.env()).ok();
     Ok(doctor::run(
         cli.env(),
         browser_override(cli),
         cache.as_deref(),
+        config.as_deref(),
+        cli.format(),
         warnings,
-    )?)
+    ))
 }
 
 #[derive(Serialize)]
