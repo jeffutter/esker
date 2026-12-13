@@ -1,3 +1,6 @@
+mod captions;
+#[cfg(test)]
+mod captions_tests;
 mod check;
 #[cfg(test)]
 mod check_tests;
@@ -86,6 +89,20 @@ enum Command {
         /// Permute the order chunks are handed to workers (the output must not change).
         #[arg(long)]
         shuffle_seed: Option<u64>,
+        /// Burn this SRT file into the MP4 (not with --frames).
+        #[arg(long, conflicts_with = "frames")]
+        captions: Option<PathBuf>,
+    },
+    /// Write captions (SRT or WebVTT) from the narration text and word times.
+    Captions {
+        /// The project directory (holds video.toml and takes/).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long, value_enum, default_value = "srt")]
+        format: captions::Format,
+        /// File to write (default: out/captions.srt or .vtt in the project).
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// Render sampled frames in two different ways and fail if any differ.
     Verify {
@@ -216,6 +233,33 @@ fn voice_command(json: bool, dir: PathBuf, scene: Option<String>, dry_run: bool)
     }
 }
 
+fn captions_command(
+    json: bool,
+    dir: PathBuf,
+    format: captions::Format,
+    out: Option<PathBuf>,
+) -> Exit {
+    let ext = match format {
+        captions::Format::Srt => "srt",
+        captions::Format::Vtt => "vtt",
+    };
+    let out = out.unwrap_or_else(|| dir.join("out").join(format!("captions.{ext}")));
+    match captions::write(&dir, format, &out) {
+        Err(e) => {
+            eprintln!("captions: {e}");
+            Exit::Usage
+        }
+        Ok(cues) => {
+            if json {
+                println!("{}", serde_json::json!({ "cues": cues, "out": out }));
+            } else {
+                println!("wrote {cues} cues -> {}", out.display());
+            }
+            Exit::Success
+        }
+    }
+}
+
 fn render_command(
     json: bool,
     timing_path: PathBuf,
@@ -223,6 +267,7 @@ fn render_command(
     frames: Option<PathBuf>,
     workers: u32,
     shuffle_seed: Option<u64>,
+    captions: Option<PathBuf>,
 ) -> Exit {
     let fail = |e: render::RenderError| {
         eprintln!("render: {e}");
@@ -248,6 +293,7 @@ fn render_command(
         output,
         shuffle_seed,
         chunk_frames: render::DEFAULT_CHUNK_FRAMES,
+        captions,
     };
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(r) => r,
@@ -399,7 +445,20 @@ fn main() -> ProcessExitCode {
             frames,
             workers,
             shuffle_seed,
-        } => render_command(cli.json, timing, out, frames, workers, shuffle_seed).into(),
+            captions,
+        } => render_command(
+            cli.json,
+            timing,
+            out,
+            frames,
+            workers,
+            shuffle_seed,
+            captions,
+        )
+        .into(),
+        Command::Captions { dir, format, out } => {
+            captions_command(cli.json, dir, format, out).into()
+        }
         Command::Verify { timing, all } => verify_command(cli.json, timing, all).into(),
         Command::Check { dir } => check_command(cli.json, dir).into(),
         Command::Voice {

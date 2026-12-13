@@ -581,7 +581,7 @@ pub fn take_status(dir: &Path, script: &Script, voice: &Voice) -> Vec<(String, T
 // ---- generation ----
 
 /// `(sample_rate, channels, duration_ms)` of a PCM WAV file.
-fn wav_info(path: &Path) -> Result<(u32, u16, Ms), String> {
+pub fn wav_info(path: &Path) -> Result<(u32, u16, Ms), String> {
     let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let bad = || format!("{}: not a PCM WAV file", path.display());
     if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {

@@ -393,6 +393,7 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
             output: Output::Mp4(tmp.path().join(out)),
             shuffle_seed: None,
             chunk_frames: 8,
+            captions: None,
         };
         let timing = Timing::load(&tmp.path().join(toml)).unwrap();
         async move { render(timing, &opts).await.unwrap() }

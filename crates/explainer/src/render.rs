@@ -351,6 +351,8 @@ pub struct Options {
     pub output: Output,
     pub shuffle_seed: Option<u64>,
     pub chunk_frames: u32,
+    /// An SRT file burned into the MP4 with ffmpeg's `subtitles` filter.
+    pub captions: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -438,6 +440,18 @@ async fn supervise(mut workers: JoinSet<Result<(), RenderError>>) -> Result<(), 
     Ok(())
 }
 
+/// A path as an ffmpeg filter option value: `\`, `:` and `'` are escaped.
+pub fn filter_path(p: &Path) -> String {
+    let mut s = String::new();
+    for c in p.to_string_lossy().chars() {
+        if matches!(c, '\\' | ':' | '\'') {
+            s.push('\\');
+        }
+        s.push(c);
+    }
+    s
+}
+
 enum Sink {
     Ffmpeg {
         child: tokio::process::Child,
@@ -467,6 +481,10 @@ impl Sink {
                     .args(["-c:v", "png", "-i", "-"]);
                 if let Some(wav) = audio {
                     cmd.arg("-i").arg(wav);
+                }
+                if let Some(srt) = &opts.captions {
+                    cmd.arg("-vf")
+                        .arg(format!("subtitles={}", filter_path(srt)));
                 }
                 cmd.args(["-c:v", "libx264"])
                     .args(["-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "18"])

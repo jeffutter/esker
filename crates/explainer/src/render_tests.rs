@@ -207,6 +207,7 @@ fn options(env: &Env, workers: usize, output: Output, seed: Option<u64>, chunk: 
         output,
         shuffle_seed: seed,
         chunk_frames: chunk,
+        captions: None,
     }
 }
 
@@ -413,5 +414,55 @@ async fn render_throughput() {
         s.workers,
         s.seconds,
         s.frames as f64 / s.seconds
+    );
+}
+
+#[tokio::test]
+async fn burned_in_captions_show_text_only_inside_a_cue() {
+    let Some(env) = env() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let timing = fixtures().join("small.toml");
+    // 10 fps, 30 frames. Cue A covers frames 5..15, cue B frames 20..30. Lossy encoding makes
+    // pixels outside a cue drift a little, so only the frames inside a cue are asserted.
+    let write_srt = |name: &str, from: &str, to: &str| {
+        let p = tmp.path().join(name);
+        std::fs::write(&p, format!("1\n{from} --> {to}\nCAPTION TEST\n\n")).unwrap();
+        p
+    };
+    let a = write_srt("a.srt", "00:00:00,500", "00:00:01,500");
+    let b = write_srt("b.srt", "00:00:02,000", "00:00:03,000");
+    let mut renders = Vec::new();
+    for (name, captions) in [
+        ("plain", None),
+        ("again", None),
+        ("a", Some(a)),
+        ("b", Some(b)),
+    ] {
+        let out = tmp.path().join(format!("{name}.mp4"));
+        let mut opts = options(&env, 2, Output::Mp4(out.clone()), None, 8);
+        opts.captions = captions;
+        render(Timing::load(&timing).unwrap(), &opts).await.unwrap();
+        let hashes: Vec<String> = framehash(&env.ffmpeg, &out)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(hashes.len(), 30);
+        renders.push((std::fs::read(&out).unwrap(), hashes));
+    }
+    assert_eq!(
+        renders[0].0, renders[1].0,
+        "no captions flag: not byte-identical"
+    );
+    let (plain, a, b) = (&renders[0].1, &renders[2].1, &renders[3].1);
+    assert_ne!(a[10], plain[10], "the frame mid-cue shows no caption");
+    assert_ne!(a[10], b[10], "the caption is not what changed the frame");
+    assert_ne!(b[25], a[25]);
+}
+
+#[test]
+fn filter_paths_escape_the_characters_ffmpeg_filters_treat_specially() {
+    assert_eq!(
+        crate::render::filter_path(Path::new(r"/a b/it's:c\d.srt")),
+        r"/a b/it\'s\:c\\d.srt"
     );
 }
