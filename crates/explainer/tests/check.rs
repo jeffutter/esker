@@ -193,6 +193,44 @@ fn a_type_error_reported_by_the_checker_is_a_finding() {
 }
 
 #[test]
+fn a_type_error_in_an_imported_helper_is_a_finding_naming_that_file() {
+    let tsc = fake_tsc("scenes/x/helper.ts(3,14): error TS2322: bad", 2);
+    let out = check_with_path(&fixture("check-ex-type-helper"), true, tsc.path());
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let f = findings(&out);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0]["code"], "EX-TYPE");
+    assert_eq!(f[0]["scene"], "x");
+    assert_eq!(f[0]["line"], 3);
+    assert!(
+        f[0]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("scenes/x/helper.ts")
+    );
+}
+
+#[test]
+fn the_real_checker_flags_a_type_error_in_an_imported_helper() {
+    let Some(dir) = real_checker_dir() else {
+        eprintln!("skipped: neither tsgo nor tsc is on PATH (run inside `nix develop`)");
+        return;
+    };
+    let out = check_with_path(&fixture("check-ex-type-helper"), true, &dir);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let f = findings(&out);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0]["code"], "EX-TYPE");
+    assert_eq!(f[0]["line"], 3);
+    assert!(
+        f[0]["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("scenes/x/helper.ts")
+    );
+}
+
+#[test]
 fn a_passing_checker_adds_no_findings() {
     let tsc = fake_tsc("", 0);
     let out = check_with_path(&fixture("check-clean"), true, tsc.path());

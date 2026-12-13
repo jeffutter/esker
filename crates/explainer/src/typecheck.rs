@@ -46,17 +46,20 @@ pub(crate) fn parse_diagnostic(line: &str) -> Option<Diagnostic> {
     })
 }
 
-/// The scene whose `scenes/<id>/scene.ts` the diagnostic path names.
-fn scene_of<'a>(path: &str, video: &'a Video) -> Option<&'a str> {
+/// The scene whose directory `scenes/<id>/` holds the diagnostic's file, and the file's path
+/// inside that directory. Helper modules a scene imports live there too.
+fn scene_of<'a>(path: &str, video: &'a Video) -> Option<(&'a str, String)> {
     let path = path.replace('\\', "/");
-    video
-        .scenes
-        .iter()
-        .find(|s| {
-            let tail = format!("scenes/{}/scene.ts", s.id);
-            path == tail || path.ends_with(&format!("/{tail}"))
-        })
-        .map(|s| s.id.as_str())
+    video.scenes.iter().find_map(|s| {
+        let prefix = format!("scenes/{}/", s.id);
+        let rest = if let Some(r) = path.strip_prefix(&prefix) {
+            r
+        } else {
+            let at = path.find(&format!("/{prefix}"))?;
+            &path[at + 1 + prefix.len()..]
+        };
+        (!rest.is_empty()).then(|| (s.id.as_str(), rest.to_owned()))
+    })
 }
 
 /// Type-checks every existing scene. `Err` is an environment failure: the checker could not be
@@ -147,17 +150,12 @@ pub fn run(dir: &Path, video: &Video) -> Result<Outcome, String> {
         }
         let d = parse_diagnostic(line)
             .ok_or_else(|| format!("{name} reported something unexpected: {line}"))?;
-        let id = scene_of(&d.path, video)
+        let (id, rel) = scene_of(&d.path, video)
             .ok_or_else(|| format!("{name} reported a problem outside the scenes: {line}"))?;
         findings.push(Finding {
             code: "EX-TYPE",
             scene: id.to_owned(),
-            file: dir
-                .join("scenes")
-                .join(id)
-                .join("scene.ts")
-                .display()
-                .to_string(),
+            file: dir.join("scenes").join(id).join(rel).display().to_string(),
             line: d.line,
             col: d.col,
             message: d.message,
