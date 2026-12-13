@@ -32,6 +32,13 @@ pub enum StripError {
     },
 }
 
+/// Both causes are bad TypeScript input.
+impl belay_core::Categorize for StripError {
+    fn category(&self) -> belay_core::Category {
+        belay_core::Category::Invalid
+    }
+}
+
 /// The module dialect for a TypeScript file name (`.ts`, `.mts`, `.tsx`).
 pub(crate) fn typescript_source_type(filename: &str) -> Result<SourceType, StripError> {
     SourceType::from_path(Path::new(filename))

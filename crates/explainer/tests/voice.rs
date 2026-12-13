@@ -2,6 +2,8 @@
 //! never start and a network that does not exist. Needs ffmpeg; the render test also needs
 //! EXPLAINER_BROWSER. Each is skipped with a message when its tools are missing.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -60,7 +62,7 @@ impl Project {
     }
 
     fn voice(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_explainer"))
+        common::explainer()
             .arg("voice")
             .arg(&self.dir)
             .args(args)
@@ -119,10 +121,10 @@ fn dry_run_exits_1_while_takes_are_missing_or_stale_and_0_when_fresh() {
 }
 
 #[test]
-fn unreachable_provider_exits_3_and_unknown_voice_exits_2() {
+fn unreachable_provider_is_unavailable_and_unknown_voice_is_usage() {
     let p = Project::new("/nonexistent/provider");
     let out = p.voice(&[]);
-    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(out.status.code(), Some(6));
     assert!(String::from_utf8_lossy(&out.stderr).contains("/nonexistent/provider"));
     assert!(!p.dir.join("takes").exists());
 
@@ -157,7 +159,7 @@ fn render_succeeds_with_the_network_off_and_never_calls_a_provider() {
     )
     .unwrap();
     let frames = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_explainer"))
+    let out = common::explainer()
         .arg("render")
         .arg(manifest().join("tests/fixtures/render-basic/small.toml"))
         .arg("--frames")

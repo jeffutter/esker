@@ -63,18 +63,21 @@ pub struct MixReport {
     pub mode: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum MixError {
     /// The plan names a file that is not there, or ffmpeg cannot handle the input.
+    #[error("{0}")]
     Input(String),
     /// ffmpeg is missing a filter or failed to run.
+    #[error("{0}")]
     Environment(String),
 }
 
-impl std::fmt::Display for MixError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl belay_core::Categorize for MixError {
+    fn category(&self) -> belay_core::Category {
         match self {
-            MixError::Input(m) | MixError::Environment(m) => f.write_str(m),
+            MixError::Input(_) => belay_core::Category::Invalid,
+            MixError::Environment(_) => belay_core::Category::Unavailable,
         }
     }
 }

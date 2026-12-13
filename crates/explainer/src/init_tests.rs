@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use crate::Exit;
 use crate::init;
 use crate::project::{Script, Video};
 use crate::render::Timing;
+use belay_core::Category;
 
 fn init_into(parent: &Path) -> std::path::PathBuf {
     let dir = parent.join("proj");
@@ -86,7 +86,7 @@ fn refuses_a_non_empty_directory_and_leaves_it_untouched() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("keep.txt"), "mine").unwrap();
     let e = init::run(&dir).unwrap_err();
-    assert_eq!(e.exit, Exit::Usage);
+    assert_eq!(e.category, Category::Invalid);
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
     assert_eq!(left.len(), 1);
     assert_eq!(
@@ -112,7 +112,7 @@ fn refuses_a_file_path() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("f");
     std::fs::write(&file, "x").unwrap();
-    assert_eq!(init::run(&file).unwrap_err().exit, Exit::Usage);
+    assert_eq!(init::run(&file).unwrap_err().category, Category::Invalid);
 }
 
 #[test]

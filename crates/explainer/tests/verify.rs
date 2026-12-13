@@ -1,7 +1,9 @@
 //! Integration tests run `explainer verify` on timing files written for the
 //! purpose. Skipped with a message when EXPLAINER_BROWSER is not set.
+mod common;
+
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -16,7 +18,7 @@ fn verify(timing: &str) -> Option<Output> {
         return None;
     }
     Some(
-        Command::new(env!("CARGO_BIN_EXE_explainer"))
+        common::explainer()
             .arg("verify")
             .arg(fixture(timing))
             .output()
@@ -30,7 +32,10 @@ fn clean_scene_exits_zero() {
         return;
     };
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&out.stdout).starts_with("verify: ok"),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -50,7 +55,7 @@ fn hidden_clock_exits_one_and_names_a_frame() {
 
 #[test]
 fn json_output_lists_sampled_and_differing() {
-    let Some(out) = Command::new(env!("CARGO_BIN_EXE_explainer"))
+    let Some(out) = common::explainer()
         .args(["--json", "verify"])
         .arg(fixture("verify-hidden-clock.toml"))
         .output()

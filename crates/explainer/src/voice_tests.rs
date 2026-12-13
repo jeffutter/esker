@@ -2,10 +2,10 @@
 //! provider in tests/fixtures/voice-basic writes a tone and a word list and logs every call,
 //! so the tests can count provider calls. Needs ffmpeg; skipped with a message without it.
 
-use crate::Exit;
 use crate::doctor;
 use crate::project::{Video, take_audio_path, take_words_path};
 use crate::voice::{self, VoiceError};
+use belay_core::Category;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -236,7 +236,7 @@ fn file_provider_takes_recordings_and_aligns_with_a_command() {
     fs::remove_file(rec.join("outro.wav")).unwrap();
     fs::remove_file(take_audio_path(&s.dir, "outro")).unwrap();
     let e = s.run(false).unwrap_err();
-    assert_eq!(e.exit, Exit::Environment);
+    assert_eq!(e.category, Category::Unavailable);
     assert!(e.message.contains("rec/outro.wav"), "{e}");
 }
 
@@ -251,11 +251,11 @@ fn speech_without_words_needs_an_align_provider() {
 }
 
 #[test]
-fn provider_failure_exits_3_and_writes_no_take() {
+fn provider_failure_is_unavailable_and_writes_no_take() {
     let Some(s) = Setup::new() else { return };
     s.write_config("fail = true");
     let e = s.run(false).unwrap_err();
-    assert_eq!(e.exit, Exit::Environment);
+    assert_eq!(e.category, Category::Unavailable);
     assert!(e.message.contains("stub failure"), "{e}");
     assert!(
         !s.dir.join("takes").exists() || fs::read_dir(s.dir.join("takes")).unwrap().count() == 0
@@ -263,11 +263,11 @@ fn provider_failure_exits_3_and_writes_no_take() {
 }
 
 #[test]
-fn bad_config_exits_2_naming_file_and_voice() {
+fn bad_config_is_usage_naming_file_and_voice() {
     let Some(s) = Setup::new() else { return };
     s.edit("video.toml", "voice = \"stub\"", "voice = \"nope\"");
     let e = s.run(false).unwrap_err();
-    assert_eq!(e.exit, Exit::Usage);
+    assert_eq!(e.category, Category::Usage);
     assert!(
         e.message.contains("config.toml")
             && e.message.contains("\"nope\"")
@@ -275,6 +275,6 @@ fn bad_config_exits_2_naming_file_and_voice() {
         "{e}"
     );
     let e = voice::run(&s.dir, None, true, Some(&s.dir.join("absent.toml"))).unwrap_err();
-    assert_eq!(e.exit, Exit::Usage);
+    assert_eq!(e.category, Category::Usage);
     assert!(e.message.contains("absent.toml"), "{e}");
 }

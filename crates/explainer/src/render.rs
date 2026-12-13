@@ -51,11 +51,11 @@
 //! previous scene and the first of this one, played together, so the video is that many frames
 //! shorter per transition. See `transition.rs` for the composite.
 
-use crate::Exit;
 use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
 use crate::project::{DEFAULT_TRANSITION_MS, Video};
 use crate::stage::{Stage, StageError};
 use crate::transition::{self, Kind};
+use belay_core::{Categorize, Category};
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -85,30 +85,39 @@ pub struct RenderOutput {
     pub audio: Option<MixReport>,
 }
 
-#[derive(Debug)]
+/// A render failure: `Invalid` for timing or scene input, `Unavailable` for a missing or
+/// unrunnable ffmpeg, `Storage` for outputs that cannot be written, and `Failure` for anything
+/// that goes wrong while rendering.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct RenderError {
-    pub exit: Exit,
+    pub category: Category,
     pub message: String,
 }
 
-impl std::fmt::Display for RenderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+impl Categorize for RenderError {
+    fn category(&self) -> Category {
+        self.category
+    }
+}
+
+fn err(category: Category, message: impl Into<String>) -> RenderError {
+    RenderError {
+        category,
+        message: message.into(),
     }
 }
 
 fn input_err(message: impl Into<String>) -> RenderError {
-    RenderError {
-        exit: Exit::Findings,
-        message: message.into(),
-    }
+    err(Category::Invalid, message)
 }
 
-fn env_err(message: impl Into<String>) -> RenderError {
-    RenderError {
-        exit: Exit::Environment,
-        message: message.into(),
-    }
+fn storage_err(message: impl Into<String>) -> RenderError {
+    err(Category::Storage, message)
+}
+
+fn failure_err(message: impl Into<String>) -> RenderError {
+    err(Category::Failure, message)
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -333,10 +342,7 @@ impl Timing {
     /// overlap of every transition before it), and effects sit at their cue times. The result is
     /// the same `Timing` a hand-written timing file produces, so everything after this is shared.
     pub fn from_project(dir: &Path) -> Result<Timing, RenderError> {
-        let video = Video::load(dir).map_err(|e| RenderError {
-            exit: e.exit(),
-            message: e.to_string(),
-        })?;
+        let video = Video::load(dir).map_err(|e| input_err(e.to_string()))?;
         if video.scenes.is_empty() {
             return Err(input_err(format!(
                 "{}: at least one [[scene]] is required",
@@ -575,18 +581,12 @@ pub(crate) fn stage_err(
     frame: Option<u32>,
     e: StageError,
 ) -> RenderError {
-    let exit = match e {
-        StageError::Scene(_) | StageError::NotReady(_) => Exit::Findings,
-        _ => Exit::Environment,
-    };
+    let category = e.category();
     let at = match frame {
         Some(f) => format!("scene {scene} ({}) frame {f}", dir.display()),
         None => format!("scene {scene} ({})", dir.display()),
     };
-    RenderError {
-        exit,
-        message: format!("{at}: {e}"),
-    }
+    err(category, format!("{at}: {e}"))
 }
 
 /// Pulls chunks until the queue is empty. Keeps one Stage open, for the scene
@@ -640,7 +640,7 @@ async fn worker(
                     .map_err(|e| stage_err(*prev, &prev_scene.dir, Some(at), e))?;
                 png = transition::composite(*kind, &under, &png, local, scene.overlap_frames)
                     .map_err(|e| {
-                        env_err(format!(
+                        failure_err(format!(
                             "scene {} frame {local}: transition composite failed: {e}",
                             chunk.scene
                         ))
@@ -668,7 +668,7 @@ async fn supervise(mut workers: JoinSet<Result<(), RenderError>>) -> Result<(), 
         match joined {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(e),
-            Err(e) => return Err(env_err(format!("worker task failed: {e}"))),
+            Err(e) => return Err(failure_err(format!("worker task failed: {e}"))),
         }
     }
     Ok(())
@@ -705,16 +705,16 @@ impl Sink {
             Output::Frames(dir) => {
                 tokio::fs::create_dir_all(dir)
                     .await
-                    .map_err(|e| env_err(format!("cannot create {}: {e}", dir.display())))?;
+                    .map_err(|e| storage_err(format!("cannot create {}: {e}", dir.display())))?;
                 Ok(Sink::Dir(dir.clone()))
             }
             Output::Mp4(out) => {
                 // Create the output directory now, before any frame renders, as
                 // --frames and `still` do.
                 if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    tokio::fs::create_dir_all(parent)
-                        .await
-                        .map_err(|e| env_err(format!("cannot create {}: {e}", parent.display())))?;
+                    tokio::fs::create_dir_all(parent).await.map_err(|e| {
+                        storage_err(format!("cannot create {}: {e}", parent.display()))
+                    })?;
                 }
                 let mut cmd = tokio::process::Command::new(&opts.ffmpeg);
                 cmd.args(["-v", "error", "-y", "-f", "image2pipe", "-framerate"])
@@ -743,7 +743,7 @@ impl Sink {
                     .stderr(Stdio::piped())
                     .kill_on_drop(true)
                     .spawn()
-                    .map_err(|e| env_err(format!("cannot run ffmpeg: {e}")))?;
+                    .map_err(|e| err(Category::Unavailable, format!("cannot run ffmpeg: {e}")))?;
                 let stdin = child.stdin.take();
                 let mut err_pipe = child.stderr.take().expect("stderr piped");
                 let stderr = tokio::spawn(async move {
@@ -766,7 +766,7 @@ impl Sink {
                 let path = dir.join(format!("{i:06}.png"));
                 tokio::fs::write(&path, png)
                     .await
-                    .map_err(|e| env_err(format!("cannot write {}: {e}", path.display())))
+                    .map_err(|e| storage_err(format!("cannot write {}: {e}", path.display())))
             }
             Sink::Ffmpeg { stdin, .. } => {
                 let ok = match stdin {
@@ -794,7 +794,7 @@ impl Sink {
         drop(stdin.take());
         let status = child.wait().await;
         let log = (&mut *stderr).await.unwrap_or_default();
-        env_err(format!(
+        failure_err(format!(
             "ffmpeg failed at {context} ({}): {}",
             status.map_or_else(|e| e.to_string(), |s| s.to_string()),
             log.trim()
@@ -825,7 +825,7 @@ async fn write_frames(
         }
     }
     if reorder.next != total {
-        return Err(env_err(format!(
+        return Err(failure_err(format!(
             "only {} of {total} frames were produced",
             reorder.next
         )));
@@ -863,11 +863,11 @@ pub async fn render(timing: Timing, opts: &Options) -> Result<Summary, RenderErr
     let mixed = match (&timing.audio, &opts.output) {
         (Some(plan), Output::Mp4(_)) => {
             let dir = tempfile::tempdir()
-                .map_err(|e| env_err(format!("cannot create a temp dir: {e}")))?;
+                .map_err(|e| storage_err(format!("cannot create a temp dir: {e}")))?;
             let wav = dir.path().join("mix.wav");
             let report = mix::mix(plan, &opts.ffmpeg, &wav).map_err(|e| match e {
                 MixError::Input(m) => input_err(m),
-                MixError::Environment(m) => env_err(m),
+                MixError::Environment(m) => err(Category::Unavailable, m),
             })?;
             Some((dir, wav, report))
         }

@@ -26,29 +26,34 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::Exit;
+use belay_core::{Categorize, Category};
+
 use crate::doctor;
 use crate::project::{
     Ms, SceneScript, Script, Segment, Take, TakeWord, take_audio_path, take_words_path,
 };
 
-#[derive(Debug)]
+/// A voice failure. `Usage` is the one category for a missing or unusable voice config, a
+/// provider kind that cannot do the job, and an unset API key variable: the caller fixes the
+/// config. `Unavailable` is a provider or program that cannot be reached or fails.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct VoiceError {
-    pub exit: Exit,
+    pub category: Category,
     pub message: String,
 }
 
-fn fail<T>(exit: Exit, message: impl Into<String>) -> Result<T, VoiceError> {
-    Err(VoiceError {
-        exit,
-        message: message.into(),
-    })
+impl Categorize for VoiceError {
+    fn category(&self) -> Category {
+        self.category
+    }
 }
 
-impl std::fmt::Display for VoiceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
+fn fail<T>(category: Category, message: impl Into<String>) -> Result<T, VoiceError> {
+    Err(VoiceError {
+        category,
+        message: message.into(),
+    })
 }
 
 // ---- user config ----
@@ -89,17 +94,17 @@ pub struct Voice {
 impl Voice {
     pub fn load(name: &str, project_dir: &Path, path: &Path) -> Result<Voice, VoiceError> {
         let text = std::fs::read_to_string(path).map_err(|e| VoiceError {
-            exit: Exit::Usage,
+            category: Category::Usage,
             message: format!("{}: cannot read voice config: {e}", path.display()),
         })?;
         let config: Config = toml::from_str(&text).map_err(|e| VoiceError {
-            exit: Exit::Usage,
+            category: Category::Usage,
             message: format!("{}: {}", path.display(), e.message()),
         })?;
         let Some(raw) = config.voice.get(name) else {
             let known: Vec<&str> = config.voice.keys().map(String::as_str).collect();
             return fail(
-                Exit::Usage,
+                Category::Usage,
                 format!(
                     "{}: no voice \"{name}\" (known: {})",
                     path.display(),
@@ -112,7 +117,7 @@ impl Voice {
             );
         };
         let at = |role: &str, e: String| VoiceError {
-            exit: Exit::Usage,
+            category: Category::Usage,
             message: format!("{}: voice \"{name}\" {role}: {e}", path.display()),
         };
         let speech = Provider::from_table(&raw.speech, project_dir).map_err(|e| at("speech", e))?;
@@ -225,7 +230,7 @@ fn http_client() -> Result<reqwest::blocking::Client, VoiceError> {
         .timeout(std::time::Duration::from_secs(300))
         .build()
         .map_err(|e| VoiceError {
-            exit: Exit::Environment,
+            category: Category::Unavailable,
             message: format!("cannot build an HTTP client: {e}"),
         })
 }
@@ -238,13 +243,15 @@ fn http_send(
     api_key_env: &Option<String>,
 ) -> Result<Vec<u8>, VoiceError> {
     let env_err = |message: String| VoiceError {
-        exit: Exit::Environment,
+        category: Category::Unavailable,
         message,
     };
     let req = match api_key_env {
         Some(name) => {
-            let key = std::env::var(name)
-                .map_err(|_| env_err(format!("{url}: environment variable {name} is not set")))?;
+            let key = std::env::var(name).map_err(|_| VoiceError {
+                category: Category::Usage,
+                message: format!("{url}: environment variable {name} is not set"),
+            })?;
             req.bearer_auth(key)
         }
         None => req,
@@ -262,7 +269,10 @@ fn http_send(
     if !status.is_success() {
         let text = String::from_utf8_lossy(&body);
         let head: String = text.chars().take(200).collect();
-        return fail(Exit::Environment, format!("{url}: HTTP {status}: {head}"));
+        return fail(
+            Category::Unavailable,
+            format!("{url}: HTTP {status}: {head}"),
+        );
     }
     Ok(body.to_vec())
 }
@@ -356,7 +366,7 @@ impl Provider {
         match self {
             Provider::File { dir } => {
                 if req.role == Role::Align {
-                    return fail(Exit::Usage, "kind \"file\" cannot align");
+                    return fail(Category::Usage, "kind \"file\" cannot align");
                 }
                 let name = if req.segments_in_scene == 1 {
                     format!("{}.wav", req.scene)
@@ -366,7 +376,7 @@ impl Provider {
                 let audio = dir.join(name);
                 if !audio.is_file() {
                     return fail(
-                        Exit::Environment,
+                        Category::Unavailable,
                         format!("missing recording {}", audio.display()),
                     );
                 }
@@ -378,7 +388,10 @@ impl Provider {
                 api_key_env,
             } => {
                 if req.role == Role::Align {
-                    return fail(Exit::Usage, "kind \"openai-speech\" is a speech provider");
+                    return fail(
+                        Category::Usage,
+                        "kind \"openai-speech\" is a speech provider",
+                    );
                 }
                 let url = format!("{base_url}/v1/audio/speech");
                 let mut payload = body.clone();
@@ -387,7 +400,7 @@ impl Provider {
                 std::fs::write(req.out, reply).map_err(|e| io_err(req.out, e))?;
                 if let Err(m) = wav_info(req.out) {
                     return fail(
-                        Exit::Environment,
+                        Category::Unavailable,
                         format!(
                             "{url}: the reply is not a WAV file (set response_format = \"wav\"): {m}"
                         ),
@@ -405,7 +418,10 @@ impl Provider {
                 api_key_env,
             } => {
                 let Some(audio) = req.audio else {
-                    return fail(Exit::Usage, "kind \"audiocpp-align\" needs audio to align");
+                    return fail(
+                        Category::Usage,
+                        "kind \"audiocpp-align\" needs audio to align",
+                    );
                 };
                 let url = format!("{base_url}/v1/audio/alignments");
                 let bytes = std::fs::read(audio).map_err(|e| io_err(audio, e))?;
@@ -425,7 +441,7 @@ impl Provider {
                 let parsed: AlignReply = serde_json::from_slice(&reply).map_err(|e| {
                     let text = String::from_utf8_lossy(&reply);
                     VoiceError {
-                        exit: Exit::Environment,
+                        category: Category::Unavailable,
                         message: format!(
                             "{url}: unexpected reply ({e}): {}",
                             text.chars().take(200).collect::<String>()
@@ -466,7 +482,7 @@ impl Provider {
                     .stderr(Stdio::piped())
                     .spawn()
                     .map_err(|e| VoiceError {
-                        exit: Exit::Environment,
+                        category: Category::Unavailable,
                         message: format!("cannot start `{shown}`: {e}"),
                     })?;
                 // The child may exit without reading; a closed pipe is reported by its status.
@@ -478,7 +494,7 @@ impl Provider {
                     let _ = stdin.write_all(body.as_bytes());
                 });
                 let output = child.wait_with_output().map_err(|e| VoiceError {
-                    exit: Exit::Environment,
+                    category: Category::Unavailable,
                     message: format!("`{shown}`: {e}"),
                 })?;
                 let _ = writer.join();
@@ -489,7 +505,7 @@ impl Provider {
                 };
                 if !output.status.success() {
                     return fail(
-                        Exit::Environment,
+                        Category::Unavailable,
                         format!("`{shown}` failed ({}): {}", output.status, tail()),
                     );
                 }
@@ -500,13 +516,13 @@ impl Provider {
                 }
                 let reply: Reply =
                     serde_json::from_slice(&output.stdout).map_err(|e| VoiceError {
-                        exit: Exit::Environment,
+                        category: Category::Unavailable,
                         message: format!("`{shown}` printed bad JSON: {e}"),
                     })?;
                 let audio = project_dir.join(reply.audio);
                 if !audio.is_file() {
                     return fail(
-                        Exit::Environment,
+                        Category::Unavailable,
                         format!(
                             "`{shown}` reported audio {} which is missing",
                             audio.display()
@@ -624,7 +640,7 @@ fn write_atomic(
     ));
     let result = write(&tmp).and_then(|()| {
         std::fs::rename(&tmp, path).map_err(|e| VoiceError {
-            exit: Exit::Environment,
+            category: Category::Storage,
             message: format!("{}: {e}", path.display()),
         })
     });
@@ -636,7 +652,7 @@ fn write_atomic(
 
 fn io_err(path: &Path, e: std::io::Error) -> VoiceError {
     VoiceError {
-        exit: Exit::Environment,
+        category: Category::Storage,
         message: format!("{}: {e}", path.display()),
     }
 }
@@ -671,7 +687,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
             None => {
                 let Some(align) = &voice.align else {
                     return fail(
-                        Exit::Usage,
+                        Category::Usage,
                         format!(
                             "scene \"{}\": the speech provider returns no word times and the voice has no align provider",
                             scene.id
@@ -691,7 +707,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
                     dir,
                 )?;
                 aligned.words.ok_or_else(|| VoiceError {
-                    exit: Exit::Environment,
+                    category: Category::Unavailable,
                     message: format!(
                         "scene \"{}\": the align provider returned no words",
                         scene.id
@@ -700,7 +716,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
             }
         };
         let (_, _, duration) = wav_info(&spoken.audio).map_err(|m| VoiceError {
-            exit: Exit::Environment,
+            category: Category::Unavailable,
             message: m,
         })?;
         done.push(Done {
@@ -734,12 +750,12 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
         })?;
     } else {
         let (rate, channels, _) = wav_info(&done[0].audio).map_err(|m| VoiceError {
-            exit: Exit::Environment,
+            category: Category::Unavailable,
             message: m,
         })?;
         let Some(ffmpeg) = doctor::find_on_path("ffmpeg") else {
             return fail(
-                Exit::Environment,
+                Category::Unavailable,
                 "joining segments needs ffmpeg on PATH; run `explainer doctor`",
             );
         };
@@ -766,7 +782,7 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice) -> Result<(), VoiceE
             let out = cmd.arg(tmp).output().map_err(|e| io_err(tmp, e))?;
             if !out.status.success() {
                 return fail(
-                    Exit::Environment,
+                    Category::Unavailable,
                     format!(
                         "scene \"{}\": ffmpeg could not join the segments: {}",
                         scene.id,
@@ -805,23 +821,25 @@ pub fn run(
     config: Option<&Path>,
 ) -> Result<Vec<SceneReport>, VoiceError> {
     let script = Script::load(dir).map_err(|e| VoiceError {
-        exit: e.exit(),
+        category: Category::Invalid,
         message: e.to_string(),
     })?;
     if let Some(id) = only_scene
         && !script.scenes.iter().any(|s| s.id == id)
     {
-        return fail(Exit::Usage, format!("no scene \"{id}\" in video.toml"));
-    }
-    let ids: Vec<String> = script.scenes.iter().map(|s| s.id.clone()).collect();
-    for t in crate::project::orphan_takes(dir, &ids) {
-        eprintln!("{}", crate::project::orphan_warning("voice", &t));
+        return fail(
+            Category::NotFound,
+            format!("no scene \"{id}\" in video.toml"),
+        );
     }
     let Some(name) = script.voice.as_deref() else {
-        return fail(Exit::Usage, "video.toml names no voice");
+        return fail(Category::Usage, "video.toml names no voice");
     };
     let Some(config) = config else {
-        return fail(Exit::Usage, "no voice config: set EXPLAINER_CONFIG or HOME");
+        return fail(
+            Category::Usage,
+            "no voice config: set EXPLAINER_CONFIG or HOME",
+        );
     };
     let voice = Voice::load(name, dir, config)?;
     let mut report = Vec::new();
@@ -842,4 +860,16 @@ pub fn run(
         });
     }
     Ok(report)
+}
+
+/// One warning for each take in `dir` that no scene names, for the caller to report.
+pub fn orphan_warnings(dir: &Path) -> Vec<String> {
+    let Ok(script) = Script::load(dir) else {
+        return Vec::new();
+    };
+    let ids: Vec<String> = script.scenes.iter().map(|s| s.id.clone()).collect();
+    crate::project::orphan_takes(dir, &ids)
+        .iter()
+        .map(|t| crate::project::orphan_warning(t))
+        .collect()
 }

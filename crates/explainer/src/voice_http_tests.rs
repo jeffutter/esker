@@ -3,7 +3,6 @@
 //! route returns word times for the posted text (300 ms per word). Needs ffmpeg to join the
 //! multi-segment scene; skipped with a message without it.
 
-use crate::Exit;
 use crate::doctor;
 use crate::project::{Video, take_audio_path, take_words_path};
 use crate::voice;
@@ -12,6 +11,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
+use belay_core::Category;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -266,7 +266,7 @@ fn bearer_key_is_read_from_the_environment_and_never_hashed() {
 }
 
 #[test]
-fn missing_key_variable_exits_3_naming_it() {
+fn missing_key_variable_is_a_usage_error_naming_it() {
     let (url, seen) = serve(StatusCode::OK);
     let key = "EXPLAINER_TEST_KEY_ABSENT";
     let (sp, al) = kinds(&url, &format!(", api_key_env = \"{key}\""), "");
@@ -274,21 +274,21 @@ fn missing_key_variable_exits_3_naming_it() {
         return;
     };
     let e = s.run().unwrap_err();
-    assert_eq!(e.exit, Exit::Environment);
+    assert_eq!(e.category, Category::Usage);
     assert!(e.message.contains(key), "{e}");
     assert_eq!(s.takes(), 0);
     assert!(seen.lock().unwrap().is_empty(), "no request without a key");
 }
 
 #[test]
-fn http_errors_exit_3_with_status_and_body_and_write_no_take() {
+fn http_errors_are_unavailable_with_status_and_body_and_write_no_take() {
     let (url, _) = serve(StatusCode::INTERNAL_SERVER_ERROR);
     let (sp, al) = kinds(&url, "", "");
     let Some(s) = Setup::new(&sp, &al) else {
         return;
     };
     let e = s.run().unwrap_err();
-    assert_eq!(e.exit, Exit::Environment);
+    assert_eq!(e.category, Category::Unavailable);
     assert!(
         e.message.contains("500") && e.message.contains("speech exploded"),
         "{e}"
@@ -308,7 +308,7 @@ fn align_http_error_names_the_alignment_route() {
         return;
     };
     let e = s.run().unwrap_err();
-    assert_eq!(e.exit, Exit::Environment);
+    assert_eq!(e.category, Category::Unavailable);
     assert!(
         e.message.contains("/v1/audio/alignments") && e.message.contains("502"),
         "{e}"
@@ -317,7 +317,7 @@ fn align_http_error_names_the_alignment_route() {
 }
 
 #[test]
-fn connection_refused_exits_3_with_no_take() {
+fn connection_refused_is_unavailable_with_no_take() {
     // Bind and drop to get a port nothing listens on.
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -329,13 +329,13 @@ fn connection_refused_exits_3_with_no_take() {
         return;
     };
     let e = s.run().unwrap_err();
-    assert_eq!(e.exit, Exit::Environment);
+    assert_eq!(e.category, Category::Unavailable);
     assert!(e.message.contains(&port.to_string()), "{e}");
     assert_eq!(s.takes(), 0);
 }
 
 #[test]
-fn bad_table_settings_exit_2() {
+fn bad_table_settings_are_usage() {
     let Some(s) = Setup::new(
         "kind = \"openai-speech\", model = \"m\"",
         "kind = \"audiocpp-align\", base_url = \"http://x\", model = \"m\"",
@@ -343,7 +343,7 @@ fn bad_table_settings_exit_2() {
         return;
     };
     let e = s.run().unwrap_err();
-    assert_eq!(e.exit, Exit::Usage);
+    assert_eq!(e.category, Category::Usage);
     assert!(e.message.contains("base_url"), "{e}");
 }
 

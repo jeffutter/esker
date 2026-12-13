@@ -8,6 +8,7 @@
 
 use crate::project::Video;
 use crate::stage::{Stage, StageError};
+use belay_core::{Categorize, Category};
 use std::path::{Path, PathBuf};
 
 /// A validated request: the scene exists, the time resolved, the page is there.
@@ -30,37 +31,52 @@ pub struct StillOutput {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StillError {
-    #[error("{0}")]
+    #[error(transparent)]
     Stage(#[from] StageError),
-    #[error("cannot write {}: {source}", path.display())]
+    #[error("cannot write {}", path.display())]
     Write {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("unknown scene \"{scene}\" (known: {})", known.join(", "))]
+    UnknownScene { scene: String, known: Vec<String> },
+    /// `--at` names no cue and is not a time.
+    #[error("{0}")]
+    BadTime(String),
+    #[error("{} not found", .0.display())]
+    MissingScene(PathBuf),
 }
 
-/// Checks everything that needs no browser. Errors are usage errors.
+impl Categorize for StillError {
+    fn category(&self) -> Category {
+        match self {
+            StillError::Stage(e) => e.category(),
+            StillError::Write { .. } => Category::Storage,
+            StillError::UnknownScene { .. } => Category::NotFound,
+            StillError::BadTime(_) => Category::Usage,
+            StillError::MissingScene(_) => Category::Invalid,
+        }
+    }
+}
+
+/// Checks everything that needs no browser.
 pub fn resolve(
     video: &Video,
     dir: &Path,
     scene_id: &str,
     at: &str,
     out: Option<PathBuf>,
-) -> Result<Target, String> {
+) -> Result<Target, StillError> {
     let Some(scene) = video.scenes.iter().find(|s| s.id == scene_id) else {
-        let known: Vec<&str> = video.scenes.iter().map(|s| s.id.as_str()).collect();
-        return Err(format!(
-            "unknown scene \"{scene_id}\" (known: {})",
-            known.join(", ")
-        ));
+        return Err(StillError::UnknownScene {
+            scene: scene_id.to_string(),
+            known: video.scenes.iter().map(|s| s.id.clone()).collect(),
+        });
     };
-    let at_ms = scene.resolve(at)?;
+    let at_ms = scene.resolve(at).map_err(StillError::BadTime)?;
     let scene_dir = dir.join("scenes").join(scene_id);
     if !scene_dir.join("index.html").is_file() {
-        return Err(format!(
-            "{} not found",
-            scene_dir.join("index.html").display()
-        ));
+        return Err(StillError::MissingScene(scene_dir.join("index.html")));
     }
     let out = out.unwrap_or_else(|| dir.join("out").join(format!("{scene_id}-{at_ms}ms.png")));
     Ok(Target {

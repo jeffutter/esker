@@ -248,7 +248,9 @@ fn write_without_a_take_wav_says_to_run_voice() {
         std::fs::copy(src.join(rel), to).unwrap();
     }
     let out = tmp.path().join("out/captions.srt");
-    let err = crate::captions::write(tmp.path(), crate::captions::Format::Srt, &out).unwrap_err();
+    let err = crate::captions::write(tmp.path(), crate::captions::Format::Srt, &out)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("scene \"intro\" has no take audio"), "{err}");
     assert!(err.contains("explainer voice"), "{err}");
 }

@@ -1,10 +1,12 @@
 //! Runs `explainer still` on a project written by `init`. Cases that need a browser are
 //! skipped with a message when EXPLAINER_BROWSER is not set.
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_explainer"))
+    common::explainer()
 }
 
 fn has_browser() -> bool {
@@ -112,12 +114,12 @@ fn default_out_path_is_under_the_project() {
 }
 
 #[test]
-fn unknown_scene_and_cue_exit_two_and_name_the_known_ones() {
+fn unknown_scene_is_not_found_and_unknown_cue_is_usage_and_both_name_the_known_ones() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = init(tmp.path());
     let cue = first_cue(&dir, "intro");
     let o = still(&dir, "nope", "0ms", &tmp.path().join("a.png"));
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
     assert!(
         String::from_utf8_lossy(&o.stderr).contains("intro"),
         "{o:?}"

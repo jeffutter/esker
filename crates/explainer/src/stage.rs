@@ -30,6 +30,8 @@ pub enum StageError {
     Server(#[from] std::io::Error),
     #[error("browser: {0}")]
     Browser(String),
+    #[error("cannot start the browser: {0}")]
+    Launch(String),
     #[error("scene did not define window.__seek within {0:?}")]
     NotReady(Duration),
     #[error("scene failed to load: {0}")]
@@ -38,6 +40,22 @@ pub enum StageError {
     FrameTimeout(Duration),
     #[error("screenshot data was not valid base64: {0}")]
     Decode(#[from] base64::DecodeError),
+}
+
+/// A scene that fails or never becomes ready is bad input, a browser that cannot start is
+/// unavailable, and anything else that goes wrong while the page runs is a failure.
+impl belay_core::Categorize for StageError {
+    fn category(&self) -> belay_core::Category {
+        use belay_core::Category;
+        match self {
+            StageError::Scene(_) | StageError::NotReady(_) => Category::Invalid,
+            StageError::Launch(_) => Category::Unavailable,
+            StageError::Server(_)
+            | StageError::Browser(_)
+            | StageError::FrameTimeout(_)
+            | StageError::Decode(_) => Category::Failure,
+        }
+    }
 }
 
 fn browser_err(e: impl std::fmt::Display) -> StageError {
@@ -180,8 +198,10 @@ impl Stage {
             .viewport(None)
             .user_data_dir(profile.path())
             .build()
-            .map_err(StageError::Browser)?;
-        let (browser, mut events) = Browser::launch(config).await.map_err(browser_err)?;
+            .map_err(StageError::Launch)?;
+        let (browser, mut events) = Browser::launch(config)
+            .await
+            .map_err(|e| StageError::Launch(e.to_string()))?;
         let handler = Task(tokio::spawn(async move {
             while events.next().await.is_some() {}
         }));

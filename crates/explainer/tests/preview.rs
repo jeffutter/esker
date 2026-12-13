@@ -1,5 +1,7 @@
 //! Runs `explainer preview` as a process. The browser test is skipped with a message when
 //! EXPLAINER_BROWSER is not set; the server routes are tested in src/preview_tests.rs.
+mod common;
+
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
 use chromiumoxide::page::Page;
@@ -10,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_explainer"))
+    common::explainer()
 }
 
 fn init(tmp: &Path) -> PathBuf {
@@ -62,15 +64,15 @@ fn preview_prints_a_loopback_url_that_serves_the_player() {
 }
 
 #[test]
-fn preview_of_a_directory_without_a_project_exits_two() {
+fn preview_of_a_directory_without_a_project_is_invalid_exit_four() {
     let tmp = tempfile::tempdir().unwrap();
     let o = bin().arg("preview").arg(tmp.path()).output().unwrap();
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("preview:"));
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("video.toml"));
 }
 
 #[test]
-fn preview_port_in_use_exits_three() {
+fn preview_port_in_use_is_unavailable_exit_six() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = init(tmp.path());
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -80,7 +82,7 @@ fn preview_port_in_use_exits_three() {
         .arg(&dir)
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert_eq!(o.status.code(), Some(6), "{o:?}");
 }
 
 fn browser_path() -> Option<PathBuf> {

@@ -1,7 +1,9 @@
 //! Integration tests run `explainer check` on projects written for the purpose.
+mod common;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -25,7 +27,7 @@ fn copy_dir(from: &Path, to: &Path) {
 /// Runs `check` with PATH set to `path_dir`. An empty directory means no type checker, so the
 /// static rules are tested on their own whatever the host has installed.
 fn check_with_path(dir: &Path, json: bool, path_dir: impl AsRef<std::ffi::OsStr>) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_explainer"));
+    let mut c = common::explainer();
     if json {
         c.arg("--json");
     }
@@ -160,9 +162,9 @@ fn text_run_with_findings_has_no_ok_line() {
 }
 
 #[test]
-fn broken_video_toml_exits_two() {
+fn broken_video_toml_is_invalid_input_exit_four() {
     let out = check(&fixture("check-broken-toml"), true);
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
     assert!(out.stdout.is_empty());
 }
 
@@ -264,10 +266,10 @@ fn a_passing_checker_adds_no_findings() {
 }
 
 #[test]
-fn a_failing_checker_with_no_diagnostics_is_an_environment_error() {
+fn a_failing_checker_with_no_diagnostics_is_unavailable_exit_six() {
     let tsc = fake_tsc("error TS5023: Unknown compiler option", 1);
     let out = check_with_path(&fixture("check-clean"), true, tsc.path());
-    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("type check failed"));
 }
 
@@ -335,9 +337,9 @@ fn video_rich_scene_passes_check() {
 }
 
 #[test]
-fn unresolvable_mark_exits_2_and_says_to_run_voice() {
+fn unresolvable_mark_is_invalid_input_and_says_to_run_voice() {
     let o = check(&fixture("project-bad-mark"), false);
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
     assert!(String::from_utf8_lossy(&o.stderr).contains("explainer voice"));
 }
 

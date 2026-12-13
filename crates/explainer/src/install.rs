@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+/// The result of `install`.
+pub struct Installed {
+    pub path: PathBuf,
+    /// `None` when the browser was already there.
+    pub downloaded_from: Option<String>,
+}
+
 pub const BROWSER_VERSION: &str = "156.0.8078.4";
 
 struct Source {
@@ -90,15 +97,18 @@ fn download(url: &str, want_sha256: &str, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Install the pinned browser unless it is already there. Returns the browser path and whether
-/// a download happened. Extraction goes to a sibling `.partial` directory and is renamed into
+/// Install the pinned browser unless it is already there. Returns the browser path and the URL
+/// it was downloaded from, if a download happened. Extraction goes to a sibling `.partial` directory and is renamed into
 /// place, so an interrupted install never looks installed.
-pub fn install() -> Result<(PathBuf, bool), String> {
+pub fn install() -> Result<Installed, String> {
     let platform = platform()?;
     let dir = install_dir().ok_or("HOME is not set; cannot choose an install directory")?;
     let bin = binary_in(&dir, platform);
     if crate::doctor::is_executable(&bin) {
-        return Ok((bin, false));
+        return Ok(Installed {
+            path: bin,
+            downloaded_from: None,
+        });
     }
 
     let override_url = std::env::var("EXPLAINER_BROWSER_URL")
@@ -138,7 +148,6 @@ pub fn install() -> Result<(PathBuf, bool), String> {
 
     let result = (|| {
         let zip_path = partial.join("browser.zip");
-        eprintln!("downloading {url}");
         download(&url, &sha256, &zip_path)?;
         let file = std::fs::File::open(&zip_path).map_err(|e| e.to_string())?;
         let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("bad zip: {e}"))?;
@@ -158,5 +167,8 @@ pub fn install() -> Result<(PathBuf, bool), String> {
             bin.display()
         ));
     }
-    Ok((bin, true))
+    Ok(Installed {
+        path: bin,
+        downloaded_from: Some(url),
+    })
 }

@@ -132,8 +132,8 @@ pub struct Finding {
 
 /// The `check --json` document.
 #[derive(Serialize, schemars::JsonSchema)]
-pub struct CheckOutput<'a> {
-    pub findings: &'a [Finding],
+pub struct CheckOutput {
+    pub findings: Vec<Finding>,
     pub typecheck: TypeCheck,
 }
 

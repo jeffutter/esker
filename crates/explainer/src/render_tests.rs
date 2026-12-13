@@ -672,7 +672,7 @@ async fn mp4_fails_with_the_directory_named_when_it_cannot_be_created() {
         .await
         .unwrap_err();
     assert!(err.message.contains("cannot create"), "{}", err.message);
-    assert_eq!(err.exit, crate::Exit::Environment);
+    assert_eq!(err.category, belay_core::Category::Storage);
 }
 
 /// A project with scene `a`, optionally with a take, and a timing file text.

@@ -42,15 +42,22 @@ struct Ui;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PreviewError {
-    #[error("cannot listen on 127.0.0.1:{port}: {source}")]
+    #[error("cannot listen on 127.0.0.1:{port}")]
     Bind { port: u16, source: std::io::Error },
-    #[error("cannot watch {}: {source}", path.display())]
+    #[error("cannot watch {}", path.display())]
     Watch {
         path: PathBuf,
         source: notify::Error,
     },
-    #[error("server: {0}")]
+    #[error("server")]
     Serve(#[from] std::io::Error),
+}
+
+impl belay_core::Categorize for PreviewError {
+    fn category(&self) -> belay_core::Category {
+        // A port that is taken or a watcher the system refuses is an environment problem.
+        belay_core::Category::Unavailable
+    }
 }
 
 /// A bound server whose watcher is running. Dropping it stops the watcher.
@@ -105,13 +112,6 @@ pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
         app,
         _watcher: watcher,
     })
-}
-
-/// Serves `dir` until the process is stopped. `announce` gets the URL once it is listening.
-pub async fn run(dir: &Path, port: u16, announce: impl FnOnce(&str)) -> Result<(), PreviewError> {
-    let preview = start(dir, port).await?;
-    announce(&preview.url);
-    preview.serve().await
 }
 
 /// Opens `url` in the default browser, best effort.

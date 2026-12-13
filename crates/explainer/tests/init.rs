@@ -1,10 +1,12 @@
 //! Runs the real binary: `init`, then `check`, `voice --dry-run`, and (with a browser and
 //! ffmpeg) `render` and `verify` on what it wrote.
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_explainer"))
+    common::explainer()
 }
 
 fn init(tmp: &Path) -> PathBuf {
@@ -81,7 +83,8 @@ fn init_json_lists_the_files_and_refuses_a_second_run() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["files"].as_array().unwrap().len(), 13);
     let again = bin().arg("init").arg(&dir).output().unwrap();
-    assert_eq!(again.status.code(), Some(2));
+    // A directory that already holds files is invalid input.
+    assert_eq!(again.status.code(), Some(4));
 }
 
 #[test]

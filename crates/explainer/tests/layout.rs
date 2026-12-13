@@ -1,15 +1,17 @@
 //! Runs `explainer layout` on the layout-overlap fixture. Cases that need a browser are skipped
 //! with a message when EXPLAINER_BROWSER is not set.
+mod common;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/layout-overlap")
 }
 
 fn layout(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_explainer"))
+    common::explainer()
         .arg("layout")
         .arg(fixture())
         .args(args)
@@ -28,7 +30,7 @@ fn has_browser() -> bool {
 fn findings(args: &[&str]) -> (Option<i32>, Vec<Value>) {
     let mut a = vec!["--json"];
     a.extend_from_slice(args);
-    let o = Command::new(env!("CARGO_BIN_EXE_explainer"))
+    let o = common::explainer()
         .args(&a[..1])
         .arg("layout")
         .arg(fixture())
@@ -128,7 +130,7 @@ fn two_runs_give_byte_identical_output() {
     }
     for args in [&[][..], &["--json"][..]] {
         let mut a = vec![];
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_explainer"));
+        let mut cmd = common::explainer();
         cmd.args(args).arg("layout").arg(fixture());
         a.push(cmd.output().unwrap());
         a.push(cmd.output().unwrap());
@@ -155,46 +157,48 @@ fn text_output_names_scene_time_selectors_and_area() {
 }
 
 #[test]
-fn an_unknown_scene_exits_two_and_names_the_known_ones() {
+fn an_unknown_scene_is_not_found_and_names_the_known_ones() {
     let o = layout(&["--scene", "nope"]);
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("over") && err.contains("clean"), "{err}");
 }
 
 #[test]
-fn a_project_that_cannot_load_exits_two() {
+fn a_project_that_cannot_load_is_invalid_exit_four() {
     let tmp = tempfile::tempdir().unwrap();
-    let o = Command::new(env!("CARGO_BIN_EXE_explainer"))
+    let o = common::explainer()
         .arg("layout")
         .arg(tmp.path())
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
 }
 
 #[test]
-fn no_browser_exits_three() {
-    let o = Command::new(env!("CARGO_BIN_EXE_explainer"))
+fn no_browser_is_unavailable_exit_six() {
+    let o = common::explainer()
         .arg("layout")
         .arg(fixture())
         .env("EXPLAINER_BROWSER", "/nonexistent/browser")
         .output()
         .unwrap();
-    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert_eq!(o.status.code(), Some(6), "{o:?}");
 }
 
 #[test]
 fn schema_and_docs_topics_exist() {
-    let bin = env!("CARGO_BIN_EXE_explainer");
-    let schema = Command::new(bin)
+    let schema = common::explainer()
         .args(["schema", "layout"])
         .output()
         .unwrap();
     assert_eq!(schema.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&schema.stdout).unwrap();
     assert!(v["properties"]["findings"].is_object());
-    let docs = Command::new(bin).args(["docs", "layout"]).output().unwrap();
+    let docs = common::explainer()
+        .args(["docs", "layout"])
+        .output()
+        .unwrap();
     assert_eq!(docs.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&docs.stdout).contains("data-overlap-ok"));
 }

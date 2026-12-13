@@ -1,4 +1,4 @@
-use crate::Exit;
+use belay_core::{Categorize, Category, Render, Status, Style, Warning};
 use serde::Serialize;
 use std::env;
 use std::os::unix::fs::PermissionsExt;
@@ -14,10 +14,63 @@ pub struct ToolReport {
     pub error: Option<String>,
 }
 
+/// The `doctor --json` document.
 #[derive(Serialize, schemars::JsonSchema)]
-pub struct Report {
+pub struct DoctorReport {
     ok: bool,
     tools: Vec<ToolReport>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    warnings: Vec<Warning>,
+}
+
+impl belay_core::Report for DoctorReport {
+    fn status(&self) -> Status {
+        if self.ok {
+            Status::Done
+        } else {
+            Status::Findings
+        }
+    }
+
+    fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+}
+
+impl Render for DoctorReport {
+    fn json(&self) -> serde_json::Result<String> {
+        serde_json::to_string_pretty(self)
+    }
+
+    fn text(&self, _: &Style) -> String {
+        let mut out = String::new();
+        for t in &self.tools {
+            let detail = match (&t.version, &t.error) {
+                (Some(v), _) => format!("{v} ({})", t.path.as_deref().unwrap_or("?")),
+                (None, Some(e)) => e.clone(),
+                (None, None) => String::new(),
+            };
+            let status = if t.found { "ok     " } else { "missing" };
+            out.push_str(&format!("{status} {:<8} {detail}\n", t.name));
+        }
+        out
+    }
+}
+
+/// A tool that was located but cannot be run: the environment is broken, which is not a finding
+/// about the project.
+#[derive(Debug, thiserror::Error)]
+#[error("{name} was found but cannot run: {error}")]
+pub struct BrokenTool {
+    name: &'static str,
+    error: String,
+}
+
+impl Categorize for BrokenTool {
+    fn category(&self) -> Category {
+        Category::Unavailable
+    }
 }
 
 pub fn is_executable(p: &Path) -> bool {
@@ -129,45 +182,33 @@ fn tsc() -> ToolReport {
 }
 
 /// ffmpeg and browser are required (missing is a finding); tsc is optional.
-/// A located tool that failed to run is an environment failure.
-pub fn exit_for(tools: &[ToolReport]) -> Exit {
-    if tools.iter().any(|t| t.found && t.error.is_some()) {
-        return Exit::Environment;
+/// A located tool that failed to run is an unavailable environment.
+pub fn verdict(tools: &[ToolReport]) -> Result<Status, BrokenTool> {
+    if let Some(t) = tools.iter().find(|t| t.found && t.error.is_some()) {
+        return Err(BrokenTool {
+            name: t.name,
+            error: t.error.clone().unwrap_or_default(),
+        });
     }
     let required_missing = tools
         .iter()
         .any(|t| matches!(t.name, "ffmpeg" | "browser") && !t.found);
-    if required_missing {
-        Exit::Findings
+    Ok(if required_missing {
+        Status::Findings
     } else {
-        Exit::Success
-    }
+        Status::Done
+    })
 }
 
-pub fn run(json: bool) -> Exit {
+/// Probes every tool. `warnings` are notes from earlier steps of the command, such as an install.
+pub fn run(warnings: Vec<Warning>) -> Result<DoctorReport, BrokenTool> {
     let tools = vec![ffmpeg(), browser(), tsc()];
-    let exit = exit_for(&tools);
-    if json {
-        let report = Report {
-            ok: exit == Exit::Success,
-            tools,
-        };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).expect("report serializes")
-        );
-    } else {
-        for t in &tools {
-            let detail = match (&t.version, &t.error) {
-                (Some(v), _) => format!("{v} ({})", t.path.as_deref().unwrap_or("?")),
-                (None, Some(e)) => e.clone(),
-                (None, None) => String::new(),
-            };
-            let status = if t.found { "ok     " } else { "missing" };
-            println!("{status} {:<8} {detail}", t.name);
-        }
-    }
-    exit
+    let status = verdict(&tools)?;
+    Ok(DoctorReport {
+        ok: status == Status::Done,
+        tools,
+        warnings,
+    })
 }
 
 #[cfg(test)]
@@ -200,17 +241,20 @@ mod tests {
             tool("browser", true, None),
             tool("tsc", false, Some("x")),
         ];
-        assert_eq!(exit_for(&ok), Exit::Success);
+        assert_eq!(verdict(&ok).unwrap(), Status::Done);
         let no_browser = vec![
             tool("ffmpeg", true, None),
             tool("browser", false, Some("x")),
             tool("tsc", true, None),
         ];
-        assert_eq!(exit_for(&no_browser), Exit::Findings);
+        assert_eq!(verdict(&no_browser).unwrap(), Status::Findings);
         let broken = vec![
             tool("ffmpeg", true, Some("cannot execute")),
             tool("browser", true, None),
         ];
-        assert_eq!(exit_for(&broken), Exit::Environment);
+        assert_eq!(
+            verdict(&broken).unwrap_err().category(),
+            Category::Unavailable
+        );
     }
 }

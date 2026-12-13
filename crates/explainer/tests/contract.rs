@@ -1,5 +1,7 @@
 //! Integration tests for `explainer schema` and `explainer docs`: the emitted schemas validate
 //! the fixture projects, and the emitted declarations type-check the fixture scenes.
+mod common;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -11,10 +13,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn explainer(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_explainer"))
-        .args(args)
-        .output()
-        .unwrap()
+    common::explainer().args(args).output().unwrap()
 }
 
 fn stdout(args: &[&str]) -> String {
@@ -86,7 +85,7 @@ fn take_schema_validates_fixture_takes() {
 fn check_json_output_matches_its_schema() {
     let check = schema("check");
     for name in ["check-clean", "check-ex-raf", "check-ex-clock"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_explainer"))
+        let out = common::explainer()
             .args(["--json", "check"])
             .arg(fixture(name))
             .output()

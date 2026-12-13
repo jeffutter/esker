@@ -162,6 +162,7 @@ fn plan_uses_the_marks_of_each_scene_and_can_pick_one_scene() {
 fn plan_rejects_an_unknown_scene_and_a_bad_threshold() {
     let (dir, video) = fixture();
     let e = plan(&video, &dir, Some("nope"), 100.0).err().unwrap();
+    let e = e.to_string();
     assert!(e.contains("over") && e.contains("clean"), "{e}");
     assert!(plan(&video, &dir, None, -1.0).is_err());
     assert!(plan(&video, &dir, None, f64::NAN).is_err());

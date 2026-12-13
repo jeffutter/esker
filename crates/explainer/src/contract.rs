@@ -52,7 +52,7 @@ const SCHEMAS: &[(&str, &str, Kind)] = &[
     (
         "doctor",
         "JSON schema of `doctor --json` output",
-        Kind::Json(json_of::<doctor::Report>),
+        Kind::Json(json_of::<doctor::DoctorReport>),
     ),
     (
         "render",
@@ -169,7 +169,7 @@ from the relative path of scene.d.ts (e.g. "../../scene" for scenes/<id>/scene.t
 
 `explainer check` does this for you: when tsgo or tsc is on PATH it type-checks every scene
 with these declarations (written to a temp dir, not your project) and reports each error as an
-EX-TYPE finding. Without either it says the type check was skipped and the exit code is
+EX-TYPE finding. Without either it warns that the type check was skipped and the exit code is
 unchanged. `explainer doctor` shows which checker it would use.
 "#;
 
@@ -178,7 +178,7 @@ const PREVIEW_DOC: &str = r#"Previewing a project in your own browser:
   explainer preview [DIR] [--port N] [--open]
 
 serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the URL; with
---json it prints {"url": "..."}. The page plays one scene at a time with its own narration take
+--json it prints {"url": "..."}. It runs until SIGINT or SIGTERM. The page plays one scene at a time with its own narration take
 (takes/<id>.wav) when there is one. Pick a scene, drag the scrubber or press Play.
 
 - The page sets the scene's time by calling its window.__seek(ms); it keeps no state but that
@@ -297,7 +297,7 @@ Config file, first that applies:
   aligner behind llama-swap it is `qwen3-align`; an alias such as `align` is rejected.
 - `base_url` is used literally: no $VAR or ~ expansion. Only `api_key_env` names an environment variable.
 - A key is named by `api_key_env = "OPENAI_API_KEY"` (the variable's name, never the value).
-- With no config or no voice in video.toml, `explainer voice` exits 2. The placeholder takes that
+- With no config or no voice in video.toml, `explainer voice` exits 2 (usage). The placeholder takes that
   `init` writes still render; say that no real narration was produced.
 "#;
 
@@ -336,8 +336,7 @@ Reading and silencing findings:
   through an animation; the finding's times say when. Mark intended ones with data-overlap-ok.
   Transitions between scenes are not measured, only each scene alone.
 
-Exit codes: 0 clean, 1 findings, 2 the project cannot load or bad usage (unknown --scene), 3 no
-browser. With --json the document is `explainer schema layout`. The same project gives the same
+Exit codes: 0 clean, 1 findings, 3 unknown --scene, 4 the project cannot load, 6 no browser. With --json the document is `explainer schema layout`. The same project gives the same
 output on one machine, run after run; text widths depend on installed fonts, so other machines
 may differ slightly.
 "#;
@@ -461,7 +460,13 @@ mod tests {
     #[test]
     fn skill_has_layout_guidance() {
         let skill = include_str!("../../../skills/explainer/SKILL.md");
-        for w in ["## Layout", "64px", "figcaption", "position: absolute", "data-overlap-ok"] {
+        for w in [
+            "## Layout",
+            "64px",
+            "figcaption",
+            "position: absolute",
+            "data-overlap-ok",
+        ] {
             assert!(skill.contains(w), "{w}");
         }
     }

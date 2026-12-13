@@ -24,9 +24,10 @@ pub struct ProjectError {
     pub message: String,
 }
 
-impl ProjectError {
-    pub fn exit(&self) -> crate::Exit {
-        crate::Exit::Findings
+/// A project that fails to load is bad input, not a finding.
+impl belay_core::Categorize for ProjectError {
+    fn category(&self) -> belay_core::Category {
+        belay_core::Category::Invalid
     }
 }
 
@@ -65,8 +66,8 @@ pub fn orphan_takes(dir: &Path, scene_ids: &[String]) -> Vec<PathBuf> {
     orphans
 }
 
-/// The stderr line for one orphan take, shared by `check` and `voice`.
-pub fn orphan_warning(command: &str, take: &Path) -> String {
+/// The warning text for one orphan take, shared by `check` and `voice`.
+pub fn orphan_warning(take: &Path) -> String {
     let name = take
         .file_name()
         .and_then(|n| n.to_str())
@@ -76,7 +77,7 @@ pub fn orphan_warning(command: &str, take: &Path) -> String {
         .or_else(|| name.strip_suffix(".wav"))
         .unwrap_or(name);
     format!(
-        "{command}: warning: {} has no scene \"{stem}\" in video.toml (delete it)",
+        "{} has no scene \"{stem}\" in video.toml (delete it)",
         take.display()
     )
 }

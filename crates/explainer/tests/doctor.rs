@@ -1,7 +1,9 @@
 //! Integration tests run the real binary against fake tools written for the purpose.
+mod common;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 use tempfile::TempDir;
 
 fn fake(dir: &Path, name: &str, version: &str) -> PathBuf {
@@ -30,7 +32,7 @@ impl Env {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_explainer"));
+        let mut c = common::explainer();
         c.args(args)
             .env("PATH", self.dir.path())
             .env("HOME", self.dir.path())
@@ -132,7 +134,7 @@ mod install {
     fn run(home: &Path, url: &str, sha: &str, args: &[&str]) -> Output {
         let bin = tempfile::tempdir().unwrap();
         fake(bin.path(), "ffmpeg", "ffmpeg version 9.9");
-        Command::new(env!("CARGO_BIN_EXE_explainer"))
+        super::common::explainer()
             .args(args)
             .env("PATH", bin.path())
             .env("HOME", home)
@@ -148,11 +150,11 @@ mod install {
     }
 
     #[test]
-    fn checksum_mismatch_exits_3_and_installs_nothing() {
+    fn checksum_mismatch_is_unavailable_and_installs_nothing() {
         let home = tempfile::tempdir().unwrap();
         let (url, _) = serve(fake_zip());
         let out = run(home.path(), &url, &"0".repeat(64), &["doctor", "--install"]);
-        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.status.code(), Some(6));
         assert!(String::from_utf8_lossy(&out.stderr).contains("checksum mismatch"));
         let left: Vec<_> = std::fs::read_dir(cache(home.path()))
             .map(|d| d.flatten().collect())
@@ -193,21 +195,21 @@ mod install {
     #[test]
     fn url_without_checksum_is_refused() {
         let home = tempfile::tempdir().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_explainer"))
+        let out = super::common::explainer()
             .args(["doctor", "--install"])
             .env("HOME", home.path())
             .env("EXPLAINER_BROWSER_URL", "http://127.0.0.1:1/x.zip")
             .env_remove("EXPLAINER_BROWSER_SHA256")
             .output()
             .unwrap();
-        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.status.code(), Some(6));
     }
 }
 
 #[test]
-fn unrunnable_tool_exits_3() {
+fn unrunnable_tool_is_unavailable_exit_six() {
     let env = Env::new(true, true, true);
     std::fs::write(env.dir.path().join("ffmpeg"), "#!/nonexistent/interp\n").unwrap();
     let out = env.run(&["doctor"]);
-    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(out.status.code(), Some(6));
 }

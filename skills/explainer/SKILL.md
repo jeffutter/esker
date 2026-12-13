@@ -13,7 +13,7 @@ guessing, because the rules change with the binary.
 
 - The binary is `explainer` (build it with `cargo build -p explainer` in the repo, or use the path
   you were given). In the repo run it inside `nix develop`, which provides ffmpeg, a browser and tsc.
-- `explainer doctor` lists what is missing. Exit 3 means the environment is the problem, not your files.
+- `explainer doctor` lists what is missing. Exit 6 means a program or service is missing or unreachable, not your files.
 - Work in a scratch directory. Never commit generated projects or `examples/`.
 
 ## Read first, before writing a scene
@@ -36,9 +36,9 @@ guessing, because the rules change with the binary.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.
 2. `explainer check <dir>` after every edit. Exit 0 clean, 1 findings (each line has file:line:col,
-   a code and `use:` the replacement), 2 the project cannot load, e.g. a `<mark>` word missing from
+   a code and `use:` the replacement), 4 the project cannot load, e.g. a `<mark>` word missing from
    `takes/<id>.words.json`: run `explainer voice` after changing any narration text or mark, then
-   `check` again. Add `--json` for machine output. A leftover take with no scene warns on stderr.
+   `check` again. Add `--json` for machine output (a pipe or an agent session gets JSON by default; `--text` forces text). A leftover take with no scene is a warning on stderr.
 3. `explainer layout <dir>` after `check` and before `render`. It needs a browser. It draws each scene at
    its start, every narration mark, its midpoint and its end, and lists text over text, text over
    an image, canvas, video or svg shape, elements outside the canvas and text clipped by overflow
@@ -53,7 +53,7 @@ guessing, because the rules change with the binary.
    `video.toml`. `--dry-run` only reports missing or stale takes.
    - The config is found through `EXPLAINER_CONFIG` or `XDG_CONFIG_HOME`; both must be exported, not
      just set in the shell (`docs voice` has a sandbox example). `base_url` is literal, no `$VAR`.
-   - With no voice configured it exits 2 with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
+   - With no voice configured it exits 2 (usage) with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.
 6. `explainer verify <dir>` renders sampled frames two ways and fails if they differ. It takes the
@@ -94,8 +94,18 @@ Worked example (the init sample's `kit` scene):
 
 ## Exit codes
 
-0 success. 1 findings (check, layout, verify, voice --dry-run). 2 usage, bad input or a project that cannot load (read the message).
-3 environment (see `explainer doctor`).
+Every failure prints one error line on stderr: `error: <message>` as text, or
+`{"error":{"code","message"}}` with `--json`. Warnings print as `warning: <message>` on stderr.
+
+| Exit | Code | Meaning |
+|---|---|---|
+| 0 | | success |
+| 1 | `failure` | a check found problems (check, layout, verify, voice --dry-run, doctor with ffmpeg or the browser missing), or something failed while rendering (a crashed browser, a failed encode) |
+| 2 | `usage` | a bad flag or argument, an unknown cue or bad `--at`, no voice config or an unset API key variable |
+| 3 | `not_found` | an unknown scene id |
+| 4 | `invalid` | a project or timing file that cannot load, a scene that fails, a directory that is not empty (`init`) |
+| 6 | `unavailable` | ffmpeg, the browser, the type checker or the voice provider is missing, cannot run or cannot be reached (see `explainer doctor`) |
+| 8 | `storage` | an output cannot be written |
 
 ## Rules that matter
 

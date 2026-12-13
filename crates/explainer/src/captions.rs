@@ -135,18 +135,38 @@ pub enum Format {
     Vtt,
 }
 
+/// `Input` is a project or take that captions cannot be made from; `Write` is an output that
+/// cannot be written.
+#[derive(Debug, thiserror::Error)]
+pub enum CaptionsError {
+    #[error("{0}")]
+    Input(String),
+    #[error("{0}")]
+    Write(String),
+}
+
+impl belay_core::Categorize for CaptionsError {
+    fn category(&self) -> belay_core::Category {
+        match self {
+            CaptionsError::Input(_) => belay_core::Category::Invalid,
+            CaptionsError::Write(_) => belay_core::Category::Storage,
+        }
+    }
+}
+
 /// Writes captions for the project in `dir` and returns the cue count.
 ///
 /// Scene starts come from `mix::scene_durations`, the same call render uses, so captions and
 /// audio agree on where each scene starts. Captions need a real take for every scene.
-pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, String> {
-    let video = Video::load(dir).map_err(|e| e.to_string())?;
-    let durations = scene_durations(dir, &video).map_err(|e| e.to_string())?;
+pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, CaptionsError> {
+    let video = Video::load(dir).map_err(|e| CaptionsError::Input(e.to_string()))?;
+    let durations =
+        scene_durations(dir, &video).map_err(|e| CaptionsError::Input(e.to_string()))?;
     if let Some(id) = durations.missing_takes.first() {
-        return Err(format!(
+        return Err(CaptionsError::Input(format!(
             "scene \"{id}\" has no take audio ({}); captions need a real take, so run `explainer voice` first (it needs a voice named in video.toml)",
             take_audio_path(dir, id).display()
-        ));
+        )));
     }
     let scene_ms = durations.ms;
     let cues = cues(&video, &scene_starts(&scene_ms, &overlaps_ms(&video)));
@@ -155,8 +175,10 @@ pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, String> {
         Format::Vtt => to_vtt(&cues),
     };
     if let Some(parent) = out.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| CaptionsError::Write(format!("{}: {e}", parent.display())))?;
     }
-    std::fs::write(out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    std::fs::write(out, text)
+        .map_err(|e| CaptionsError::Write(format!("{}: {e}", out.display())))?;
     Ok(cues.len())
 }

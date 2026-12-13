@@ -158,7 +158,7 @@ fn orphan_takes_lists_takes_without_a_scene_sorted() {
     );
     assert!(orphan_takes(&tmp.path().join("none"), &[]).is_empty());
     assert_eq!(
-        orphan_warning("check", &got[0]),
-        "check: warning: takes/old.words.json has no scene \"old\" in video.toml (delete it)"
+        orphan_warning(&got[0]),
+        "takes/old.words.json has no scene \"old\" in video.toml (delete it)"
     );
 }

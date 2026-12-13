@@ -12,11 +12,10 @@
 //! Nothing is left behind on failure: everything is written into a sibling directory and
 //! renamed into place once complete.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::Exit;
 use crate::project::{Script, Take, TakeWord};
+use belay_core::{Categorize, Category};
 
 /// One scene of the sample: its id, `scene.ts` and `narration.xml`.
 const SCENES: &[(&str, &str, &str)] = &[
@@ -50,30 +49,31 @@ pub struct InitOutput {
     pub files: Vec<PathBuf>,
 }
 
-#[derive(Debug)]
+/// An init failure: `Invalid` for a target that cannot hold the project, `Storage` for a failed
+/// write, `Failure` for a broken built-in template.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct InitError {
-    pub exit: Exit,
+    pub category: Category,
     pub message: String,
 }
 
-impl fmt::Display for InitError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+impl Categorize for InitError {
+    fn category(&self) -> Category {
+        self.category
     }
 }
 
-impl std::error::Error for InitError {}
-
 fn usage(message: impl Into<String>) -> InitError {
     InitError {
-        exit: Exit::Usage,
+        category: Category::Invalid,
         message: message.into(),
     }
 }
 
 fn env(path: &Path, e: std::io::Error) -> InitError {
     InitError {
-        exit: Exit::Environment,
+        category: Category::Storage,
         message: format!("{}: {e}", path.display()),
     }
 }
@@ -146,7 +146,7 @@ fn build(root: &Path) -> Result<Vec<PathBuf>, InitError> {
 
     // The spoken text comes from the files just written, so the takes follow the narration.
     let script = Script::load(root).map_err(|e| InitError {
-        exit: Exit::Environment,
+        category: Category::Failure,
         message: format!("init template is invalid: {e}"),
     })?;
     for scene in &script.scenes {

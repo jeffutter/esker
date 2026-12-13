@@ -9,6 +9,7 @@
 
 use crate::project::{Ms, Video};
 use crate::stage::{Stage, StageError};
+use belay_core::{Categorize, Category};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -55,7 +56,7 @@ pub struct LayoutOutput {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LayoutError {
-    #[error("{0}")]
+    #[error(transparent)]
     Stage(#[from] StageError),
     #[error("scene \"{scene}\" at {at_ms} ms: unreadable layout probe result: {message}")]
     Probe {
@@ -63,6 +64,26 @@ pub enum LayoutError {
         at_ms: Ms,
         message: String,
     },
+    #[error("unknown scene \"{scene}\" (known: {})", known.join(", "))]
+    UnknownScene { scene: String, known: Vec<String> },
+    /// `--min-area` is negative or not a number.
+    #[error("--min-area must be a number of square pixels, 0 or more (got {0})")]
+    BadMinArea(f64),
+    /// The project's takes or scene files cannot be planned from.
+    #[error("{0}")]
+    Input(String),
+}
+
+impl Categorize for LayoutError {
+    fn category(&self) -> Category {
+        match self {
+            LayoutError::Stage(e) => e.category(),
+            LayoutError::Probe { .. } => Category::Failure,
+            LayoutError::UnknownScene { .. } => Category::NotFound,
+            LayoutError::BadMinArea(_) => Category::Usage,
+            LayoutError::Input(_) => Category::Invalid,
+        }
+    }
 }
 
 /// What the probe returns per finding at one time.
@@ -100,23 +121,26 @@ pub fn sample_times(cues: &BTreeMap<String, Ms>, duration_ms: Ms, fps: u32) -> V
     times
 }
 
-/// Checks everything that needs no browser. Errors are usage errors.
-pub fn plan(video: &Video, dir: &Path, only: Option<&str>, min_area: f64) -> Result<Plan, String> {
+/// Checks everything that needs no browser.
+pub fn plan(
+    video: &Video,
+    dir: &Path,
+    only: Option<&str>,
+    min_area: f64,
+) -> Result<Plan, LayoutError> {
     if let Some(id) = only
         && !video.scenes.iter().any(|s| s.id == id)
     {
-        let known: Vec<&str> = video.scenes.iter().map(|s| s.id.as_str()).collect();
-        return Err(format!(
-            "unknown scene \"{id}\" (known: {})",
-            known.join(", ")
-        ));
+        return Err(LayoutError::UnknownScene {
+            scene: id.to_string(),
+            known: video.scenes.iter().map(|s| s.id.clone()).collect(),
+        });
     }
     if !(min_area >= 0.0 && min_area.is_finite()) {
-        return Err(format!(
-            "--min-area must be a number of square pixels, 0 or more (got {min_area})"
-        ));
+        return Err(LayoutError::BadMinArea(min_area));
     }
-    let durations = crate::mix::scene_durations(dir, video).map_err(|e| e.to_string())?;
+    let durations =
+        crate::mix::scene_durations(dir, video).map_err(|e| LayoutError::Input(e.to_string()))?;
     let mut scenes = Vec::new();
     for (scene, &ms) in video.scenes.iter().zip(&durations.ms) {
         if only.is_some_and(|id| id != scene.id) {
@@ -124,10 +148,10 @@ pub fn plan(video: &Video, dir: &Path, only: Option<&str>, min_area: f64) -> Res
         }
         let scene_dir = dir.join("scenes").join(&scene.id);
         if !scene_dir.join("index.html").is_file() {
-            return Err(format!(
+            return Err(LayoutError::Input(format!(
                 "{} not found",
                 scene_dir.join("index.html").display()
-            ));
+            )));
         }
         scenes.push(SceneRun {
             id: scene.id.clone(),

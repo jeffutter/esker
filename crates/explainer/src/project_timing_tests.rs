@@ -161,7 +161,7 @@ fn a_scene_with_no_index_html_is_an_input_error() {
     let e = Timing::from_project(&dir).unwrap_err();
     assert!(e.message.contains("scene 1"), "{}", e.message);
     assert!(e.message.contains("has no index.html"), "{}", e.message);
-    assert_eq!(e.exit, crate::Exit::Findings);
+    assert_eq!(e.category, belay_core::Category::Invalid);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn project_errors_keep_path_and_line() {
     std::fs::remove_file(dir.join("takes/a.words.json")).unwrap();
     let e = Timing::from_project(&dir).unwrap_err();
     assert!(e.message.contains("a.words.json:1:"), "{}", e.message);
-    assert_eq!(e.exit, crate::Exit::Findings);
+    assert_eq!(e.category, belay_core::Category::Invalid);
 }
 
 #[test]
