@@ -95,9 +95,16 @@ async fn eval<T: serde::de::DeserializeOwned>(page: &Page, js: &str) -> T {
     page.evaluate(js).await.unwrap().into_value().unwrap()
 }
 
+/// Like `eval`, but an evaluation error is `None`.
+async fn try_eval<T: serde::de::DeserializeOwned>(page: &Page, js: &str) -> Option<T> {
+    page.evaluate(js).await.ok()?.into_value().ok()
+}
+
+/// Polls `js` until it is true. Evaluation errors count as "not yet": while a reload swaps
+/// execution contexts, CDP answers -32000 "Cannot find context with specified id".
 async fn wait_for(page: &Page, js: &str) {
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !eval::<bool>(page, js).await {
+    while try_eval::<bool>(page, js).await != Some(true) {
         assert!(Instant::now() < deadline, "timed out waiting for {js}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -165,7 +172,7 @@ fn preview_scrubbing_is_order_independent_and_an_edit_reloads_the_page() {
         assert!(src.contains("A sample explainer"));
         std::fs::write(&scene, src.replace("A sample explainer", "An edited title")).unwrap();
         wait_for(&page, "window.__marker === undefined && window.__preview && window.__preview.state().loaded === 'intro'").await;
-        assert_eq!(eval::<u32>(&page, "window.__preview.state().t").await, 2400);
+        wait_for(&page, "window.__preview.state().t === 2400").await;
         let shows_edit = r#"(() => {
             const doc = document.getElementById('frame').contentDocument;
             return [...doc.querySelectorAll('*')].some(e => e.shadowRoot && e.shadowRoot.textContent.includes('An edited title'));
