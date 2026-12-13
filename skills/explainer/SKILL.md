@@ -36,11 +36,15 @@ guessing, because the rules change with the binary.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.
 2. `explainer check <dir>` after every edit. Exit 0 clean, 1 findings (each line has file:line:col,
-   a code and `use:` the replacement). Add `--json` for machine output.
+   a code and `use:` the replacement), 2 the project cannot load, e.g. a `<mark>` word missing from
+   `takes/<id>.words.json`: run `explainer voice` after changing any narration text or mark, then
+   `check` again. Add `--json` for machine output. A leftover take with no scene warns on stderr.
 3. `explainer still <scene> --at <time> --dir <dir>` writes a PNG to `<dir>/out/<scene>-<ms>ms.png` (`--dir` defaults to `.`, so from inside the project omit it); open it and look at it. `--at`
    is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
 4. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
    `video.toml`. `--dry-run` only reports missing or stale takes.
+   - The config is found through `EXPLAINER_CONFIG` or `XDG_CONFIG_HOME`; both must be exported, not
+     just set in the shell (`docs voice` has a sandbox example). `base_url` is literal, no `$VAR`.
    - With no voice configured it exits 2 with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.
@@ -55,7 +59,7 @@ guessing, because the rules change with the binary.
 
 ## Exit codes
 
-0 success. 1 findings (check, verify, voice --dry-run). 2 usage or bad input (read the message).
+0 success. 1 findings (check, verify, voice --dry-run). 2 usage, bad input or a project that cannot load (read the message).
 3 environment (see `explainer doctor`).
 
 ## Rules that matter

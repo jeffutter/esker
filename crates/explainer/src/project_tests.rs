@@ -127,3 +127,38 @@ fn unknown_cue_in_effect_names_video_toml_line() {
         "{e}"
     );
 }
+
+#[test]
+fn unresolvable_mark_tells_the_user_to_run_voice() {
+    let e = load_err("project-bad-mark");
+    assert!(e.contains("explainer voice"), "{e}");
+}
+
+#[test]
+fn orphan_takes_lists_takes_without_a_scene_sorted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let takes = tmp.path().join("takes");
+    std::fs::create_dir(&takes).unwrap();
+    for f in [
+        "intro.words.json",
+        "intro.wav",
+        "z.wav",
+        "old.words.json",
+        "notes.txt",
+    ] {
+        std::fs::write(takes.join(f), "").unwrap();
+    }
+    let got = orphan_takes(tmp.path(), &["intro".to_string()]);
+    assert_eq!(
+        got,
+        [
+            PathBuf::from("takes/old.words.json"),
+            PathBuf::from("takes/z.wav")
+        ]
+    );
+    assert!(orphan_takes(&tmp.path().join("none"), &[]).is_empty());
+    assert_eq!(
+        orphan_warning("check", &got[0]),
+        "check: warning: takes/old.words.json has no scene \"old\" in video.toml (delete it)"
+    );
+}

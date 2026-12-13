@@ -222,6 +222,10 @@ fn check_command(json: bool, dir: PathBuf) -> Exit {
             return Exit::Usage;
         }
     };
+    let ids: Vec<String> = video.scenes.iter().map(|s| s.id.clone()).collect();
+    for t in project::orphan_takes(&dir, &ids) {
+        eprintln!("{}", project::orphan_warning("check", &t));
+    }
     let sources: Vec<FindingSource> = vec![check::scan];
     let mut findings: Vec<check::Finding> = sources.iter().flat_map(|s| s(&dir, &video)).collect();
     // A checker that cannot run is skipped; one that runs but fails is an environment error.

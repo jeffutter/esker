@@ -2,7 +2,7 @@ import { build, rise } from "/__kit.js";
 import type { SceneModule } from "../../scene";
 
 const scene: SceneModule = {
-  mount(root, ctx) {
+  mount(root, scene) {
     root.innerHTML = `
       <style>
         .frame { position: absolute; inset: 0; display: flex; flex-direction: column;
@@ -17,8 +17,8 @@ const scene: SceneModule = {
           <circle cx="260" cy="80" r="70"/>
         </svg>
       </div>`;
-    rise(ctx, root.querySelector("h2")!, { at: 200, duration: 600, easing: "ease-out" });
-    build(ctx, root.querySelector("svg")!, { at: 2600, duration: 1200 });
+    rise(scene, root.querySelector("h2")!, { at: 200, duration: 600, easing: "ease-out" });
+    build(scene, root.querySelector("svg")!, { at: 2600, duration: 1200 });
   },
 };
 

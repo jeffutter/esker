@@ -46,6 +46,41 @@ fn err(file: &Path, line: usize, message: impl Into<String>) -> ProjectError {
     }
 }
 
+/// `takes/*.words.json` and `takes/*.wav` files whose stem is not one of `scene_ids`, sorted.
+pub fn orphan_takes(dir: &Path, scene_ids: &[String]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir.join("takes")) else {
+        return Vec::new();
+    };
+    let mut orphans: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let stem = name
+                .strip_suffix(".words.json")
+                .or_else(|| name.strip_suffix(".wav"))?;
+            (!scene_ids.iter().any(|id| id == stem)).then(|| PathBuf::from("takes").join(&name))
+        })
+        .collect();
+    orphans.sort();
+    orphans
+}
+
+/// The stderr line for one orphan take, shared by `check` and `voice`.
+pub fn orphan_warning(command: &str, take: &Path) -> String {
+    let name = take
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let stem = name
+        .strip_suffix(".words.json")
+        .or_else(|| name.strip_suffix(".wav"))
+        .unwrap_or(name);
+    format!(
+        "{command}: warning: {} has no scene \"{stem}\" in video.toml (delete it)",
+        take.display()
+    )
+}
+
 #[derive(Debug)]
 pub struct Video {
     pub title: String,
@@ -534,7 +569,7 @@ fn load_scene(
                 &xml_path,
                 m.line,
                 format!(
-                    "mark \"{}\": word \"{}\" (line {}) not found in {}",
+                    "mark \"{}\": word \"{}\" (line {}) not found in {}; the take does not match narration.xml, run `explainer voice <dir>`",
                     m.name,
                     narration.words[m.word].caption,
                     narration.words[m.word].line,

@@ -114,3 +114,15 @@ fn refuses_a_file_path() {
     std::fs::write(&file, "x").unwrap();
     assert_eq!(init::run(&file).unwrap_err().exit, Exit::Usage);
 }
+
+#[test]
+fn sample_scenes_use_the_documented_parameter_name_and_no_stale_claims() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_into(tmp.path());
+    for id in ["intro", "kit", "outro"] {
+        let ts = std::fs::read_to_string(dir.join("scenes").join(id).join("scene.ts")).unwrap();
+        assert!(ts.contains("mount(root, scene)"), "{id}");
+        assert!(!ts.contains("ctx"), "{id}");
+        assert!(!ts.contains("do not work"), "{id}");
+    }
+}

@@ -813,6 +813,10 @@ pub fn run(
     {
         return fail(Exit::Usage, format!("no scene \"{id}\" in video.toml"));
     }
+    let ids: Vec<String> = script.scenes.iter().map(|s| s.id.clone()).collect();
+    for t in crate::project::orphan_takes(dir, &ids) {
+        eprintln!("{}", crate::project::orphan_warning("voice", &t));
+    }
     let Some(name) = script.voice.as_deref() else {
         return fail(Exit::Usage, "video.toml names no voice");
     };

@@ -270,6 +270,14 @@ Config file, first that applies:
   2. $XDG_CONFIG_HOME/explainer/config.toml
   3. ~/.config/explainer/config.toml
 
+  XDG_CONFIG_HOME and EXPLAINER_CONFIG must be exported into the environment of the `explainer`
+  process; a shell variable that is set but not exported is not seen. To try a config without
+  touching your own, use a sandbox:
+    mkdir -p /tmp/sbx/explainer && cp config.toml /tmp/sbx/explainer/config.toml
+    export XDG_CONFIG_HOME=/tmp/sbx && explainer voice <dir>
+  or `EXPLAINER_CONFIG=/tmp/sbx/c.toml explainer voice <dir>` (the path is used as given, not
+  relative to HOME).
+
   [voice.narrator]
   speech = { kind = "openai-speech", base_url = "http://localhost:8080", model = "kokoro", voice = "af_heart" }
   align  = { kind = "audiocpp-align", base_url = "http://localhost:8080", model = "qwen3-align" }
@@ -282,6 +290,7 @@ Config file, first that applies:
 - The align table is needed when the speech provider returns no word times.
 - The align model id is sent as written and must match the server's id exactly. For the audio.cpp
   aligner behind llama-swap it is `qwen3-align`; an alias such as `align` is rejected.
+- `base_url` is used literally: no $VAR or ~ expansion. Only `api_key_env` names an environment variable.
 - A key is named by `api_key_env = "OPENAI_API_KEY"` (the variable's name, never the value).
 - With no config or no voice in video.toml, `explainer voice` exits 2. The placeholder takes that
   `init` writes still render; say that no real narration was produced.
@@ -369,7 +378,14 @@ mod tests {
             assert!(t.contains(w), "{w}");
         }
         let v = docs("voice").unwrap();
-        for w in ["qwen3-align", "XDG_CONFIG_HOME", "audiocpp-align"] {
+        for w in [
+            "qwen3-align",
+            "XDG_CONFIG_HOME",
+            "audiocpp-align",
+            "exported",
+            "EXPLAINER_CONFIG",
+            "no $VAR or ~ expansion",
+        ] {
             assert!(v.contains(w), "{w}");
         }
     }
@@ -384,6 +400,8 @@ mod tests {
             "docs voice",
             "docs timing",
             "schema timing",
+            "XDG_CONFIG_HOME",
+            "run `explainer voice`",
         ] {
             assert!(skill.contains(w), "{w}");
         }

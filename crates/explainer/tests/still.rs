@@ -127,3 +127,19 @@ fn unknown_scene_and_cue_exit_two_and_name_the_known_ones() {
     assert!(String::from_utf8_lossy(&o.stderr).contains(&cue), "{o:?}");
     assert!(!tmp.path().join("a.png").exists());
 }
+
+#[test]
+fn dir_defaults_to_the_current_directory() {
+    if !has_browser() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let o = bin()
+        .args(["still", "intro", "--at", "500ms"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(dir.join("out/intro-500ms.png").is_file());
+}

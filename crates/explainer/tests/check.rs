@@ -333,3 +333,25 @@ fn video_rich_scene_passes_check() {
     );
     assert!(findings(&out).is_empty());
 }
+
+#[test]
+fn unresolvable_mark_exits_2_and_says_to_run_voice() {
+    let o = check(&fixture("project-bad-mark"), false);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("explainer voice"));
+}
+
+#[test]
+fn leftover_take_with_no_scene_warns_without_failing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("p");
+    copy_dir(&fixture("check-clean"), &dir);
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    std::fs::write(dir.join("takes/ghost.words.json"), "[]").unwrap();
+    let o = check(&dir, false);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("ghost"),
+        "{o:?}"
+    );
+}
