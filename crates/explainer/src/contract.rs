@@ -3,7 +3,7 @@
 //! JSON schemas are derived from the same types the commands parse and print, so they cannot
 //! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
 
-use crate::{check, doctor, init, project, render, stage, still, verify, voice};
+use crate::{check, doctor, init, layout, project, render, stage, still, verify, voice};
 use schemars::{JsonSchema, schema_for};
 
 /// What a schema name produces.
@@ -38,6 +38,11 @@ const SCHEMAS: &[(&str, &str, Kind)] = &[
         "check",
         "JSON schema of `check --json` output",
         Kind::Json(json_of::<check::CheckOutput>),
+    ),
+    (
+        "layout",
+        "JSON schema of `layout --json` output",
+        Kind::Json(json_of::<layout::LayoutOutput>),
     ),
     (
         "voice",
@@ -296,6 +301,47 @@ Config file, first that applies:
   `init` writes still render; say that no real narration was produced.
 "#;
 
+const LAYOUT_DOC: &str = r#"`explainer layout [DIR] [--scene ID] [--min-area PX2]` measures what `check` cannot see: where
+things end up on the canvas. Run it after `check` and before `render`. It needs a browser.
+
+Each scene is drawn alone at its start, at every narration mark, at its midpoint and at its last
+frame. At each time it measures the boxes of every visible element, in the page and in open
+shadow roots, and reports:
+
+  text-text     two pieces of text overlap (an element and its own ancestor never count)
+  text-media    text overlaps an <img>, <canvas>, <video> or an svg shape (rect, circle, ellipse,
+                path, polygon, polyline, image, use). Text and shapes inside the same <svg> are
+                not compared. Only the element's box is measured, not what a canvas draws.
+  off-canvas    an element is partly or wholly outside the video size (the outermost one only)
+  clipped-text  text is cut off by its own or an ancestor's overflow: hidden or clip
+
+Text is measured by its own line boxes, so a wide block with a short line does not count as
+wide. Elements that are display: none, visibility: hidden or fully transparent at that time are
+skipped, so an element that has not faded in yet is not reported until it shows.
+
+Each finding has the scene, the times it was seen at (scene-local ms), CSS selectors (`>>>`
+crosses a shadow root), one rect {x,y,w,h} per selector and `overlap_area` in square pixels
+(for off-canvas the part outside, for clipped-text the part cut off). Text output is one line
+per finding:  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
+
+Reading and silencing findings:
+- Look at a still at the reported time first (`explainer still <scene> --at <ms>`). Fix real
+  overlaps by moving or resizing elements.
+- Intentional overlaps (a label on a picture, stacked layers) are marked with the attribute
+  data-overlap-ok on the element. It silences the element and everything inside it, for every
+  kind of finding.
+- Slivers are ignored below --min-area (default 100 square pixels, about a 10 by 10 box); raise
+  it to ignore more. For off-canvas it applies to the part outside the canvas.
+- Elements animating in (rise, fade, build) can overlap or sit off-canvas at time 0 or mid-way
+  through an animation; the finding's times say when. Mark intended ones with data-overlap-ok.
+  Transitions between scenes are not measured, only each scene alone.
+
+Exit codes: 0 clean, 1 findings, 2 the project cannot load or bad usage (unknown --scene), 3 no
+browser. With --json the document is `explainer schema layout`. The same project gives the same
+output on one machine, run after run; text widths depend on installed fonts, so other machines
+may differ slightly.
+"#;
+
 const TOPICS: &[(&str, &str)] = &[
     ("scene", "the scene contract: mount, seek, scene.animate"),
     (
@@ -310,6 +356,10 @@ const TOPICS: &[(&str, &str)] = &[
         "timing.toml: scenes, durations, [audio], transitions",
     ),
     ("voice", "the voice config: speech and align providers"),
+    (
+        "layout",
+        "`layout`: overlap, clipping and off-canvas findings, data-overlap-ok",
+    ),
 ];
 
 /// One line per docs topic.
@@ -330,6 +380,7 @@ pub fn docs(topic: &str) -> Option<String> {
         "preview" => PREVIEW_DOC.to_owned(),
         "timing" => TIMING_DOC.to_owned(),
         "voice" => VOICE_DOC.to_owned(),
+        "layout" => LAYOUT_DOC.to_owned(),
         _ => return None,
     })
 }
@@ -420,6 +471,18 @@ mod tests {
     fn timing_schema_rejects_unknown_keys() {
         let v: serde_json::Value = serde_json::from_str(&schema("timing").unwrap()).unwrap();
         assert_eq!(v["additionalProperties"], false);
+    }
+
+    #[test]
+    fn layout_doc_and_skill_name_the_opt_out_and_threshold() {
+        let t = docs("layout").unwrap();
+        let skill = include_str!("../../../skills/explainer/SKILL.md");
+        for w in ["data-overlap-ok", "--min-area", "100"] {
+            assert!(t.contains(w), "doc {w}");
+        }
+        for w in ["explainer layout", "data-overlap-ok", "--min-area"] {
+            assert!(skill.contains(w), "skill {w}");
+        }
     }
 
     #[test]

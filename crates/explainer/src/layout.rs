@@ -1,0 +1,247 @@
+//! Layout: measure each scene's boxes at sampled times and report overlaps.
+//!
+//! Callers see `plan`, `run`, `format_text`, `LayoutOutput`, `LayoutFinding` and `LayoutError`.
+//! The sample times, the in-page measurement (`layout.js`) and the merging of one finding seen
+//! at several times into one are hidden here.
+//!
+//! Each scene is opened alone on a `Stage`, seeked to every sample time and measured with DOM
+//! geometry only. Scenes are seek-only, so the same time always gives the same boxes.
+
+use crate::project::{Ms, Video};
+use crate::stage::{Stage, StageError};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Overlaps and clipping smaller than this many square pixels are not reported.
+pub const DEFAULT_MIN_AREA: f64 = 100.0;
+
+const PROBE_JS: &str = include_str!("layout.js");
+
+/// A box in canvas pixels, rounded to one decimal.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct LayoutRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// One problem: where it is, what is involved and how large it is.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
+pub struct LayoutFinding {
+    pub scene: String,
+    /// `text-text`, `text-media`, `off-canvas` or `clipped-text`.
+    pub kind: String,
+    /// Scene-local times at which it was seen, ascending.
+    pub times_ms: Vec<Ms>,
+    /// CSS paths of the elements involved (`>>>` crosses a shadow root); one per rect.
+    pub selectors: Vec<String>,
+    /// One box per selector, from the first time the finding was seen.
+    pub rects: Vec<LayoutRect>,
+    /// Square pixels: the overlap, the part outside the canvas, or the clipped text.
+    pub overlap_area: f64,
+}
+
+/// The `layout --json` document.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub struct LayoutOutput {
+    pub findings: Vec<LayoutFinding>,
+    /// Scenes measured.
+    pub scenes: usize,
+    /// Scene-and-time pairs measured.
+    pub sampled: usize,
+    pub min_area: f64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LayoutError {
+    #[error("{0}")]
+    Stage(#[from] StageError),
+    #[error("scene \"{scene}\" at {at_ms} ms: unreadable layout probe result: {message}")]
+    Probe {
+        scene: String,
+        at_ms: Ms,
+        message: String,
+    },
+}
+
+/// What the probe returns per finding at one time.
+#[derive(serde::Deserialize)]
+struct RawFinding {
+    kind: String,
+    selectors: Vec<String>,
+    rects: Vec<LayoutRect>,
+    overlap_area: f64,
+}
+
+struct SceneRun {
+    id: String,
+    dir: PathBuf,
+    times: Vec<Ms>,
+}
+
+/// A validated request: which scenes, at which times.
+pub struct Plan {
+    scenes: Vec<SceneRun>,
+    size: (u32, u32),
+    min_area: f64,
+}
+
+/// Start, every cue, the midpoint and the last frame of a scene lasting `duration_ms`, sorted and
+/// without repeats. Cues past the end are clamped to the last frame.
+pub fn sample_times(cues: &BTreeMap<String, Ms>, duration_ms: Ms, fps: u32) -> Vec<Ms> {
+    let last = duration_ms.saturating_sub((1000.0 / fps as f64).round() as Ms);
+    let mut times: Vec<Ms> = [0, duration_ms / 2, last]
+        .into_iter()
+        .chain(cues.values().map(|&c| c.min(last)))
+        .collect();
+    times.sort_unstable();
+    times.dedup();
+    times
+}
+
+/// Checks everything that needs no browser. Errors are usage errors.
+pub fn plan(video: &Video, dir: &Path, only: Option<&str>, min_area: f64) -> Result<Plan, String> {
+    if let Some(id) = only
+        && !video.scenes.iter().any(|s| s.id == id)
+    {
+        let known: Vec<&str> = video.scenes.iter().map(|s| s.id.as_str()).collect();
+        return Err(format!(
+            "unknown scene \"{id}\" (known: {})",
+            known.join(", ")
+        ));
+    }
+    if !(min_area >= 0.0 && min_area.is_finite()) {
+        return Err(format!(
+            "--min-area must be a number of square pixels, 0 or more (got {min_area})"
+        ));
+    }
+    let durations = crate::mix::scene_durations(dir, video).map_err(|e| e.to_string())?;
+    let mut scenes = Vec::new();
+    for (scene, &ms) in video.scenes.iter().zip(&durations.ms) {
+        if only.is_some_and(|id| id != scene.id) {
+            continue;
+        }
+        let scene_dir = dir.join("scenes").join(&scene.id);
+        if !scene_dir.join("index.html").is_file() {
+            return Err(format!(
+                "{} not found",
+                scene_dir.join("index.html").display()
+            ));
+        }
+        scenes.push(SceneRun {
+            id: scene.id.clone(),
+            dir: scene_dir,
+            times: sample_times(&scene.cues, ms, video.fps),
+        });
+    }
+    Ok(Plan {
+        scenes,
+        size: (video.size[0], video.size[1]),
+        min_area,
+    })
+}
+
+/// Measures every planned scene at every sample time.
+pub async fn run(plan: &Plan, browser: &Path) -> Result<LayoutOutput, LayoutError> {
+    let opts = serde_json::json!({
+        "minArea": plan.min_area,
+        "w": plan.size.0,
+        "h": plan.size.1,
+    });
+    let expr = format!("({})({opts})", PROBE_JS.trim());
+    let mut seen: Vec<(Ms, LayoutFinding)> = Vec::new();
+    let mut sampled = 0;
+    for scene in &plan.scenes {
+        let stage = Stage::launch(browser, &scene.dir, plan.size).await?;
+        let mut at_scene = Vec::new();
+        for &t in &scene.times {
+            let text = match stage.eval_string_at(t as f64, &expr).await {
+                Ok(text) => text,
+                Err(e) => {
+                    let _ = stage.close().await;
+                    return Err(e.into());
+                }
+            };
+            let raw: Vec<RawFinding> =
+                serde_json::from_str(&text).map_err(|e| LayoutError::Probe {
+                    scene: scene.id.clone(),
+                    at_ms: t,
+                    message: e.to_string(),
+                })?;
+            at_scene.push((t, raw));
+            sampled += 1;
+        }
+        let _ = stage.close().await;
+        seen.extend(merge(&scene.id, at_scene));
+    }
+    Ok(LayoutOutput {
+        findings: seen.into_iter().map(|(_, f)| f).collect(),
+        scenes: plan.scenes.len(),
+        sampled,
+        min_area: plan.min_area,
+    })
+}
+
+/// One scene's probe results, ascending in time, into findings: the same kind and selectors at
+/// several times become one finding listing those times, with the first sighting's boxes. The
+/// result is ordered by first time, then kind, then selectors.
+fn merge(scene: &str, at: Vec<(Ms, Vec<RawFinding>)>) -> Vec<(Ms, LayoutFinding)> {
+    let mut out: Vec<(Ms, LayoutFinding)> = Vec::new();
+    for (t, raws) in at {
+        for r in raws {
+            match out
+                .iter_mut()
+                .find(|(_, f)| f.kind == r.kind && f.selectors == r.selectors)
+            {
+                Some((_, f)) => f.times_ms.push(t),
+                None => out.push((
+                    t,
+                    LayoutFinding {
+                        scene: scene.to_string(),
+                        kind: r.kind,
+                        times_ms: vec![t],
+                        selectors: r.selectors,
+                        rects: r.rects,
+                        overlap_area: r.overlap_area,
+                    },
+                )),
+            }
+        }
+    }
+    out.sort_by(|(ta, a), (tb, b)| (ta, &a.kind, &a.selectors).cmp(&(tb, &b.kind, &b.selectors)));
+    out
+}
+
+/// One line per finding, or the `ok` line when there are none.
+pub fn format_text(out: &LayoutOutput) -> String {
+    if out.findings.is_empty() {
+        return format!(
+            "layout: ok - {} scenes, {} samples\n",
+            out.scenes, out.sampled
+        );
+    }
+    let mut text = String::new();
+    for f in &out.findings {
+        let times: Vec<String> = f.times_ms.iter().map(|t| t.to_string()).collect();
+        let parts: Vec<String> = f
+            .selectors
+            .iter()
+            .zip(&f.rects)
+            .map(|(s, r)| format!("{s} [{},{} {}x{}]", r.x, r.y, r.w, r.h))
+            .collect();
+        text.push_str(&format!(
+            "{}@{}ms  {}  {}  area={}\n",
+            f.scene,
+            times.join(","),
+            f.kind,
+            parts.join(" vs "),
+            f.overlap_area
+        ));
+    }
+    text
+}
+
+#[cfg(test)]
+#[path = "layout_tests.rs"]
+mod tests;

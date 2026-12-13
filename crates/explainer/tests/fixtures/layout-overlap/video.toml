@@ -1,0 +1,10 @@
+schema = 1
+title = "Layout fixture"
+size = [1280, 720]
+fps = 30
+
+[[scene]]
+id = "over"
+
+[[scene]]
+id = "clean"

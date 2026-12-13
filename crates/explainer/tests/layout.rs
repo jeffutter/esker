@@ -1,0 +1,200 @@
+//! Runs `explainer layout` on the layout-overlap fixture. Cases that need a browser are skipped
+//! with a message when EXPLAINER_BROWSER is not set.
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/layout-overlap")
+}
+
+fn layout(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_explainer"))
+        .arg("layout")
+        .arg(fixture())
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn has_browser() -> bool {
+    let ok = std::env::var_os("EXPLAINER_BROWSER").is_some_and(|v| !v.is_empty());
+    if !ok {
+        eprintln!("EXPLAINER_BROWSER missing: skipping layout browser test");
+    }
+    ok
+}
+
+fn findings(args: &[&str]) -> (Option<i32>, Vec<Value>) {
+    let mut a = vec!["--json"];
+    a.extend_from_slice(args);
+    let o = Command::new(env!("CARGO_BIN_EXE_explainer"))
+        .args(&a[..1])
+        .arg("layout")
+        .arg(fixture())
+        .args(&a[1..])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    (o.status.code(), v["findings"].as_array().unwrap().clone())
+}
+
+fn kinds_and_ids(f: &[Value]) -> Vec<String> {
+    f.iter()
+        .map(|f| {
+            let sels: Vec<&str> = f["selectors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().rsplit(">>> ").next().unwrap())
+                .collect();
+            format!("{} {}", f["kind"].as_str().unwrap(), sels.join(" | "))
+        })
+        .collect()
+}
+
+#[test]
+fn the_known_problems_are_found_and_the_rest_is_not() {
+    if !has_browser() {
+        return;
+    }
+    let (code, f) = findings(&[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        kinds_and_ids(&f),
+        [
+            "clipped-text div#clip",
+            "off-canvas div#edge",
+            "text-media p#cap | img#pic"
+        ]
+    );
+    let off = &f[1];
+    assert_eq!(off["scene"], "over");
+    assert_eq!(off["overlap_area"], 12000.0);
+    assert_eq!(off["times_ms"], serde_json::json!([0, 300, 600, 1167]));
+    assert_eq!(off["rects"][0]["x"], 1200.0);
+}
+
+#[test]
+fn a_clean_scene_exits_zero_with_the_ok_line() {
+    if !has_browser() {
+        return;
+    }
+    let o = layout(&["--scene", "clean"]);
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "layout: ok - 1 scenes, 3 samples\n"
+    );
+}
+
+#[test]
+fn the_opt_out_and_the_speck_are_not_reported_until_the_threshold_drops() {
+    if !has_browser() {
+        return;
+    }
+    let (_, f) = findings(&[]);
+    let text = kinds_and_ids(&f).join("\n");
+    assert!(
+        !text.contains("ok-cap") && !text.contains("img#dot"),
+        "{text}"
+    );
+    // The speck is a real overlap; only the default minimum area hides it. The opt-out stays hidden.
+    let (_, f) = findings(&["--min-area", "1"]);
+    let text = kinds_and_ids(&f).join("\n");
+    assert!(text.contains("p#dotlabel | img#dot"), "{text}");
+    assert!(
+        !text.contains("ok-cap") && !text.contains("ok-pic"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_larger_minimum_area_drops_findings() {
+    if !has_browser() {
+        return;
+    }
+    let (_, f) = findings(&["--min-area", "7000"]);
+    assert_eq!(
+        kinds_and_ids(&f),
+        ["clipped-text div#clip", "off-canvas div#edge"]
+    );
+}
+
+#[test]
+fn two_runs_give_byte_identical_output() {
+    if !has_browser() {
+        return;
+    }
+    for args in [&[][..], &["--json"][..]] {
+        let mut a = vec![];
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_explainer"));
+        cmd.args(args).arg("layout").arg(fixture());
+        a.push(cmd.output().unwrap());
+        a.push(cmd.output().unwrap());
+        assert_eq!(a[0].status.code(), Some(1));
+        assert!(!a[0].stdout.is_empty());
+        assert_eq!(a[0].stdout, a[1].stdout, "{args:?}");
+    }
+}
+
+#[test]
+fn text_output_names_scene_time_selectors_and_area() {
+    if !has_browser() {
+        return;
+    }
+    let o = layout(&[]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("over@0,300,600,1167ms  off-canvas  ")
+                && l.contains("div#edge [1200,500 200x100]")
+                && l.ends_with("area=12000")),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_unknown_scene_exits_two_and_names_the_known_ones() {
+    let o = layout(&["--scene", "nope"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("over") && err.contains("clean"), "{err}");
+}
+
+#[test]
+fn a_project_that_cannot_load_exits_two() {
+    let tmp = tempfile::tempdir().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_explainer"))
+        .arg("layout")
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+}
+
+#[test]
+fn no_browser_exits_three() {
+    let o = Command::new(env!("CARGO_BIN_EXE_explainer"))
+        .arg("layout")
+        .arg(fixture())
+        .env("EXPLAINER_BROWSER", "/nonexistent/browser")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+}
+
+#[test]
+fn schema_and_docs_topics_exist() {
+    let bin = env!("CARGO_BIN_EXE_explainer");
+    let schema = Command::new(bin)
+        .args(["schema", "layout"])
+        .output()
+        .unwrap();
+    assert_eq!(schema.status.code(), Some(0));
+    let v: Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert!(v["properties"]["findings"].is_object());
+    let docs = Command::new(bin).args(["docs", "layout"]).output().unwrap();
+    assert_eq!(docs.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&docs.stdout).contains("data-overlap-ok"));
+}

@@ -3,7 +3,8 @@
 //! Everything about the browser (flags, CDP, the local scene server, readiness
 //! polling and the frame wait before each capture) is hidden here. The scene page must define
 //! `window.__seek(ms)`, a pure function that puts the page in the state for
-//! that time. Callers see `Stage::launch`, `Stage::frame`, `Stage::frame_at` and `Stage::close`.
+//! that time. Callers see `Stage::launch`, `Stage::frame`, `Stage::frame_at`, `Stage::eval_string_at` and
+//! `Stage::close`.
 
 use base64::Engine;
 use chromiumoxide::browser::{Browser, BrowserConfig};
@@ -271,6 +272,30 @@ impl Stage {
     /// second, gave 0 of 750 on every run, and the frame wait is the cheaper of
     /// the two. [checked on the pilot scene; the reason is not understood]
     pub async fn frame_at(&self, ms: f64) -> Result<Vec<u8>, StageError> {
+        self.settle_at(ms).await?;
+        let r = self
+            .page
+            .execute(self.shot.clone())
+            .await
+            .map_err(browser_err)?;
+        let data: &[u8] = r.result.data.as_ref();
+        Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+    }
+
+    /// Seeks to `ms`, waits one animation frame, then evaluates `expr` and returns its string
+    /// value. Same seek and frame wait as `frame_at`, for measuring the page instead of drawing it.
+    pub async fn eval_string_at(&self, ms: f64, expr: &str) -> Result<String, StageError> {
+        self.settle_at(ms).await?;
+        self.page
+            .evaluate(expr)
+            .await
+            .map_err(browser_err)?
+            .into_value::<String>()
+            .map_err(browser_err)
+    }
+
+    /// Seeks to `ms` and waits for the page's next animation frame.
+    async fn settle_at(&self, ms: f64) -> Result<(), StageError> {
         self.page
             .evaluate(format!("__seek({ms})"))
             .await
@@ -279,13 +304,7 @@ impl Stage {
             .await
             .map_err(|_| StageError::FrameTimeout(FRAME_TIMEOUT))?
             .map_err(browser_err)?;
-        let r = self
-            .page
-            .execute(self.shot.clone())
-            .await
-            .map_err(browser_err)?;
-        let data: &[u8] = r.result.data.as_ref();
-        Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+        Ok(())
     }
 
     pub async fn close(mut self) -> Result<(), StageError> {

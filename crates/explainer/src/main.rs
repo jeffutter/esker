@@ -12,6 +12,7 @@ mod init_tests;
 mod install;
 #[cfg(test)]
 mod kit_tests;
+mod layout;
 mod mix;
 #[cfg(test)]
 mod mix_tests;
@@ -164,6 +165,18 @@ enum Command {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Measure each scene's boxes at sampled times; report overlaps, clipped text and off-canvas elements; exit 1 on findings.
+    Layout {
+        /// The project directory (holds video.toml).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Only this scene.
+        #[arg(long)]
+        scene: Option<String>,
+        /// Ignore overlaps and clipping smaller than this many square pixels.
+        #[arg(long, default_value_t = layout::DEFAULT_MIN_AREA)]
+        min_area: f64,
+    },
     /// Generate takes/<id>.wav and .words.json for missing or stale scenes.
     Voice {
         /// The project directory (holds video.toml).
@@ -178,12 +191,12 @@ enum Command {
     },
     /// Print a JSON schema (or TypeScript declarations) for a file or output format.
     Schema {
-        /// video, take, init, check, voice, doctor, render, verify, still, scene or kit. Omit to list them.
+        /// video, take, init, check, layout, voice, doctor, render, verify, still, scene or kit. Omit to list them.
         name: Option<String>,
     },
     /// Print authoring documentation. Omit the topic to list the topics.
     Docs {
-        /// scene, rules, kit, types or preview.
+        /// scene, rules, kit, types, preview, timing, voice or layout.
         topic: Option<String>,
     },
 }
@@ -506,6 +519,53 @@ fn still_command(
     }
 }
 
+fn layout_command(json: bool, dir: PathBuf, scene: Option<String>, min_area: f64) -> Exit {
+    let video = match project::Video::load(&dir) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("layout: {e}");
+            return Exit::Usage;
+        }
+    };
+    // Plan before the browser check so a bad scene or option is reported without one.
+    let plan = match layout::plan(&video, &dir, scene.as_deref(), min_area) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("layout: {e}");
+            return Exit::Usage;
+        }
+    };
+    let Some(browser) = doctor::browser_path() else {
+        eprintln!("layout: needs a browser; run `explainer doctor`");
+        return Exit::Environment;
+    };
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("layout: cannot start the async runtime: {e}");
+            return Exit::Environment;
+        }
+    };
+    match runtime.block_on(layout::run(&plan, &browser)) {
+        Err(e) => {
+            eprintln!("layout: {e}");
+            Exit::Environment
+        }
+        Ok(out) => {
+            if json {
+                println!("{}", serde_json::to_string(&out).unwrap());
+            } else {
+                print!("{}", layout::format_text(&out));
+            }
+            if out.findings.is_empty() {
+                Exit::Success
+            } else {
+                Exit::Findings
+            }
+        }
+    }
+}
+
 fn preview_command(json: bool, dir: PathBuf, port: u16, open: bool) -> Exit {
     if let Err(e) = project::Video::load(&dir) {
         eprintln!("preview: {e}");
@@ -676,6 +736,11 @@ fn main() -> ProcessExitCode {
             out,
         } => still_command(cli.json, dir, scene, at, out).into(),
         Command::Check { dir } => check_command(cli.json, dir).into(),
+        Command::Layout {
+            dir,
+            scene,
+            min_area,
+        } => layout_command(cli.json, dir, scene, min_area).into(),
         Command::Voice {
             dir,
             scene,

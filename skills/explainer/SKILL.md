@@ -18,7 +18,7 @@ guessing, because the rules change with the binary.
 
 ## Read first, before writing a scene
 
-1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `voice`.
+1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `voice`, `layout`.
 2. `explainer docs scene` is the scene contract. `explainer docs rules` lists every code `check`
    can report and what to use instead. `explainer docs kit` lists the effects (build, rise and others).
 3. `explainer schema video` is the shape of `video.toml`, `explainer schema timing` of `timing.toml`.
@@ -39,27 +39,35 @@ guessing, because the rules change with the binary.
    a code and `use:` the replacement), 2 the project cannot load, e.g. a `<mark>` word missing from
    `takes/<id>.words.json`: run `explainer voice` after changing any narration text or mark, then
    `check` again. Add `--json` for machine output. A leftover take with no scene warns on stderr.
-3. `explainer still <scene> --at <time> --dir <dir>` writes a PNG to `<dir>/out/<scene>-<ms>ms.png` (`--dir` defaults to `.`, so from inside the project omit it); open it and look at it. `--at`
+3. `explainer layout <dir>` after `check` and before `render`. It needs a browser. It draws each scene at
+   its start, every narration mark, its midpoint and its end, and lists text over text, text over
+   an image, canvas, video or svg shape, elements outside the canvas and text clipped by overflow
+   (`docs layout`). Exit 0 clean, 1 findings: each line has the scene, the times, the selectors,
+   their boxes and the area in square pixels. Look at a `still` at that time, then fix real
+   overlaps. Silence an intended one (a label on a picture, stacked layers) by putting
+   `data-overlap-ok` on the element; raise `--min-area` (default 100 square pixels) to ignore
+   slivers. Elements animating in can show up at time 0 or mid-animation; judge by the times.
+4. `explainer still <scene> --at <time> --dir <dir>` writes a PNG to `<dir>/out/<scene>-<ms>ms.png` (`--dir` defaults to `.`, so from inside the project omit it); open it and look at it. `--at`
    is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
-4. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
+5. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
    `video.toml`. `--dry-run` only reports missing or stale takes.
    - The config is found through `EXPLAINER_CONFIG` or `XDG_CONFIG_HOME`; both must be exported, not
      just set in the shell (`docs voice` has a sandbox example). `base_url` is literal, no `$VAR`.
    - With no voice configured it exits 2 with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.
-5. `explainer verify <dir>` renders sampled frames two ways and fails if they differ. It takes the
+6. `explainer verify <dir>` renders sampled frames two ways and fails if they differ. It takes the
    project directory; there is no timing file to write. Each scene lasts its take plus `tail_ms`
    (default 500; set it per scene in `video.toml` when an animation outlasts the speech), narration
    plays where its scene starts, and transitions are accounted for (`docs timing`). Music and effect
    sounds are `[[music]]` and `[[effect]]` entries in `video.toml`.
-6. `explainer render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
+7. `explainer render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
    directories). With placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
 ## Exit codes
 
-0 success. 1 findings (check, verify, voice --dry-run). 2 usage, bad input or a project that cannot load (read the message).
+0 success. 1 findings (check, layout, verify, voice --dry-run). 2 usage, bad input or a project that cannot load (read the message).
 3 environment (see `explainer doctor`).
 
 ## Rules that matter
@@ -67,4 +75,4 @@ guessing, because the rules change with the binary.
 - A frame must be a pure function of time. No timers, `Date.now`, `Math.random` (use
   `scene.random()`), autoplay, or requestAnimationFrame loops. `check` rejects them.
 - Start animations in `mount` with `scene.animate` or the kit, with `at` in milliseconds or a cue name.
-- Done means `check` exits 0, `verify` exits 0, and you looked at stills of every scene.
+- Done means `check` exits 0, `layout` exits 0 (or each remaining finding is marked `data-overlap-ok` on purpose), `verify` exits 0, and you looked at stills of every scene.
