@@ -5,6 +5,11 @@ export default {
   mount(root: ShadowRoot, scene: Scene) {
     root.innerHTML = `<video id="v" src="a.webm" muted preload="auto" width="320"></video>`;
     v = root.getElementById("v") as HTMLVideoElement;
+    // A pending requestVideoFrameCallback keeps Chromium presenting newly decoded video frames.
+    // Without one, a seek on Linux headless was sometimes screenshotted one frame late (20 runs:
+    // 5 failures without, 0 with). Keep one registered for the life of the scene.
+    const keepalive = () => (v as any).requestVideoFrameCallback?.(keepalive);
+    keepalive();
     await_ready = new Promise((r) => v.addEventListener("loadeddata", r, { once: true }));
   },
   seek(t: number, scene: Scene) {

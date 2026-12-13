@@ -21,6 +21,11 @@ export default {
         <svg viewBox="0 0 300 80"><g class="caption" id="cap"><rect x="2" y="2" width="296" height="76" rx="12" fill="#0f172acc" stroke="#f8fafc" stroke-width="3"/><text x="150" y="50" text-anchor="middle" font-size="28" font-family="sans-serif" fill="#f8fafc">Seek only</text></g></svg>
       </div>`;
     v = root.getElementById("v") as HTMLVideoElement;
+    // A pending requestVideoFrameCallback keeps Chromium presenting newly decoded video frames.
+    // Without one, a seek on Linux headless was sometimes screenshotted one frame late (20 runs:
+    // 5 failures without, 0 with). Keep one registered for the life of the scene.
+    const keepalive = () => (v as any).requestVideoFrameCallback?.(keepalive);
+    keepalive();
     ready = new Promise((r) => v.addEventListener("loadeddata", r, { once: true }));
     scene.animate(root.getElementById("bar")!, [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], { at: 0, duration: 4000 });
     scene.animate(root.getElementById("cap")!, [{ opacity: 0 }, { opacity: 1 }], { at: 500, duration: 800 });
