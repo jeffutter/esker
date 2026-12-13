@@ -124,5 +124,10 @@ fn sample_scenes_use_the_documented_parameter_name_and_no_stale_claims() {
         assert!(ts.contains("mount(root, scene)"), "{id}");
         assert!(!ts.contains("ctx"), "{id}");
         assert!(!ts.contains("do not work"), "{id}");
+        // Kit options take numbers: a string `at:` is only valid inside scene.animate.
+        assert!(
+            !ts.contains("kit effects accept") && !ts.contains("at: \"subtitle"),
+            "{id}: sample shows a string `at:` passed to a kit effect"
+        );
     }
 }
