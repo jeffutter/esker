@@ -9,12 +9,17 @@
 //! - `scenes/<id>/index.html`: `render` loads a page per scene, not a project. Whoever builds
 //!   page assembly deletes it from here.
 //!
-//! Nothing is left behind on failure: everything is written into a sibling directory and
-//! renamed into place once complete.
+//! The sample goes in through `belay_cli::write_tree`, which checks every path and everything
+//! on disk before the first write, never follows a symlink below the directory, and replaces
+//! each file atomically. `init` accepts an existing directory and refuses only to overwrite:
+//! if any file the sample would write already exists, it writes nothing. `write_tree` alone
+//! would replace such a file, so `run` checks for that first. A disk failure midway can leave
+//! some files written, because `write_tree` is atomic per file, not per tree.
 
 use std::path::{Path, PathBuf};
 
 use crate::project::{Script, Take, TakeWord};
+use belay_cli::{TreeError, TreeFile, write_tree};
 use belay_core::{Categorize, Category};
 
 /// One scene of the sample: its id, `scene.ts` and `narration.xml`.
@@ -49,8 +54,9 @@ pub struct InitOutput {
     pub files: Vec<PathBuf>,
 }
 
-/// An init failure: `Invalid` for a target that cannot hold the project, `Storage` for a failed
-/// write, `Failure` for a broken built-in template.
+/// An init failure: `Invalid` for a target that is not a directory, `Refused` for a file that
+/// would be overwritten or a path `write_tree` refuses, `Storage` for a failed write, `Failure`
+/// for a broken built-in template.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct InitError {
@@ -78,74 +84,45 @@ fn env(path: &Path, e: std::io::Error) -> InitError {
     }
 }
 
-fn write(root: &Path, rel: &str, text: &str, files: &mut Vec<PathBuf>) -> Result<(), InitError> {
-    let path = root.join(rel);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| env(parent, e))?;
+fn tree(e: TreeError) -> InitError {
+    InitError {
+        category: e.category(),
+        message: e.to_string(),
     }
-    std::fs::write(&path, text).map_err(|e| env(&path, e))?;
-    files.push(PathBuf::from(rel));
-    Ok(())
 }
 
-/// Writes the sample project into `dir`, which must be absent or empty. Returns the files
-/// written, relative to `dir`, sorted.
+/// Writes the sample project into `dir`, which may be absent or an existing directory, and
+/// refuses if any sample file already exists there. Returns the files written, relative to
+/// `dir`, sorted.
 pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
-    match std::fs::read_dir(dir) {
-        Ok(mut entries) => {
-            if entries.next().is_some() {
-                return Err(usage(format!("{} is not empty", dir.display())));
-            }
+    match std::fs::metadata(dir) {
+        Ok(m) if !m.is_dir() => {
+            return Err(usage(format!("{} is not a directory", dir.display())));
         }
+        Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(usage(format!("{} is not a directory", dir.display()))),
+        Err(e) => return Err(env(dir, e)),
     }
-    let abs = std::path::absolute(dir).map_err(|e| env(dir, e))?;
-    let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) else {
-        return Err(usage(format!("{} has no name to create", dir.display())));
-    };
-    std::fs::create_dir_all(parent).map_err(|e| env(parent, e))?;
-    let staging = parent.join(format!(
-        ".{}.init-{}",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    std::fs::create_dir(&staging).map_err(|e| env(&staging, e))?;
-    let result = build(&staging).and_then(|files| {
-        // An empty target directory is replaced by the finished one.
-        if abs.is_dir() {
-            std::fs::remove_dir(&abs).map_err(|e| env(&abs, e))?;
-        }
-        std::fs::rename(&staging, &abs).map_err(|e| env(&abs, e))?;
-        Ok(files)
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staging);
-    }
-    result
-}
 
-fn build(root: &Path) -> Result<Vec<PathBuf>, InitError> {
-    let mut files = Vec::new();
-    write(root, "video.toml", VIDEO_TOML, &mut files)?;
+    let mut sources: Vec<(String, String)> = vec![("video.toml".into(), VIDEO_TOML.into())];
     for (id, scene_ts, narration) in SCENES {
-        write(root, &format!("scenes/{id}/scene.ts"), scene_ts, &mut files)?;
-        write(
-            root,
-            &format!("scenes/{id}/narration.xml"),
-            narration,
-            &mut files,
-        )?;
-        write(
-            root,
-            &format!("scenes/{id}/index.html"),
-            INDEX_HTML,
-            &mut files,
-        )?;
+        sources.push((format!("scenes/{id}/scene.ts"), (*scene_ts).into()));
+        sources.push((format!("scenes/{id}/narration.xml"), (*narration).into()));
+        sources.push((format!("scenes/{id}/index.html"), INDEX_HTML.into()));
     }
 
-    // The spoken text comes from the files just written, so the takes follow the narration.
-    let script = Script::load(root).map_err(|e| InitError {
+    // The spoken text comes from the sources just assembled, so the takes follow the narration.
+    // `Script::load` reads a directory, so load them from a scratch copy.
+    let scratch = tempfile::tempdir().map_err(|e| env(&std::env::temp_dir(), e))?;
+    write_tree(
+        scratch.path(),
+        sources.iter().map(|(p, t)| TreeFile {
+            path: p,
+            bytes: t.as_bytes(),
+        }),
+    )
+    .map_err(tree)?;
+    let script = Script::load(scratch.path()).map_err(|e| InitError {
         category: Category::Failure,
         message: format!("init template is invalid: {e}"),
     })?;
@@ -169,13 +146,34 @@ fn build(root: &Path) -> Result<Vec<PathBuf>, InitError> {
             words,
         };
         let json = serde_json::to_string_pretty(&take).expect("a take serializes");
-        write(
-            root,
-            &format!("takes/{}.words.json", scene.id),
-            &(json + "\n"),
-            &mut files,
-        )?;
+        sources.push((format!("takes/{}.words.json", scene.id), json + "\n"));
     }
-    files.sort();
-    Ok(files)
+    sources.sort();
+
+    // `symlink_metadata`, so a dangling symlink counts as existing.
+    for (rel, _) in &sources {
+        let path = dir.join(rel);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {
+                return Err(InitError {
+                    category: Category::Refused,
+                    message: format!("refusing to overwrite {}", path.display()),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // A file where a directory should be: write_tree reports it precisely.
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {}
+            Err(e) => return Err(env(&path, e)),
+        }
+    }
+
+    write_tree(
+        dir,
+        sources.iter().map(|(p, t)| TreeFile {
+            path: p,
+            bytes: t.as_bytes(),
+        }),
+    )
+    .map_err(tree)?;
+    Ok(sources.into_iter().map(|(p, _)| PathBuf::from(p)).collect())
 }

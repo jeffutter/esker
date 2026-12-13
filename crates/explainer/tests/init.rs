@@ -83,7 +83,7 @@ fn init_json_lists_the_files_and_refuses_a_second_run() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["files"].as_array().unwrap().len(), 13);
     let again = bin().arg("init").arg(&dir).output().unwrap();
-    // A directory that already holds files is invalid input.
+    // The sample's files already exist, and init refuses to overwrite them.
     assert_eq!(again.status.code(), Some(4));
 }
 

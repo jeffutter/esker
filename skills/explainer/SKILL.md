@@ -107,7 +107,8 @@ Every failure prints one error line on stderr: `error: <message>` as text, or
 | 1 | `failure` | a check found problems (check, layout, verify, voice --dry-run, doctor with ffmpeg or the browser missing), or something failed while rendering (a crashed browser, a failed encode) |
 | 2 | `usage` | a bad flag or argument, an unknown cue or bad `--at`, no voice config or an unset API key variable |
 | 3 | `not_found` | an unknown scene id |
-| 4 | `invalid` | a project or timing file that cannot load, a scene that fails, a directory that is not empty (`init`) |
+| 4 | `invalid` | a project or timing file that cannot load, a scene that fails, a target that is not a directory (`init`) |
+| 4 | `refused` | a sample file that already exists, or a symlink in the way (`init`) |
 | 6 | `unavailable` | ffmpeg, the browser, the type checker or the voice provider is missing, cannot run or cannot be reached (see `explainer doctor`) |
 | 8 | `storage` | an output cannot be written |
 

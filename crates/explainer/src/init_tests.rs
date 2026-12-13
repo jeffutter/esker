@@ -80,21 +80,61 @@ fn the_project_derives_its_timing_without_a_timing_file() {
 }
 
 #[test]
-fn refuses_a_non_empty_directory_and_leaves_it_untouched() {
+fn a_directory_holding_an_unrelated_file_is_accepted_and_keeps_it() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("keep.txt"), "mine").unwrap();
-    let e = init::run(&dir).unwrap_err();
-    assert_eq!(e.category, Category::Invalid);
-    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
-    assert_eq!(left.len(), 1);
+    init::run(&dir).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("keep.txt")).unwrap(),
         "mine"
     );
-    // No staging directory is left beside it.
+    assert!(dir.join("video.toml").is_file());
+}
+
+#[test]
+fn refuses_to_overwrite_a_sample_file_and_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("video.toml"), "mine").unwrap();
+    let e = init::run(&dir).unwrap_err();
+    assert_eq!(e.category, Category::Refused);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("video.toml")).unwrap(),
+        "mine"
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    // No scratch directory is left beside it.
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_a_symlink_below_the_target_and_writes_through_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join("scenes")).unwrap();
+    let e = init::run(&dir).unwrap_err();
+    assert_eq!(e.category, Category::Refused);
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert!(!dir.join("video.toml").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_a_dangling_symlink_at_a_sample_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    std::fs::create_dir(&dir).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("nowhere"), dir.join("video.toml")).unwrap();
+    let e = init::run(&dir).unwrap_err();
+    assert_eq!(e.category, Category::Refused);
+    assert!(!tmp.path().join("nowhere").exists());
 }
 
 #[test]

@@ -87,7 +87,7 @@ impl Parsed for Root {
 
 #[derive(Subcommand, belay_core::Specs)]
 enum Command {
-    /// Write a minimal sample project into an empty or new directory.
+    /// Write a minimal sample project into a directory, refusing to overwrite any file.
     #[belay(writes)]
     Init {
         /// The directory to create.

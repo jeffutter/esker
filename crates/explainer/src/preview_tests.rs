@@ -17,6 +17,9 @@ fn server() -> Server {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
     init::run(&dir).unwrap();
+    // init writes many files; let the OS file-event backlog drain before the watcher starts, or
+    // late events from those writes count as an edit.
+    std::thread::sleep(Duration::from_millis(500));
     let (tx, rx) = mpsc::channel();
     let d = dir.clone();
     // The thread (and with it the server and watcher) lives until the test process exits.
