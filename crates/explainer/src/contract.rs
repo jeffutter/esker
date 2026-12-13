@@ -4,105 +4,119 @@
 //! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
 
 use crate::{check, doctor, init, layout, project, render, stage, still, verify, voice};
+use belay_cli::Contract;
 use schemars::{JsonSchema, schema_for};
-
-/// What a schema name produces.
-enum Kind {
-    Json(fn() -> String),
-    Text(&'static str),
-}
-
-fn json_of<T: JsonSchema>() -> String {
-    serde_json::to_string_pretty(&schema_for!(T)).expect("a schema serializes")
-}
 
 pub const SCENE_DTS: &str = include_str!("scene.d.ts");
 
-const SCHEMAS: &[(&str, &str, Kind)] = &[
-    (
-        "video",
-        "JSON schema of video.toml (parse the TOML to JSON first)",
-        Kind::Json(json_of::<project::RawVideo>),
-    ),
-    (
-        "take",
-        "JSON schema of takes/<id>.words.json",
-        Kind::Json(json_of::<project::Take>),
-    ),
-    (
-        "init",
-        "JSON schema of `init --json` output",
-        Kind::Json(json_of::<init::InitOutput>),
-    ),
-    (
-        "check",
-        "JSON schema of `check --json` output",
-        Kind::Json(json_of::<check::CheckOutput>),
-    ),
-    (
-        "layout",
-        "JSON schema of `layout --json` output",
-        Kind::Json(json_of::<layout::LayoutOutput>),
-    ),
-    (
-        "voice",
-        "JSON schema of `voice --json` output",
-        Kind::Json(json_of::<Vec<voice::SceneReport>>),
-    ),
-    (
-        "doctor",
-        "JSON schema of `doctor --json` output",
-        Kind::Json(json_of::<doctor::DoctorSchema>),
-    ),
-    (
-        "render",
-        "JSON schema of `render --json` output",
-        Kind::Json(json_of::<render::RenderOutput>),
-    ),
-    (
-        "verify",
-        "JSON schema of `verify --json` output",
-        Kind::Json(json_of::<verify::VerifyOutput>),
-    ),
-    (
-        "still",
-        "JSON schema of `still --json` output",
-        Kind::Json(json_of::<still::StillOutput>),
-    ),
-    (
-        "timing",
-        "JSON schema of timing.toml (parse the TOML to JSON first)",
-        Kind::Json(json_of::<render::RawTiming>),
-    ),
-    (
-        "scene",
-        "TypeScript declarations for scene.ts (save as scene.d.ts)",
-        Kind::Text(SCENE_DTS),
-    ),
-    (
-        "kit",
-        "TypeScript declarations for the effect kit (save as kit.d.ts)",
-        Kind::Text(stage::KIT_DTS),
-    ),
-];
-
-/// One line per schema name, for the no-argument listing and the unknown-name error.
-pub fn schema_index() -> String {
-    SCHEMAS
-        .iter()
-        .map(|(n, d, _)| format!("{n:<8} {d}\n"))
-        .collect()
+fn json_of<T: JsonSchema>() -> serde_json::Value {
+    serde_json::to_value(schema_for!(T)).expect("a schema serializes")
 }
 
-/// The schema or declarations named `name`, or `None` for an unknown name.
-pub fn schema(name: &str) -> Option<String> {
-    SCHEMAS
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .map(|(_, _, k)| match k {
-            Kind::Json(f) => f(),
-            Kind::Text(t) => (*t).to_owned(),
-        })
+/// Every schema and docs topic `explainer schema` and `explainer docs` serve.
+pub fn contract() -> Contract {
+    Contract::new()
+        .schema(
+            "video",
+            "JSON schema of video.toml (parse the TOML to JSON first)",
+            json_of::<project::RawVideo>(),
+        )
+        .schema(
+            "take",
+            "JSON schema of takes/<id>.words.json",
+            json_of::<project::Take>(),
+        )
+        .schema(
+            "init",
+            "JSON schema of `init --json` output",
+            json_of::<init::InitOutput>(),
+        )
+        .schema(
+            "check",
+            "JSON schema of `check --json` output",
+            json_of::<check::CheckOutput>(),
+        )
+        .schema(
+            "layout",
+            "JSON schema of `layout --json` output",
+            json_of::<layout::LayoutOutput>(),
+        )
+        .schema(
+            "voice",
+            "JSON schema of `voice --json` output",
+            json_of::<Vec<voice::SceneReport>>(),
+        )
+        .schema(
+            "doctor",
+            "JSON schema of `doctor --json` output",
+            json_of::<doctor::DoctorSchema>(),
+        )
+        .schema(
+            "render",
+            "JSON schema of `render --json` output",
+            json_of::<render::RenderOutput>(),
+        )
+        .schema(
+            "verify",
+            "JSON schema of `verify --json` output",
+            json_of::<verify::VerifyOutput>(),
+        )
+        .schema(
+            "still",
+            "JSON schema of `still --json` output",
+            json_of::<still::StillOutput>(),
+        )
+        .schema(
+            "timing",
+            "JSON schema of timing.toml (parse the TOML to JSON first)",
+            json_of::<render::RawTiming>(),
+        )
+        .schema_text(
+            "scene",
+            "TypeScript declarations for scene.ts (save as scene.d.ts)",
+            SCENE_DTS,
+        )
+        .schema_text(
+            "kit",
+            "TypeScript declarations for the effect kit (save as kit.d.ts)",
+            stage::KIT_DTS,
+        )
+        .doc(
+            "scene",
+            "the scene contract: mount, seek, scene.animate",
+            SCENE_DOC,
+        )
+        .doc(
+            "rules",
+            "the codes `check` reports, and what to use instead",
+            rules_doc(),
+        )
+        .doc(
+            "kit",
+            "the effect kit declarations (kit.d.ts)",
+            stage::KIT_DTS,
+        )
+        .doc("types", "how to type-check scenes with tsc", TYPES_DOC)
+        .doc(
+            "preview",
+            "the local preview server and its live reload",
+            PREVIEW_DOC,
+        )
+        .doc(
+            "timing",
+            "timing.toml: scenes, durations, [audio], transitions",
+            TIMING_DOC,
+        )
+        .doc(
+            "voice",
+            "the voice config: speech and align providers",
+            VOICE_DOC,
+        )
+        .doc(
+            "layout",
+            "`layout`: overlap, clipping and off-canvas findings, data-overlap-ok",
+            LAYOUT_DOC,
+        )
 }
 
 const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export:
@@ -350,63 +364,54 @@ output on one machine, run after run; text widths depend on installed fonts, so 
 may differ slightly.
 "#;
 
-const TOPICS: &[(&str, &str)] = &[
-    ("scene", "the scene contract: mount, seek, scene.animate"),
-    (
-        "rules",
-        "the codes `check` reports, and what to use instead",
-    ),
-    ("kit", "the effect kit declarations (kit.d.ts)"),
-    ("types", "how to type-check scenes with tsc"),
-    ("preview", "the local preview server and its live reload"),
-    (
-        "timing",
-        "timing.toml: scenes, durations, [audio], transitions",
-    ),
-    ("voice", "the voice config: speech and align providers"),
-    (
-        "layout",
-        "`layout`: overlap, clipping and off-canvas findings, data-overlap-ok",
-    ),
-];
-
-/// One line per docs topic.
-pub fn docs_index() -> String {
-    TOPICS
-        .iter()
-        .map(|(n, d)| format!("{n:<8} {d}\n"))
-        .collect()
-}
-
-/// The text of one docs topic, or `None` for an unknown topic.
-pub fn docs(topic: &str) -> Option<String> {
-    Some(match topic {
-        "scene" => SCENE_DOC.to_owned(),
-        "rules" => rules_doc(),
-        "kit" => stage::KIT_DTS.to_owned(),
-        "types" => TYPES_DOC.to_owned(),
-        "preview" => PREVIEW_DOC.to_owned(),
-        "timing" => TIMING_DOC.to_owned(),
-        "voice" => VOICE_DOC.to_owned(),
-        "layout" => LAYOUT_DOC.to_owned(),
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn body(reply: belay_cli::ContractReply) -> String {
+        match reply {
+            belay_cli::ContractReply::Body(t) => t,
+            other => panic!("expected a body, got {other:?}"),
+        }
+    }
+
+    fn schema(name: &str) -> Option<String> {
+        contract().schema_reply(Some(name)).ok().map(body)
+    }
+
+    fn docs(topic: &str) -> Option<String> {
+        contract().docs_reply(Some(topic)).ok().map(body)
+    }
+
     #[test]
     fn every_schema_name_resolves_and_json_ones_parse() {
-        for (name, _, kind) in SCHEMAS {
-            let text = schema(name).expect(name);
-            if matches!(kind, Kind::Json(_)) {
-                let v: serde_json::Value = serde_json::from_str(&text).expect(name);
-                assert!(v.is_object(), "{name}");
+        let c = contract();
+        let belay_cli::ContractReply::Index(entries) = c.schema_reply(None).unwrap() else {
+            panic!("no name lists the index");
+        };
+        assert_eq!(entries.len(), 13);
+        for e in entries {
+            let text = schema(&e.name).expect(&e.name);
+            if e.name != "scene" && e.name != "kit" {
+                let v: serde_json::Value = serde_json::from_str(&text).expect(&e.name);
+                assert!(v.is_object(), "{}", e.name);
             }
         }
         assert!(schema("nope").is_none());
+    }
+
+    #[test]
+    fn declaration_schemas_are_the_dts_text_unchanged() {
+        use belay_core::Render;
+        for (name, dts) in [("scene", SCENE_DTS), ("kit", stage::KIT_DTS)] {
+            let reply = contract().schema_reply(Some(name)).unwrap();
+            let mut want = dts.to_owned();
+            if !want.ends_with('\n') {
+                want.push('\n');
+            }
+            // `raw` is what `finish` writes under both --text and --json.
+            assert_eq!(reply.raw(), Some(want.as_bytes()), "{name}");
+        }
     }
 
     #[test]
@@ -513,8 +518,12 @@ mod tests {
 
     #[test]
     fn every_topic_resolves() {
-        for (t, _) in TOPICS {
-            assert!(docs(t).is_some(), "{t}");
+        let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
+            panic!("no topic lists the index");
+        };
+        assert_eq!(entries.len(), 8);
+        for e in entries {
+            assert!(docs(&e.name).is_some(), "{}", e.name);
         }
         assert!(docs("nope").is_none());
     }

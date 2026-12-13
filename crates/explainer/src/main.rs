@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use belay_cli::{Cli, CliError, Parsed, args_from_process, env_from_process, run_async};
-use belay_core::{Categorize, Category, RawText, Reply, ToolInfo, Warning};
+use belay_core::{Categorize, Category, RawText, ToolInfo, Warning};
 use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use thiserror::Error;
@@ -253,8 +253,8 @@ enum MainError {
     #[error("type check failed")]
     Typecheck(#[source] Message),
     /// `schema` or `docs` was given a name that does not exist.
-    #[error("unknown name {name:?}; valid names:\n{index}")]
-    UnknownName { name: String, index: String },
+    #[error(transparent)]
+    Contract(#[from] belay_cli::ContractError),
     /// The runtime of `preview` could not start.
     #[error("cannot start the async runtime")]
     Runtime(#[source] io::Error),
@@ -279,7 +279,7 @@ impl Categorize for MainError {
             Self::Cli(e) => e.category(),
             Self::Paths(e) => e.category(),
             Self::Missing(_) | Self::Install(_) | Self::Typecheck(_) => Category::Unavailable,
-            Self::UnknownName { .. } => Category::Usage,
+            Self::Contract(e) => e.category(),
             Self::Runtime(_) => Category::Storage,
         }
     }
@@ -660,46 +660,6 @@ fn doctor_command(cli: &Cli, install: bool) -> Result<doctor::DoctorReport, Main
     ))
 }
 
-#[derive(Serialize)]
-struct DocsOutput {
-    topic: String,
-    text: String,
-}
-
-/// Prints the index when `name` is `None`; an unknown name is a usage error. Schemas are JSON
-/// or declaration text already, so they print the same in both formats; docs are wrapped for
-/// `--json`.
-fn contract_command(
-    docs: bool,
-    name: Option<String>,
-    lookup: fn(&str) -> Option<String>,
-    index: fn() -> String,
-) -> Result<Reply, MainError> {
-    let Some(name) = name else {
-        return Ok(Reply::new(RawText::done(index())));
-    };
-    let Some(mut text) = lookup(&name) else {
-        return Err(MainError::UnknownName {
-            name,
-            index: index(),
-        });
-    };
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    if docs {
-        Ok(Reply::new(Output::done(
-            DocsOutput {
-                topic: name,
-                text: text.clone(),
-            },
-            text,
-        )))
-    } else {
-        Ok(Reply::new(RawText::done(text)))
-    }
-}
-
 fn main() -> ExitCode {
     let (cli, root) = match Cli::parse::<Root>(&TOOL, args_from_process(), env_from_process()) {
         Ok(parsed) => parsed,
@@ -763,17 +723,15 @@ fn main() -> ExitCode {
             let result = voice_command(&cli, dir, scene, dry_run);
             cli.finish(result)
         }
-        Command::Schema { name } => cli.finish(contract_command(
-            false,
-            name,
-            contract::schema,
-            contract::schema_index,
-        )),
-        Command::Docs { topic } => cli.finish(contract_command(
-            true,
-            topic,
-            contract::docs,
-            contract::docs_index,
-        )),
+        Command::Schema { name } => cli.finish(
+            contract::contract()
+                .schema_reply(name.as_deref())
+                .map_err(MainError::from),
+        ),
+        Command::Docs { topic } => cli.finish(
+            contract::contract()
+                .docs_reply(topic.as_deref())
+                .map_err(MainError::from),
+        ),
     }
 }

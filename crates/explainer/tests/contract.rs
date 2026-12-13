@@ -138,13 +138,23 @@ fn no_name_lists_names_and_unknown_name_is_a_usage_error() {
 }
 
 #[test]
-fn docs_topics_print_and_json_wraps_them() {
+fn docs_topics_print_and_json_prints_them_unchanged() {
     assert!(stdout(&["docs"]).contains("scene"));
     let rules = stdout(&["docs", "rules"]);
     assert!(rules.contains("EX-RAF"));
-    let v: Value = serde_json::from_str(&stdout(&["--json", "docs", "scene"])).unwrap();
-    assert_eq!(v["topic"], "scene");
-    assert!(v["text"].as_str().unwrap().contains("mount(root, scene)"));
+    assert_eq!(
+        stdout(&["--json", "docs", "scene"]),
+        stdout(&["docs", "scene"])
+    );
+    assert!(stdout(&["--json", "docs", "rules"]).starts_with("`explainer check` reports"));
+    let index: Value = serde_json::from_str(&stdout(&["--json", "docs"])).unwrap();
+    assert!(
+        index
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "scene")
+    );
     assert!(stdout(&["docs", "types"]).contains("/__kit.js"));
     assert!(stdout(&["docs", "kit"]).contains("export function fade"));
 }
@@ -246,4 +256,16 @@ fn docs_index_lists_voice_and_timing() {
     );
     assert!(stdout(&["docs", "voice"]).contains("qwen3-align"));
     assert!(stdout(&["docs", "timing"]).contains("[[audio.narration]]"));
+}
+
+#[test]
+fn declaration_schemas_print_unchanged_in_both_formats() {
+    for (name, dts) in [
+        ("scene", include_str!("../src/scene.d.ts")),
+        ("kit", include_str!("../src/kit.d.ts")),
+    ] {
+        let text = stdout(&["schema", name]);
+        assert_eq!(text, stdout(&["--json", "schema", name]), "{name}");
+        assert_eq!(text.trim_end(), dts.trim_end(), "{name}");
+    }
 }
