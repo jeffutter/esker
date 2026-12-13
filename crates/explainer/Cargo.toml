@@ -35,6 +35,7 @@ similar = "2"
 sha2 = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "multipart", "json", "rustls"] }
 schemars = "1.2.3"
+png = "0.18"
 
 [dev-dependencies]
 jsonschema = "0.65.0"

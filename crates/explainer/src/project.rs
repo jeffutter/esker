@@ -73,10 +73,15 @@ pub struct Effect {
     pub at_ms: Ms,
 }
 
+/// Length of a transition when the scene does not say.
+pub const DEFAULT_TRANSITION_MS: u64 = 700;
+
 #[derive(Debug)]
 pub struct Scene {
     pub id: String,
     pub transition: Option<String>,
+    /// Overlap with the previous scene; `DEFAULT_TRANSITION_MS` when absent.
+    pub transition_ms: Option<Ms>,
     /// Spoken words in order, as captioned, with the aligner's times where it found them.
     pub words: Vec<Word>,
     /// Silences from `<break>`: `before_word` is the index of the word that follows.
@@ -213,6 +218,7 @@ pub(crate) struct RawScene {
     #[schemars(with = "String")]
     id: Spanned<String>,
     transition: Option<String>,
+    transition_ms: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -371,7 +377,26 @@ impl Video {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
             let mut scene = load_scene(dir, id, &toml_path, line)?;
+            if let Some(name) = &rs.transition {
+                let line = line_at(&src, rs.id.span().start);
+                if !matches!(name.as_str(), "wipe" | "crossfade") {
+                    return Err(err(
+                        &toml_path,
+                        line,
+                        format!(
+                            "scene {id}: unknown transition {name:?} (expected \"wipe\" or \"crossfade\")"
+                        ),
+                    ));
+                }
+            } else if rs.transition_ms.is_some() {
+                return Err(err(
+                    &toml_path,
+                    line,
+                    format!("scene {id}: transition_ms without a transition"),
+                ));
+            }
             scene.transition = rs.transition.clone();
+            scene.transition_ms = rs.transition_ms;
             scenes.push(scene);
         }
 
@@ -522,6 +547,7 @@ fn load_scene(
     Ok(Scene {
         id: id.to_string(),
         transition: None,
+        transition_ms: None,
         words,
         breaks: narration.breaks,
         cues,

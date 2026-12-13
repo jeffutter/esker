@@ -21,6 +21,9 @@ mod render_tests;
 mod runtime_tests;
 mod stage;
 mod strip;
+mod transition;
+#[cfg(test)]
+mod transition_tests;
 mod typecheck;
 mod verify;
 #[cfg(test)]

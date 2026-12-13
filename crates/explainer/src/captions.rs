@@ -5,7 +5,7 @@
 //! wrapping is inserted; the player or libass wraps. Times are the aligner's word times plus the
 //! scene start.
 
-use crate::mix::{frame_rounded_ms, scene_starts};
+use crate::mix::{frame_rounded_ms, overlaps_ms, scene_starts};
 use crate::project::{Ms, Video, take_audio_path};
 use crate::voice::wav_info;
 use std::path::Path;
@@ -148,7 +148,7 @@ pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, String> {
         let (_, _, ms) = wav_info(&take_audio_path(dir, &scene.id))?;
         scene_ms.push(frame_rounded_ms(ms, video.fps));
     }
-    let cues = cues(&video, &scene_starts(&scene_ms));
+    let cues = cues(&video, &scene_starts(&scene_ms, &overlaps_ms(&video)));
     let text = match format {
         Format::Srt => to_srt(&cues),
         Format::Vtt => to_vtt(&cues),

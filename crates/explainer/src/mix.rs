@@ -79,18 +79,44 @@ impl std::fmt::Display for MixError {
     }
 }
 
-/// Scene start times: cumulative sum of the scene durations. The one place scene starts are
-/// computed, so a transition overlap (EXP-5.3) is subtracted here and nowhere else.
-pub fn scene_starts(scene_ms: &[Ms]) -> Vec<Ms> {
+/// Scene start times: each scene starts when the previous one ends, minus the overlap of the
+/// transition into it. `overlap_ms[i]` is that overlap for scene `i` (0 for a cut, and always 0
+/// for scene 0). The one place scene starts are computed.
+pub fn scene_starts(scene_ms: &[Ms], overlap_ms: &[Ms]) -> Vec<Ms> {
     let mut at = 0;
-    scene_ms
+    let mut out = Vec::with_capacity(scene_ms.len());
+    for (i, d) in scene_ms.iter().enumerate() {
+        let start = at - overlap_ms.get(i).copied().unwrap_or(0).min(at);
+        out.push(start);
+        at = start + d;
+    }
+    out
+}
+
+/// The overlap into each scene, in ms, frame-rounded the way `render` rounds it.
+pub fn overlaps_ms(video: &Video) -> Vec<Ms> {
+    video
+        .scenes
         .iter()
-        .map(|d| {
-            let s = at;
-            at += d;
-            s
+        .enumerate()
+        .map(|(i, s)| match s.transition {
+            // Scene 0 has nothing to overlap, so its transition is a no-op.
+            Some(_) if i > 0 => frame_rounded_ms(
+                s.transition_ms
+                    .unwrap_or(crate::project::DEFAULT_TRANSITION_MS),
+                video.fps,
+            ),
+            _ => 0,
         })
         .collect()
+}
+
+/// Length of the whole video: the scenes end to end, less every transition overlap.
+fn total_ms(scene_ms: &[Ms], overlap_ms: &[Ms]) -> Ms {
+    scene_starts(scene_ms, overlap_ms)
+        .last()
+        .zip(scene_ms.last())
+        .map_or(0, |(s, d)| s + d)
 }
 
 /// `duration_ms` rounded to a whole number of frames at `fps`, in ms, so audio and video
@@ -118,7 +144,8 @@ impl AudioPlan {
                 video.scenes.len()
             )));
         }
-        let starts = scene_starts(scene_ms);
+        let overlaps = overlaps_ms(video);
+        let starts = scene_starts(scene_ms, &overlaps);
         let mut narration = Vec::new();
         for (scene, start_ms) in video.scenes.iter().zip(&starts) {
             narration.push(Narration {
@@ -148,7 +175,7 @@ impl AudioPlan {
             });
         }
         Ok(AudioPlan {
-            total_ms: scene_ms.iter().sum(),
+            total_ms: total_ms(scene_ms, &overlaps),
             narration,
             music,
             effects,

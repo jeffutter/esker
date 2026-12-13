@@ -19,6 +19,7 @@ fn scene(id: &str) -> Scene {
     Scene {
         id: id.into(),
         transition: None,
+        transition_ms: None,
         words: vec![],
         breaks: vec![],
         cues: BTreeMap::new(),
@@ -49,8 +50,20 @@ fn video(effects: Vec<crate::project::Effect>) -> Video {
 
 #[test]
 fn scene_starts_are_cumulative() {
-    assert_eq!(scene_starts(&[2000, 1500, 500]), [0, 2000, 3500]);
-    assert!(scene_starts(&[]).is_empty());
+    assert_eq!(
+        scene_starts(&[2000, 1500, 500], &[0, 0, 0]),
+        [0, 2000, 3500]
+    );
+    assert!(scene_starts(&[], &[]).is_empty());
+}
+
+#[test]
+fn scene_starts_subtract_the_transition_overlap() {
+    // Scene 1 starts 700 ms before scene 0 ends; scene 2 is a cut.
+    assert_eq!(
+        scene_starts(&[2000, 1500, 500], &[0, 700, 0]),
+        [0, 1300, 2800]
+    );
 }
 
 #[test]

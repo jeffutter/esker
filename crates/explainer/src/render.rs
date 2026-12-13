@@ -35,10 +35,26 @@
 //!
 //! Scenes play back to back and each seeks from t = 0. A scene's frame count
 //! is `round(duration_ms * fps / 1000)`.
+//!
+//! A scene may name the transition into it (not allowed on the first scene):
+//!
+//! ```toml
+//! [[scene]]
+//! dir = "next"
+//! duration_ms = 4000
+//! transition = "wipe"          # or "crossfade"
+//! transition_ms = 700          # default; rounded to whole frames
+//! ```
+//!
+//! The overlap is `round(transition_ms * fps / 1000)` frames. It is the last frames of the
+//! previous scene and the first of this one, played together, so the video is that many frames
+//! shorter per transition. See `transition.rs` for the composite.
 
 use crate::Exit;
 use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
+use crate::project::DEFAULT_TRANSITION_MS;
 use crate::stage::{Stage, StageError};
+use crate::transition::{self, Kind};
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -136,12 +152,18 @@ struct RawBed {
 struct RawScene {
     dir: PathBuf,
     duration_ms: u64,
+    transition: Option<String>,
+    transition_ms: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct SceneTiming {
     pub dir: PathBuf,
     pub frames: u32,
+    /// The transition into this scene; `None` for a cut.
+    pub transition: Option<Kind>,
+    /// Frames shared with the end of the previous scene; 0 for a cut.
+    pub overlap_frames: u32,
 }
 
 #[derive(Debug, PartialEq)]
@@ -192,15 +214,57 @@ impl Timing {
             if !dir.join("index.html").is_file() {
                 return Err(format!("scene {n}: {} has no index.html", dir.display()));
             }
+            let (transition, overlap_frames) = match &s.transition {
+                None => {
+                    if s.transition_ms.is_some() {
+                        return Err(format!("scene {n}: transition_ms without a transition"));
+                    }
+                    (None, 0)
+                }
+                Some(name) => {
+                    let kind = Kind::parse(name).ok_or_else(|| {
+                        format!(
+                            "scene {n}: unknown transition {name:?} (expected \"wipe\" or \"crossfade\")"
+                        )
+                    })?;
+                    if n == 0 {
+                        return Err(
+                            "scene 0: the first scene has nothing to transition from".into()
+                        );
+                    }
+                    let ms = s.transition_ms.unwrap_or(DEFAULT_TRANSITION_MS);
+                    let overlap = (ms as f64 * raw.fps as f64 / 1000.0).round();
+                    if overlap < 1.0 {
+                        return Err(format!(
+                            "scene {n}: transition_ms {ms} gives {overlap} frames at {} fps",
+                            raw.fps
+                        ));
+                    }
+                    (Some(kind), overlap as u32)
+                }
+            };
             scenes.push(SceneTiming {
                 dir,
                 frames: frames as u32,
+                transition,
+                overlap_frames,
             });
+        }
+        // A scene holds its own incoming overlap and its outgoing one, which must not collide.
+        for n in 0..scenes.len() {
+            let next = scenes.get(n + 1).map_or(0, |s| s.overlap_frames);
+            let need = scenes[n].overlap_frames + next;
+            if need > scenes[n].frames {
+                return Err(format!(
+                    "scene {n}: transitions in and out take {need} frames but the scene has {}",
+                    scenes[n].frames
+                ));
+            }
         }
         let audio = match raw.audio {
             None => None,
             Some(a) => {
-                let frames: u64 = scenes.iter().map(|s| s.frames as u64).sum();
+                let frames = total_frames(&scenes) as u64;
                 let total_ms = (frames as f64 * 1000.0 / raw.fps as f64).round() as u64;
                 let at = |p: &PathBuf| mix::existing(base.join(p)).map_err(|e| e.to_string());
                 let mut plan = AudioPlan {
@@ -240,21 +304,36 @@ impl Timing {
     }
 
     pub fn total_frames(&self) -> usize {
-        self.scenes.iter().map(|s| s.frames as usize).sum()
+        total_frames(&self.scenes)
     }
 
-    /// (scene index, frame index within the scene) for every frame, in output order.
+    /// (scene index, frame index within the scene) for every output frame, in order. A frame
+    /// inside a transition is listed under the incoming scene.
     #[cfg(test)]
     pub fn plan_frames(&self) -> Vec<(usize, u32)> {
-        self.scenes
-            .iter()
-            .enumerate()
-            .flat_map(|(s, sc)| (0..sc.frames).map(move |i| (s, i)))
-            .collect()
+        let mut out = Vec::new();
+        for s in 0..self.scenes.len() {
+            out.extend((0..scene_output_frames(&self.scenes, s)).map(|i| (s, i)));
+        }
+        out
     }
 }
 
-/// A run of consecutive frames inside one scene.
+/// Frames of scene `s` that appear in the output: all of them except the tail that the next
+/// scene's transition overlaps (those are shown inside that transition's composite).
+fn scene_output_frames(scenes: &[SceneTiming], s: usize) -> u32 {
+    scenes[s].frames - scenes.get(s + 1).map_or(0, |n| n.overlap_frames)
+}
+
+fn total_frames(scenes: &[SceneTiming]) -> usize {
+    (0..scenes.len())
+        .map(|s| scene_output_frames(scenes, s) as usize)
+        .sum()
+}
+
+/// A run of consecutive output frames inside one scene. Frames with `local` below the scene's
+/// `overlap_frames` are transition composites (the outgoing scene is the previous one); chunks
+/// never straddle that boundary, so a chunk is wholly transition or wholly plain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chunk {
     /// Global index of the first frame.
@@ -265,15 +344,22 @@ pub struct Chunk {
     pub len: u32,
 }
 
-/// Split the timeline into chunks of at most `size` frames that never cross a scene.
+/// Split the timeline into chunks of at most `size` frames that never cross a scene or the
+/// edge of a transition.
 pub fn chunks(timing: &Timing, size: u32) -> Vec<Chunk> {
     let size = size.max(1);
     let mut out = Vec::new();
     let mut start = 0usize;
     for (scene, sc) in timing.scenes.iter().enumerate() {
+        let shown = scene_output_frames(&timing.scenes, scene);
         let mut local = 0;
-        while local < sc.frames {
-            let len = size.min(sc.frames - local);
+        while local < shown {
+            let limit = if local < sc.overlap_frames {
+                sc.overlap_frames
+            } else {
+                shown
+            };
+            let len = size.min(limit - local);
             out.push(Chunk {
                 start: start + local as usize,
                 scene,
@@ -282,7 +368,7 @@ pub fn chunks(timing: &Timing, size: u32) -> Vec<Chunk> {
             });
             local += len;
         }
-        start += sc.frames as usize;
+        start += shown as usize;
     }
     out
 }
@@ -409,16 +495,46 @@ async fn worker(
             current = Some((chunk.scene, stage));
         }
         let stage = &current.as_ref().expect("stage launched").1;
+        // A transition chunk also needs the outgoing scene, which is not the one kept open.
+        let outgoing = match (scene.transition, chunk.local < scene.overlap_frames) {
+            (Some(kind), true) => {
+                let prev = chunk.scene - 1;
+                let dir = &timing.scenes[prev].dir;
+                let stage = Stage::launch(&browser, dir, timing.size)
+                    .await
+                    .map_err(|e| stage_err(prev, dir, None, e))?;
+                Some((kind, prev, stage))
+            }
+            _ => None,
+        };
         for k in 0..chunk.len {
             let local = chunk.local + k;
-            let png = stage
+            let mut png = stage
                 .frame(local, timing.fps)
                 .await
                 .map_err(|e| stage_err(chunk.scene, &scene.dir, Some(local), e))?;
+            if let Some((kind, prev, other)) = &outgoing {
+                let prev_scene = &timing.scenes[*prev];
+                let at = prev_scene.frames - scene.overlap_frames + local;
+                let under = other
+                    .frame(at, timing.fps)
+                    .await
+                    .map_err(|e| stage_err(*prev, &prev_scene.dir, Some(at), e))?;
+                png = transition::composite(*kind, &under, &png, local, scene.overlap_frames)
+                    .map_err(|e| {
+                        env_err(format!(
+                            "scene {} frame {local}: transition composite failed: {e}",
+                            chunk.scene
+                        ))
+                    })?;
+            }
             if tx.send((chunk.start + k as usize, png)).await.is_err() {
                 // The writer is gone; it reports why.
                 return Ok(());
             }
+        }
+        if let Some((_, _, other)) = outgoing {
+            let _ = other.close().await;
         }
     }
     if let Some((_, stage)) = current {

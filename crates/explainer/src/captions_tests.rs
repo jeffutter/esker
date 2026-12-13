@@ -19,6 +19,7 @@ fn scene(id: &str, words: Vec<Word>, breaks: Vec<Break>) -> Scene {
     Scene {
         id: id.into(),
         transition: None,
+        transition_ms: None,
         words,
         breaks,
         cues: BTreeMap::new(),
@@ -95,7 +96,7 @@ fn a_later_scene_is_offset_by_its_start() {
         scene("a", vec![word("One.", Some(0), Some(500))], vec![]),
         scene("b", vec![word("Two.", Some(100), Some(600))], vec![]),
     ]);
-    let c = cues(&v, &scene_starts(&[4500, 2000]));
+    let c = cues(&v, &scene_starts(&[4500, 2000], &[0, 0]));
     assert_eq!(c, vec![cue(0, 500, "One."), cue(4600, 5100, "Two.")]);
 }
 
@@ -165,7 +166,7 @@ fn cues_never_overlap() {
         scene("a", vec![word("one", Some(0), Some(3000))], vec![]),
         scene("b", vec![word("two", Some(0), Some(500))], vec![]),
     ]);
-    let c = cues(&v, &scene_starts(&[2000, 2000]));
+    let c = cues(&v, &scene_starts(&[2000, 2000], &[0, 0]));
     assert_eq!(c, vec![cue(0, 2000, "one"), cue(2000, 2500, "two")]);
 }
 

@@ -466,3 +466,136 @@ fn filter_paths_escape_the_characters_ffmpeg_filters_treat_specially() {
         r"/a b/it\'s\:c\\d.srt"
     );
 }
+
+// ---- transitions ----
+
+fn transition_fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render-transition")
+}
+
+#[test]
+fn transition_overlap_shortens_the_video_and_chunks_respect_its_edges() {
+    let t = Timing::load(&transition_fixtures().join("wipe.toml")).unwrap();
+    assert_eq!(t.scenes[1].overlap_frames, 10);
+    assert_eq!(t.total_frames(), 30);
+    let plan = t.plan_frames();
+    // Scene 0 shows its first 10 frames; the next 10 outputs are scene 1's overlap frames.
+    assert_eq!(plan[9], (0, 9));
+    assert_eq!(plan[10], (1, 0));
+    assert_eq!(plan[29], (1, 19));
+    let cs = chunks(&t, 4);
+    let mut covered: Vec<usize> = cs
+        .iter()
+        .flat_map(|c| c.start..c.start + c.len as usize)
+        .collect();
+    covered.sort();
+    assert_eq!(covered, (0..30).collect::<Vec<_>>());
+    for c in cs.iter().filter(|c| c.scene == 1) {
+        // No chunk mixes transition frames (local < 10) with plain ones.
+        assert!((c.local < 10) == (c.local + c.len <= 10), "{c:?}");
+    }
+    // A cut keeps every frame.
+    let cut = Timing::load(&transition_fixtures().join("cut.toml")).unwrap();
+    assert_eq!(cut.total_frames(), 40);
+}
+
+#[test]
+fn transition_validation_rejects_bad_files() {
+    let tmp = scene_dirs(&["a", "b"]);
+    let second = |extra: &str| {
+        format!(
+            "{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 2000\n[[scene]]\ndir = \"b\"\nduration_ms = 2000\n{extra}"
+        )
+    };
+    let cases: [(&str, String); 6] = [
+        (
+            "nothing to transition from",
+            format!("{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 2000\ntransition = \"wipe\"\n"),
+        ),
+        ("unknown transition", second("transition = \"spin\"\n")),
+        (
+            "take",
+            // 700 ms is 21 frames at 30 fps; the second scene has 15.
+            format!(
+                "{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 2000\n[[scene]]\ndir = \"b\"\nduration_ms = 500\ntransition = \"wipe\"\n"
+            ),
+        ),
+        (
+            "take",
+            // Each overlap fits its scenes alone, but the middle scene cannot hold both.
+            format!(
+                "{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 2000\n[[scene]]\ndir = \"b\"\nduration_ms = 1000\ntransition = \"wipe\"\ntransition_ms = 600\n[[scene]]\ndir = \"a\"\nduration_ms = 2000\ntransition = \"wipe\"\ntransition_ms = 600\n"
+            ),
+        ),
+        ("without a transition", second("transition_ms = 500\n")),
+        (
+            "0 frames",
+            second("transition = \"wipe\"\ntransition_ms = 5\n"),
+        ),
+    ];
+    for (needle, text) in cases {
+        let err = parse(&text, tmp.path()).unwrap_err();
+        assert!(err.contains(needle), "expected {needle:?} in {err:?}");
+    }
+}
+
+async fn render_frames(env: &Env, timing: &Path) -> Vec<Vec<u8>> {
+    let out = tempfile::tempdir().unwrap();
+    let t = Timing::load(timing).unwrap();
+    let total = t.total_frames();
+    let opts = options(env, 2, Output::Frames(out.path().into()), None, 4);
+    render(t, &opts).await.unwrap();
+    (0..total)
+        .map(|i| std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn wipe_fixture_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&transition_fixtures().join("wipe.toml")).await;
+}
+
+#[tokio::test]
+async fn crossfade_fixture_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&transition_fixtures().join("crossfade.toml")).await;
+}
+
+/// The overlap frames are exactly the composite of the cut render's outgoing and incoming
+/// frames; the plain frames around them are untouched.
+#[tokio::test]
+async fn transition_frames_are_the_composite_of_the_cut_frames() {
+    use crate::transition::{Kind, composite, decode_rgba, wipe_edge};
+    let Some(env) = env() else { return };
+    let cut = render_frames(&env, &transition_fixtures().join("cut.toml")).await;
+    assert_eq!(cut.len(), 40);
+    for (name, kind) in [("wipe", Kind::Wipe), ("crossfade", Kind::Crossfade)] {
+        let got = render_frames(&env, &transition_fixtures().join(format!("{name}.toml"))).await;
+        assert_eq!(got.len(), 30, "{name}: sum of scenes minus overlap");
+        for i in 0..10 {
+            assert_eq!(got[i], cut[i], "{name}: plain frame {i}");
+            assert_eq!(got[20 + i], cut[30 + i], "{name}: plain frame {}", 20 + i);
+        }
+        for j in 0..10u32 {
+            let want =
+                composite(kind, &cut[10 + j as usize], &cut[20 + j as usize], j, 10).unwrap();
+            assert_eq!(got[10 + j as usize], want, "{name}: overlap frame {j}");
+        }
+    }
+    // Wipe geometry, read from the pixels: incoming on the left of the edge, outgoing right of it.
+    let wipe = render_frames(&env, &transition_fixtures().join("wipe.toml")).await;
+    let (w, h, px) = decode_rgba(&wipe[15]).unwrap();
+    let (_, _, out_px) = decode_rgba(&cut[15]).unwrap();
+    let (_, _, in_px) = decode_rgba(&cut[25]).unwrap();
+    let edge = wipe_edge(5, 10, w);
+    assert!(edge > 0 && edge < w);
+    for y in 0..h {
+        for x in 0..w {
+            let at = ((y * w + x) * 4) as usize;
+            let want = if x < edge { &in_px } else { &out_px };
+            assert_eq!(px[at..at + 4], want[at..at + 4], "pixel {x},{y}");
+        }
+    }
+    // First overlap frame is mostly outgoing, last mostly incoming.
+    assert!(wipe_edge(0, 10, w) < w / 4);
+    assert!(wipe_edge(9, 10, w) > w * 3 / 4);
+}

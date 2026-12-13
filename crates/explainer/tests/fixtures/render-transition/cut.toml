@@ -1,0 +1,12 @@
+# The same scenes as wipe.toml with no transition (40 frames).
+schema = 1
+size = [320, 180]
+fps = 10
+
+[[scene]]
+dir = "scene-a"
+duration_ms = 2000
+
+[[scene]]
+dir = "scene-b"
+duration_ms = 2000
