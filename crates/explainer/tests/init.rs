@@ -79,7 +79,7 @@ fn init_json_lists_the_files_and_refuses_a_second_run() {
     let out = bin().arg("--json").arg("init").arg(&dir).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["files"].as_array().unwrap().len(), 14);
+    assert_eq!(v["files"].as_array().unwrap().len(), 13);
     let again = bin().arg("init").arg(&dir).output().unwrap();
     assert_eq!(again.status.code(), Some(2));
 }
@@ -128,7 +128,7 @@ fn init_then_render_and_verify() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let dir = init(tmp.path());
-    let timing = dir.join("timing.toml");
+    let timing = dir.clone();
     let mp4 = dir.join("out.mp4");
     let out = bin()
         .arg("render")

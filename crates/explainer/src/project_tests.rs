@@ -73,6 +73,7 @@ fn resolve_cue_names_that_look_like_offsets() {
         id: "s".into(),
         transition: None,
         transition_ms: None,
+        tail_ms: None,
         words: vec![],
         breaks: vec![],
         cues: [("step-2s".to_string(), 5000), ("step".to_string(), 1000)].into(),

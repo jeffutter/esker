@@ -161,3 +161,88 @@ async fn short_css_transition_resets_after_finishing() {
 async fn short_no_fill_css_animation_resets_after_finishing() {
     check_seek_back_after_finish("rt-css-animation-nofill").await;
 }
+
+/// A project whose scenes `b` and `c` are the same page, one naming its start by cue and the
+/// other by the number the cue resolves to, and `d` naming a cue that does not exist. In every
+/// scene the word "world" (cue `go`) starts at 500 ms.
+fn cue_project(root: &Path) {
+    let page = std::fs::read_to_string(fixture("rt-waapi").join("index.html")).unwrap();
+    std::fs::write(
+        root.join("video.toml"),
+        "schema = 1\ntitle = \"Cues\"\nsize = [900, 300]\nfps = 10\n\n[[scene]]\nid = \"b\"\n\n[[scene]]\nid = \"c\"\n\n[[scene]]\nid = \"d\"\n",
+    )
+    .unwrap();
+    for (id, at) in [("b", "\"go+0.2s\""), ("c", "700"), ("d", "\"nope\"")] {
+        let scene = root.join("scenes").join(id);
+        std::fs::create_dir_all(&scene).unwrap();
+        std::fs::write(scene.join("index.html"), &page).unwrap();
+        std::fs::write(
+            scene.join("narration.xml"),
+            "<speak>Hello <mark name=\"go\"/>world</speak>",
+        )
+        .unwrap();
+        std::fs::write(
+            scene.join("scene.ts"),
+            format!(
+                "export default {{ mount(root: ShadowRoot, scene: any) {{
+  root.innerHTML = `<div id=\"b\" style=\"width:80px;height:80px;background:#c00\"></div>`;
+  scene.animate(root.getElementById(\"b\"), [{{ transform: \"none\" }}, {{ transform: \"translateX(600px)\" }}], {{ at: {at}, duration: 1000 }});
+}} }};\n"
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("takes")).unwrap();
+        std::fs::write(
+            root.join("takes").join(format!("{id}.words.json")),
+            r#"{"text_hash":"t","voice_hash":"v","words":[{"word":"Hello","start_ms":100,"end_ms":300},{"word":"world","start_ms":500,"end_ms":900}]}"#,
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_cue_name_in_scene_code_starts_the_animation_at_the_word() {
+    let Some(path) = browser() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    cue_project(tmp.path());
+    let by_cue = Stage::launch(&path, &tmp.path().join("scenes/b"), SIZE)
+        .await
+        .unwrap();
+    let by_number = Stage::launch(&path, &tmp.path().join("scenes/c"), SIZE)
+        .await
+        .unwrap();
+    // fps 10: frame i is i * 100 ms. "go" is 500 ms and the offset 200 ms, so the move starts
+    // at 700 ms: frames up to 7 show the start pose, later ones differ.
+    let mut cue_hashes = Vec::new();
+    for i in [0, 6, 7, 12, 17] {
+        let a = format!("{:x}", Sha256::digest(by_cue.frame(i, 10).await.unwrap()));
+        let b = format!(
+            "{:x}",
+            Sha256::digest(by_number.frame(i, 10).await.unwrap())
+        );
+        assert_eq!(a, b, "frame {i}: cue and its number must agree");
+        cue_hashes.push(a);
+    }
+    assert_eq!(
+        cue_hashes[0], cue_hashes[1],
+        "still at the start before the cue"
+    );
+    assert_eq!(cue_hashes[0], cue_hashes[2], "700 ms is where it starts");
+    assert_ne!(cue_hashes[0], cue_hashes[3], "moving after the cue");
+    assert_ne!(cue_hashes[3], cue_hashes[4]);
+    by_cue.close().await.unwrap();
+    by_number.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unknown_cue_in_scene_code_names_the_known_ones() {
+    let Some(path) = browser() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    cue_project(tmp.path());
+    let err = Stage::launch(&path, &tmp.path().join("scenes/d"), SIZE)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("unknown cue \"nope\" (known: go)"), "{err}");
+}

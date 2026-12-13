@@ -704,3 +704,65 @@ fn no_silent_warning_with_an_audio_table_or_without_takes() {
     assert_eq!(silent_fixture(true, true).silent_audio_warning(), None);
     assert_eq!(silent_fixture(false, false).silent_audio_warning(), None);
 }
+
+#[tokio::test]
+async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
+    let Some(env) = env() else { return };
+    if !Command::new("ffprobe")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("ffprobe missing: skipping project mp4 test");
+        return;
+    }
+    // Three scenes at 25 fps with a crossfade and a wipe (see project_timing_tests::fixture):
+    // 62 + 63 + 50 frames less 18 + 10 overlap frames = 147 frames = 5.88 s.
+    let (_tmp, dir) = crate::project_timing_tests::project();
+    let out = dir.join("out/video.mp4");
+    let opts = options(&env, 2, Output::Mp4(out.clone()), None, 8);
+    let s = render(Timing::resolve(&dir).unwrap(), &opts).await.unwrap();
+    assert_eq!(s.frames, 147);
+    assert!(s.audio.is_some(), "the takes make a mix");
+    assert_eq!(
+        probe(
+            &[
+                "-select_streams",
+                "v:0",
+                "-count_frames",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "default=nw=1:nk=1"
+            ],
+            &out
+        ),
+        "147"
+    );
+    assert_eq!(
+        probe(
+            &[
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "default=nw=1:nk=1"
+            ],
+            &out
+        ),
+        "audio"
+    );
+    let secs: f64 = probe(
+        &[
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+        ],
+        &out,
+    )
+    .parse()
+    .unwrap();
+    assert!((secs - 5.88).abs() < 0.1, "duration {secs}");
+}

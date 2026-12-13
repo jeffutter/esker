@@ -3,8 +3,8 @@
 
 /** Options for `scene.animate`. Times are milliseconds from scene start. */
 export interface AnimateOptions {
-	/** Start time in milliseconds from scene start. */
-	at?: number;
+	/** Start time from scene start: milliseconds, or a string such as "two-hashes", "two-hashes+0.3s", "1.5s", "500ms". */
+	at?: number | string;
 	/** Length in milliseconds. */
 	duration?: number;
 	/** CSS easing, default "linear". */
@@ -17,6 +17,10 @@ export interface SceneContext {
 	root: ShadowRoot;
 	/** Seeded generator: the same sequence on every run. */
 	random(): number;
+	/** Narration `<mark>` names to scene-local milliseconds (empty when the project has none). */
+	readonly cues: Readonly<Record<string, number>>;
+	/** Resolve a time ("two-hashes+0.3s", "1.5s", 500) to milliseconds; use it for kit options, which take numbers. */
+	at(spec: number | string): number;
 	/** A Web Animation, created paused and persisted. The runtime seeks it. */
 	animate(el: Element, keyframes: Keyframe[], o?: AnimateOptions): Animation;
 	/** `fn(t)` runs on every seek before the scene's own `seek`; a returned promise is awaited. */

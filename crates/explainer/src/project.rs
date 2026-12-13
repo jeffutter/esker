@@ -76,12 +76,17 @@ pub struct Effect {
 /// Length of a transition when the scene does not say.
 pub const DEFAULT_TRANSITION_MS: u64 = 700;
 
+/// Silence after a scene's narration when the scene does not say (`tail_ms`).
+pub const DEFAULT_TAIL_MS: u64 = 500;
+
 #[derive(Debug)]
 pub struct Scene {
     pub id: String,
     pub transition: Option<String>,
     /// Overlap with the previous scene; `DEFAULT_TRANSITION_MS` when absent.
     pub transition_ms: Option<Ms>,
+    /// Time the scene lasts after its narration ends; `DEFAULT_TAIL_MS` when absent.
+    pub tail_ms: Option<Ms>,
     /// Spoken words in order, as captioned, with the aligner's times where it found them.
     pub words: Vec<Word>,
     /// Silences from `<break>`: `before_word` is the index of the word that follows.
@@ -223,6 +228,8 @@ pub(crate) struct RawScene {
     id: Spanned<String>,
     transition: Option<String>,
     transition_ms: Option<u64>,
+    /// Milliseconds the scene lasts after its narration ends (default 500), for a last animation.
+    tail_ms: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -401,6 +408,7 @@ impl Video {
             }
             scene.transition = rs.transition.clone();
             scene.transition_ms = rs.transition_ms;
+            scene.tail_ms = rs.tail_ms;
             scenes.push(scene);
         }
 
@@ -552,6 +560,7 @@ fn load_scene(
         id: id.to_string(),
         transition: None,
         transition_ms: None,
+        tail_ms: None,
         words,
         breaks: narration.breaks,
         cues,

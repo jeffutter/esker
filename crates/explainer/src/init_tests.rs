@@ -32,7 +32,6 @@ fn writes_the_expected_file_set() {
             "takes/intro.words.json",
             "takes/kit.words.json",
             "takes/outro.words.json",
-            "timing.toml",
             "video.toml",
         ]
     );
@@ -55,17 +54,19 @@ fn the_project_loads_and_every_cue_resolves() {
 }
 
 #[test]
-fn timing_parses_and_matches_the_video() {
+fn the_project_derives_its_timing_without_a_timing_file() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = init_into(tmp.path());
-    let text = std::fs::read_to_string(dir.join("timing.toml")).unwrap();
-    let timing = Timing::parse(&text, &dir).unwrap();
+    assert!(!dir.join("timing.toml").exists());
+    let timing = Timing::resolve(&dir).unwrap();
     assert_eq!(timing.size, (1280, 720));
     assert_eq!(timing.fps, 30);
     assert_eq!(timing.scenes.len(), 3);
     assert!(timing.scenes[0].transition.is_none());
     assert!(timing.scenes[1].transition.is_some());
     assert!(timing.scenes[2].transition.is_none());
+    // Placeholder takes have no WAV, so the sample warns that it has no narration.
+    assert_eq!(timing.missing_takes, ["intro", "kit", "outro"]);
     // Each scene outlasts its placeholder narration.
     let script = Script::load(&dir).unwrap();
     for (scene, t) in script.scenes.iter().zip(&timing.scenes) {

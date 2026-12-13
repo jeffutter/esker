@@ -75,6 +75,9 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
                     Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
                 };
             }
+            if path == "/__cues.json" {
+                return cues_response(&dir).await;
+            }
             let rel = path.trim_start_matches('/');
             let safe = !rel.split('/').any(|c| c == ".." || c.is_empty());
             if rel.ends_with(".ts") && safe {
@@ -92,6 +95,43 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
             files.oneshot(req).await.into_response()
         }
     })
+}
+
+/// `/__cues.json` for a scene directory laid out as `<project>/scenes/<id>`: the scene's cue
+/// names and their scene-local times, from `Video::load` (the one place cues are resolved).
+/// 404 when the directory is not part of a project, so standalone scene fixtures see no cues; a
+/// project that fails to load answers 500 with the error, which the page reports only if the
+/// scene actually names a cue.
+async fn cues_response(scene_dir: &Path) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+
+    let project = scene_dir
+        .parent()
+        .filter(|scenes| scenes.file_name().is_some_and(|n| n == "scenes"))
+        .and_then(Path::parent)
+        .filter(|p| p.join("video.toml").is_file())
+        .map(Path::to_path_buf);
+    let (Some(project), Some(id)) = (project, scene_dir.file_name().and_then(|n| n.to_str()))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let id = id.to_string();
+    let loaded = tokio::task::spawn_blocking(move || {
+        crate::project::Video::load(&project)
+            .map(|v| v.scenes.into_iter().find(|s| s.id == id).map(|s| s.cues))
+    })
+    .await;
+    match loaded {
+        Ok(Ok(Some(cues))) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::to_string(&cues).expect("cues serialize"),
+        )
+            .into_response(),
+        Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 /// A spawned task that is aborted when dropped, so a failed `launch` (or a

@@ -1,12 +1,13 @@
-//! Render: a timing file to an MP4 (or a PNG sequence) with a pool of browsers.
+//! Render: a project (or a timing file) to an MP4 (or a PNG sequence) with a pool of browsers.
 //!
-//! Callers see `Timing::load` and `render`. Workers, chunking, frame ordering
+//! Callers see `Timing::resolve` and `render`. Workers, chunking, frame ordering
 //! and ffmpeg are hidden here. A frame is a pure function of (scene, index)
 //! because scenes are seek-only, so any partition of the frames over any number
 //! of workers produces the same pixels; the writer restores index order before
 //! the frames reach ffmpeg or disk.
 //!
-//! Timing file (TOML, hand-written until the cue format lands):
+//! `Timing::from_project` derives a `Timing` from `video.toml`, the takes and the transitions.
+//! The timing file below is the low-level format underneath it, for hand-built timelines:
 //!
 //! ```toml
 //! schema = 1
@@ -52,7 +53,7 @@
 
 use crate::Exit;
 use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
-use crate::project::DEFAULT_TRANSITION_MS;
+use crate::project::{DEFAULT_TRANSITION_MS, Video};
 use crate::stage::{Stage, StageError};
 use crate::transition::{self, Kind};
 use serde::Deserialize;
@@ -172,6 +173,78 @@ pub struct Timing {
     pub fps: u32,
     pub scenes: Vec<SceneTiming>,
     pub audio: Option<AudioPlan>,
+    /// Scenes of a project with no take WAV yet; they play without narration. The CLI warns.
+    pub missing_takes: Vec<String>,
+}
+
+/// One scene as both timing sources describe it, before frame counts are derived.
+struct SceneSpec {
+    dir: PathBuf,
+    duration_ms: u64,
+    transition: Option<String>,
+    transition_ms: Option<u64>,
+}
+
+/// Frame counts, transition overlaps and the checks on them: the one place a list of scenes
+/// becomes `SceneTiming`s, whichever source it came from.
+fn build_scenes(fps: u32, specs: &[SceneSpec]) -> Result<Vec<SceneTiming>, String> {
+    let mut scenes = Vec::new();
+    for (n, s) in specs.iter().enumerate() {
+        let frames = (s.duration_ms as f64 * fps as f64 / 1000.0).round();
+        if frames < 1.0 || frames > u32::MAX as f64 {
+            return Err(format!(
+                "scene {n}: duration_ms {} gives {frames} frames at {fps} fps",
+                s.duration_ms
+            ));
+        }
+        if !s.dir.join("index.html").is_file() {
+            return Err(format!("scene {n}: {} has no index.html", s.dir.display()));
+        }
+        let (transition, overlap_frames) = match &s.transition {
+            None => {
+                if s.transition_ms.is_some() {
+                    return Err(format!("scene {n}: transition_ms without a transition"));
+                }
+                (None, 0)
+            }
+            Some(name) => {
+                let kind = Kind::parse(name).ok_or_else(|| {
+                    format!(
+                        "scene {n}: unknown transition {name:?} (expected \"wipe\" or \"crossfade\")"
+                    )
+                })?;
+                if n == 0 {
+                    return Err("scene 0: the first scene has nothing to transition from".into());
+                }
+                let ms = s.transition_ms.unwrap_or(DEFAULT_TRANSITION_MS);
+                let overlap = (ms as f64 * fps as f64 / 1000.0).round();
+                if overlap < 1.0 {
+                    return Err(format!(
+                        "scene {n}: transition_ms {ms} gives {overlap} frames at {fps} fps"
+                    ));
+                }
+                (Some(kind), overlap as u32)
+            }
+        };
+        scenes.push(SceneTiming {
+            dir: s.dir.clone(),
+            frames: frames as u32,
+            transition,
+            overlap_frames,
+        });
+    }
+    // A scene holds its own incoming overlap and its outgoing one, which must not collide.
+    for n in 0..scenes.len() {
+        let next = scenes.get(n + 1).map_or(0, |s| s.overlap_frames);
+        let need = scenes[n].overlap_frames + next;
+        if need > scenes[n].frames {
+            return Err(format!(
+                "scene {n}: transitions in and out take {need} frames but the scene has {} (raise tail_ms or shorten transition_ms)",
+                scenes[n].frames
+            ));
+        }
+    }
+    Ok(scenes)
 }
 
 impl Timing {
@@ -201,66 +274,17 @@ impl Timing {
         if raw.scene.is_empty() {
             return Err("at least one [[scene]] is required".into());
         }
-        let mut scenes = Vec::new();
-        for (n, s) in raw.scene.iter().enumerate() {
-            let frames = (s.duration_ms as f64 * raw.fps as f64 / 1000.0).round();
-            if frames < 1.0 || frames > u32::MAX as f64 {
-                return Err(format!(
-                    "scene {n}: duration_ms {} gives {frames} frames at {} fps",
-                    s.duration_ms, raw.fps
-                ));
-            }
-            let dir = base.join(&s.dir);
-            if !dir.join("index.html").is_file() {
-                return Err(format!("scene {n}: {} has no index.html", dir.display()));
-            }
-            let (transition, overlap_frames) = match &s.transition {
-                None => {
-                    if s.transition_ms.is_some() {
-                        return Err(format!("scene {n}: transition_ms without a transition"));
-                    }
-                    (None, 0)
-                }
-                Some(name) => {
-                    let kind = Kind::parse(name).ok_or_else(|| {
-                        format!(
-                            "scene {n}: unknown transition {name:?} (expected \"wipe\" or \"crossfade\")"
-                        )
-                    })?;
-                    if n == 0 {
-                        return Err(
-                            "scene 0: the first scene has nothing to transition from".into()
-                        );
-                    }
-                    let ms = s.transition_ms.unwrap_or(DEFAULT_TRANSITION_MS);
-                    let overlap = (ms as f64 * raw.fps as f64 / 1000.0).round();
-                    if overlap < 1.0 {
-                        return Err(format!(
-                            "scene {n}: transition_ms {ms} gives {overlap} frames at {} fps",
-                            raw.fps
-                        ));
-                    }
-                    (Some(kind), overlap as u32)
-                }
-            };
-            scenes.push(SceneTiming {
-                dir,
-                frames: frames as u32,
-                transition,
-                overlap_frames,
-            });
-        }
-        // A scene holds its own incoming overlap and its outgoing one, which must not collide.
-        for n in 0..scenes.len() {
-            let next = scenes.get(n + 1).map_or(0, |s| s.overlap_frames);
-            let need = scenes[n].overlap_frames + next;
-            if need > scenes[n].frames {
-                return Err(format!(
-                    "scene {n}: transitions in and out take {need} frames but the scene has {}",
-                    scenes[n].frames
-                ));
-            }
-        }
+        let specs: Vec<SceneSpec> = raw
+            .scene
+            .iter()
+            .map(|s| SceneSpec {
+                dir: base.join(&s.dir),
+                duration_ms: s.duration_ms,
+                transition: s.transition.clone(),
+                transition_ms: s.transition_ms,
+            })
+            .collect();
+        let scenes = build_scenes(raw.fps, &specs)?;
         let audio = match raw.audio {
             None => None,
             Some(a) => {
@@ -300,7 +324,74 @@ impl Timing {
             fps: raw.fps,
             scenes,
             audio,
+            missing_takes: Vec::new(),
         })
+    }
+
+    /// Derive the timing of a project (`video.toml`, `scenes/<id>/index.html`, `takes/`): each
+    /// scene lasts its take plus `tail_ms`, narration starts where its scene starts (less the
+    /// overlap of every transition before it), and effects sit at their cue times. The result is
+    /// the same `Timing` a hand-written timing file produces, so everything after this is shared.
+    pub fn from_project(dir: &Path) -> Result<Timing, RenderError> {
+        let video = Video::load(dir).map_err(|e| RenderError {
+            exit: e.exit(),
+            message: e.to_string(),
+        })?;
+        if video.scenes.is_empty() {
+            return Err(input_err(format!(
+                "{}: at least one [[scene]] is required",
+                dir.join("video.toml").display()
+            )));
+        }
+        let durations = mix::scene_durations(dir, &video).map_err(|e| input_err(e.to_string()))?;
+        let specs: Vec<SceneSpec> = video
+            .scenes
+            .iter()
+            .zip(&durations.ms)
+            .map(|(s, &ms)| SceneSpec {
+                dir: dir.join("scenes").join(&s.id),
+                duration_ms: ms,
+                transition: s.transition.clone(),
+                transition_ms: s.transition_ms,
+            })
+            .collect();
+        let toml = dir.join("video.toml");
+        let scenes = build_scenes(video.fps, &specs)
+            .map_err(|e| input_err(format!("{}: {e}", toml.display())))?;
+        let audio = mix::AudioPlan::from_video_allowing_missing_takes(
+            dir,
+            &video,
+            &durations.ms,
+            video.loudness_lufs,
+        )
+        .map_err(|e| input_err(e.to_string()))?;
+        Ok(Timing {
+            size: (video.size[0], video.size[1]),
+            fps: video.fps,
+            scenes,
+            // A plan with no clips has nothing to mix; the MP4 is silent (and the warning says why).
+            audio: (!audio.narration.is_empty()
+                || !audio.music.is_empty()
+                || !audio.effects.is_empty())
+            .then_some(audio),
+            missing_takes: durations.missing_takes,
+        })
+    }
+
+    /// Load what `explainer render` and `verify` are pointed at: a project directory, a
+    /// `video.toml`, or a hand-written timing file (any other `.toml`).
+    pub fn resolve(path: &Path) -> Result<Timing, RenderError> {
+        if path.is_dir() {
+            Timing::from_project(path)
+        } else if path.file_name().is_some_and(|n| n == "video.toml") {
+            Timing::from_project(
+                path.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new(".")),
+            )
+        } else {
+            Timing::load(path)
+        }
     }
 
     /// A warning when the file has no `[audio]` table yet some scene has a take

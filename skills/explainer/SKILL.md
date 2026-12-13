@@ -30,7 +30,8 @@ guessing, because the rules change with the binary.
 1. `explainer init <dir>` writes a three-scene sample that passes `check` and renders. Edit it.
    - `video.toml`: title, size, fps, and one `[[scene]] id = "..."` per scene.
    - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
-     (usable in `still --at` and the preview only, not in scene.ts; use milliseconds there).
+     (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
+     or `scene.at("x")` for a kit effect's number).
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.
@@ -43,14 +44,13 @@ guessing, because the rules change with the binary.
    - With no voice configured it exits 2 with "video.toml names no voice". Set up the config with `explainer docs voice`. `init` ships placeholder
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.
-5. `explainer verify <timing>` renders sampled frames two ways and fails if they differ.
-   `<timing>` is the project's `timing.toml`, which is interim: it lists `dir` and `duration_ms`
-   per scene by hand. When you add, remove or retime a scene, edit it to match, so each
-   `duration_ms` covers that scene's narration and last animation. Sound goes in an `[audio]` table
-   (narration `file` + `at_ms`, `music`, `effect`); with no `[audio]` the MP4 is silent and `verify`
-   still passes (`render` and `verify` print a warning when takes exist but `[audio]` is missing). `at_ms` is on the final timeline, and each transition overlaps scenes and shortens
-   it, so a scene after a transition starts earlier than the sum of durations (`docs timing`).
-6. `explainer render <timing>` writes the MP4 (default: the timing file with `.mp4`, so no `--dir` is needed; `--out` chooses the path and creates missing directories). `explainer captions <dir>`
+5. `explainer verify <dir>` renders sampled frames two ways and fails if they differ. It takes the
+   project directory; there is no timing file to write. Each scene lasts its take plus `tail_ms`
+   (default 500; set it per scene in `video.toml` when an animation outlasts the speech), narration
+   plays where its scene starts, and transitions are accounted for (`docs timing`). Music and effect
+   sounds are `[[music]]` and `[[effect]]` entries in `video.toml`.
+6. `explainer render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
+   directories). With placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
 ## Exit codes
@@ -62,5 +62,5 @@ guessing, because the rules change with the binary.
 
 - A frame must be a pure function of time. No timers, `Date.now`, `Math.random` (use
   `scene.random()`), autoplay, or requestAnimationFrame loops. `check` rejects them.
-- Start animations in `mount` with `scene.animate` or the kit, with `at` in milliseconds.
+- Start animations in `mount` with `scene.animate` or the kit, with `at` in milliseconds or a cue name.
 - Done means `check` exits 0, `verify` exits 0, and you looked at stills of every scene.

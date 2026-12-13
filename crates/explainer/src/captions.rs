@@ -5,9 +5,8 @@
 //! wrapping is inserted; the player or libass wraps. Times are the aligner's word times plus the
 //! scene start.
 
-use crate::mix::{frame_rounded_ms, overlaps_ms, scene_starts};
+use crate::mix::{overlaps_ms, scene_durations, scene_starts};
 use crate::project::{Ms, Video, take_audio_path};
-use crate::voice::wav_info;
 use std::path::Path;
 
 /// A cue ends early when it would pass this many characters or this many milliseconds.
@@ -138,24 +137,18 @@ pub enum Format {
 
 /// Writes captions for the project in `dir` and returns the cue count.
 ///
-/// Scene durations are each take WAV's length rounded to whole frames. That is a stand-in until
-/// the cue-driven render path exists; it must call the same `mix::frame_rounded_ms` so captions
-/// and audio agree on where each scene starts.
+/// Scene starts come from `mix::scene_durations`, the same call render uses, so captions and
+/// audio agree on where each scene starts. Captions need a real take for every scene.
 pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, String> {
     let video = Video::load(dir).map_err(|e| e.to_string())?;
-    let mut scene_ms = Vec::new();
-    for scene in &video.scenes {
-        let wav = take_audio_path(dir, &scene.id);
-        if !wav.exists() {
-            return Err(format!(
-                "scene \"{}\" has no take audio ({}); captions need a real take, so run `explainer voice` first (it needs a voice named in video.toml)",
-                scene.id,
-                wav.display()
-            ));
-        }
-        let (_, _, ms) = wav_info(&wav)?;
-        scene_ms.push(frame_rounded_ms(ms, video.fps));
+    let durations = scene_durations(dir, &video).map_err(|e| e.to_string())?;
+    if let Some(id) = durations.missing_takes.first() {
+        return Err(format!(
+            "scene \"{id}\" has no take audio ({}); captions need a real take, so run `explainer voice` first (it needs a voice named in video.toml)",
+            take_audio_path(dir, id).display()
+        ));
     }
+    let scene_ms = durations.ms;
     let cues = cues(&video, &scene_starts(&scene_ms, &overlaps_ms(&video)));
     let text = match format {
         Format::Srt => to_srt(&cues),

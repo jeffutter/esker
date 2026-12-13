@@ -21,6 +21,8 @@ mod preview_tests;
 mod project;
 #[cfg(test)]
 mod project_tests;
+#[cfg(test)]
+mod project_timing_tests;
 mod render;
 #[cfg(test)]
 mod render_tests;
@@ -89,11 +91,13 @@ enum Command {
         #[arg(long)]
         install: bool,
     },
-    /// Render a timing file to an MP4 (or a PNG sequence with --frames).
+    /// Render a project to an MP4 (or a PNG sequence with --frames).
     Render {
-        /// The timing TOML file.
+        /// The project directory or its video.toml (durations, narration and transitions come
+        /// from the takes), or a hand-written timing TOML file.
         timing: PathBuf,
-        /// MP4 to write; missing directories are created (default: the timing file with an .mp4 extension).
+        /// MP4 to write; missing directories are created (default: out/video.mp4 in the project,
+        /// or the timing file with an .mp4 extension).
         #[arg(long, conflicts_with = "frames")]
         out: Option<PathBuf>,
         /// Write numbered PNGs into this directory instead of an MP4.
@@ -134,7 +138,7 @@ enum Command {
     },
     /// Render sampled frames in two different ways and fail if any differ.
     Verify {
-        /// The timing TOML file.
+        /// The project directory or its video.toml, or a hand-written timing TOML file.
         timing: PathBuf,
         /// Compare every frame instead of a sample.
         #[arg(long)]
@@ -144,7 +148,7 @@ enum Command {
     Still {
         /// Scene id from video.toml.
         scene: String,
-        /// Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from <mark> in narration.xml and work only here.
+        /// Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from <mark> in narration.xml.
         #[arg(long)]
         at: String,
         /// The project directory (holds video.toml).
@@ -199,10 +203,7 @@ fn init_command(json: bool, dir: PathBuf) -> Exit {
             } else {
                 println!("wrote {} files -> {}", files.len(), dir.display());
                 println!("next: explainer check {}", dir.display());
-                println!(
-                    "      explainer render {}",
-                    dir.join("timing.toml").display()
-                );
+                println!("      explainer render {}", dir.display());
             }
             Exit::Success
         }
@@ -339,6 +340,27 @@ fn captions_command(
     }
 }
 
+/// Where `render` writes when `--out` is absent: `out/video.mp4` in a project, or the timing
+/// file's own name with an `.mp4` extension.
+fn default_mp4(path: &std::path::Path) -> PathBuf {
+    if path.is_dir() {
+        path.join("out/video.mp4")
+    } else if path.file_name().is_some_and(|n| n == "video.toml") {
+        path.with_file_name("out/video.mp4")
+    } else {
+        path.with_extension("mp4")
+    }
+}
+
+fn warn_missing_takes(timing: &render::Timing) {
+    if !timing.missing_takes.is_empty() {
+        eprintln!(
+            "warning: no take audio for scene(s) {}: they play without narration and last as long as their placeholder words; run `explainer voice` to record them",
+            timing.missing_takes.join(", ")
+        );
+    }
+}
+
 fn render_command(
     json: bool,
     timing_path: PathBuf,
@@ -352,10 +374,11 @@ fn render_command(
         eprintln!("render: {e}");
         e.exit
     };
-    let timing = match render::Timing::load(&timing_path) {
+    let timing = match render::Timing::resolve(&timing_path) {
         Ok(t) => t,
         Err(e) => return fail(e),
     };
+    warn_missing_takes(&timing);
     if frames.is_none()
         && let Some(w) = timing.silent_audio_warning()
     {
@@ -368,7 +391,7 @@ fn render_command(
     };
     let output = match frames {
         Some(dir) => render::Output::Frames(dir),
-        None => render::Output::Mp4(out.unwrap_or_else(|| timing_path.with_extension("mp4"))),
+        None => render::Output::Mp4(out.unwrap_or_else(|| default_mp4(&timing_path))),
     };
     let opts = render::Options {
         browser,
@@ -515,10 +538,11 @@ fn verify_command(json: bool, timing_path: PathBuf, all: bool) -> Exit {
         eprintln!("verify: {e}");
         e.exit
     };
-    let timing = match render::Timing::load(&timing_path) {
+    let timing = match render::Timing::resolve(&timing_path) {
         Ok(t) => t,
         Err(e) => return fail(e),
     };
+    warn_missing_takes(&timing);
     if let Some(w) = timing.silent_audio_warning() {
         eprintln!("warning: {w}");
     }

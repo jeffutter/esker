@@ -7,7 +7,10 @@
 // message is left in window.__sceneError and Stage reports it.
 //
 // Scene contract: export default { mount(root, scene), seek?(t, scene) }.
-//   scene.animate(el, keyframes, { at, duration, easing }) - Web Animation, paused and persisted
+//   scene.animate(el, keyframes, { at, duration, easing }) - Web Animation, paused and persisted;
+//                                                             `at` is ms or "cue", "cue+0.3s", "1.5s"
+//   scene.cues                                              - narration <mark> names to scene-local ms
+//   scene.at(spec)                                          - resolve `at` to ms (for kit options)
 //   scene.random()                                          - seeded PRNG, same sequence every run
 //   scene.onSeek(fn)                                        - fn(t) runs on every seek before def.seek;
 //                                                             a returned promise is awaited
@@ -29,13 +32,59 @@ function makeRandom(seed) {
 	};
 }
 
-// Hook for named cues. A number is milliseconds from scene start. Named cues
-// ("two-hashes", "two-hashes+0.3s") are resolved by a later milestone (EXP-M3);
-// until then they are an error rather than a silent zero.
+// Cue names ("two-hashes") and their scene-local times, from /__cues.json (the project's
+// narration marks). `cuesError` is set when the project could not be loaded; it is thrown only
+// when a scene names a cue, so a scene that uses plain times is unaffected.
+let cues = {};
+let cuesError = null;
+
+// "1.5s" or "500ms" as whole milliseconds; digits and "." only, so cue names never parse.
+function parseDuration(s) {
+	const m = /^([0-9.]+)(ms|s)$/.exec(s);
+	if (!m || Number.isNaN(Number(m[1]))) return null;
+	return Math.round(Number(m[1]) * (m[2] === "s" ? 1000 : 1));
+}
+
+function cueMs(name) {
+	if (name in cues) return cues[name];
+	if (cuesError) throw new Error(cuesError);
+	const known = Object.keys(cues);
+	throw new Error(`unknown cue ${JSON.stringify(name)} (known: ${known.length ? known.join(", ") : "none"})`);
+}
+
+// Scene-local milliseconds from a number or a string: a cue ("two-hashes"), a cue with an
+// offset ("two-hashes+0.3s", "two-hashes-200ms"), "1.5s", "500ms" or plain milliseconds.
+// The same grammar as `explainer still --at`. Cue names may contain "-"; a trailing
+// "-<duration>" is an offset only when it parses as one.
 function resolveAt(at) {
 	if (at === undefined) return 0;
 	if (typeof at === "number") return at;
-	throw new Error(`named cue ${JSON.stringify(at)} is not supported yet; use milliseconds`);
+	const s = String(at).trim();
+	if (/^[0-9]+$/.test(s)) return Number(s);
+	const d = parseDuration(s);
+	if (d !== null) return d;
+	if (s in cues) return cues[s];
+	for (let i = s.length - 1; i > 0; i--) {
+		const c = s[i];
+		if (c !== "+" && c !== "-") continue;
+		const offset = parseDuration(s.slice(i + 1));
+		if (offset === null || !(s.slice(0, i) in cues)) continue;
+		const ms = cues[s.slice(0, i)] + (c === "+" ? offset : -offset);
+		if (ms < 0) throw new Error(`${JSON.stringify(s)} is before the start of the scene`);
+		return ms;
+	}
+	return cueMs(s);
+}
+
+async function loadCues() {
+	let res;
+	try {
+		res = await fetch(new URL("__cues.json", location.href));
+	} catch {
+		return;
+	}
+	if (res.ok) cues = await res.json();
+	else if (res.status !== 404) cuesError = await res.text();
 }
 
 // Every open shadow root under `start`, found by walking the DOM.
@@ -87,6 +136,7 @@ function seekSvg(t) {
 }
 
 async function boot() {
+	await loadCues();
 	const mod = await import(SCENE_URL);
 	const def = mod.default ?? {};
 	const host = document.createElement("div");
@@ -98,6 +148,8 @@ async function boot() {
 	const seekHooks = [];
 	const scene = {
 		root,
+		cues,
+		at: resolveAt,
 		onSeek(fn) {
 			seekHooks.push(fn);
 		},

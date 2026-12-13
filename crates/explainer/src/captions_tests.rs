@@ -20,6 +20,7 @@ fn scene(id: &str, words: Vec<Word>, breaks: Vec<Break>) -> Scene {
         id: id.into(),
         transition: None,
         transition_ms: None,
+        tail_ms: None,
         words,
         breaks,
         cues: BTreeMap::new(),

@@ -116,10 +116,13 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
 - Time inside a scene starts at 0 when the scene starts and is in milliseconds.
 - Each scene mounts in its own open shadow root, so styles cannot leak between scenes.
 - scene.animate(el, keyframes, { at, duration, easing }) makes a paused Web Animation.
-  `at` is a number of milliseconds; named cues are not supported here.
-- Cue names come from `<mark name="x"/>` in narration.xml. They resolve only in
-  `explainer still --at x` (and are listed by the preview), never inside scene.ts. In scene code
-  use milliseconds, read from takes/<id>.words.json (`explainer schema take`).
+  `at` is milliseconds, or a string: a cue name, `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms`.
+- Cue names come from `<mark name="x"/>` in narration.xml; each is the start of the word after
+  the mark, from the take's word times. They work in scene code (`scene.animate(el, kf,
+  { at: "x+0.3s" })`), in `explainer still --at x` and in the preview. An unknown name is an
+  error that lists the known ones.
+- scene.cues is the name-to-milliseconds map. scene.at("x+0.3s") resolves a time to a number,
+  for kit effects, whose `at` option is a number: `rise(scene, el, { at: scene.at("x") })`.
 - A new scene needs scenes/<id>/index.html as well as scene.ts. Copy it from any scene that
   `explainer init` wrote (they are identical); render fails without it.
 - scene.random() is a seeded generator: the same sequence on every run.
@@ -194,9 +197,27 @@ fn rules_doc() -> String {
     out
 }
 
-const TIMING_DOC: &str = r#"timing.toml is the file `verify` and `render` take. It lists the scenes in
-order with a duration each, and optionally the sound. Write it by hand; paths are relative to the
-timing file. `explainer schema timing` is its JSON schema.
+const TIMING_DOC: &str = r#"`explainer render <dir>` and `verify <dir>` take the project directory (or its video.toml)
+and work out the timing themselves; you do not write a timing file.
+
+- A scene lasts its take (takes/<id>.wav) plus `tail_ms` (default 500, set it per scene in
+  video.toml for a last animation that outlasts the speech), rounded to whole frames. A scene with
+  no take WAV yet (the placeholder takes `init` writes) lasts its last word plus the tail, has no
+  narration, and render warns.
+- Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
+  `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
+  so the next scene starts earlier and the video is shorter by that overlap. Narration and the
+  cue times of `[[effect]]` entries move with it; you never add the overlap yourself.
+- `music` and `effect` entries in video.toml are mixed in; the sound is normalised to
+  `loudness_lufs` (default -16).
+- The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
+- A transition needs the scene to be at least as long as the overlap into it plus the overlap out
+  of it; render says so and names `tail_ms` when it is not.
+
+timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
+`verify` also take any .toml file that is not video.toml. Paths are relative to the timing file.
+`explainer schema timing` is its JSON schema. Everything below is only for that format; a project
+never needs it.
 
   schema = 1
   size = [1920, 1080]
@@ -337,7 +358,14 @@ mod tests {
     #[test]
     fn timing_and_voice_docs_cover_what_the_trial_missed() {
         let t = docs("timing").unwrap();
-        for w in ["[[audio.narration]]", "at_ms", "transition_ms", "[audio]"] {
+        for w in [
+            "[[audio.narration]]",
+            "at_ms",
+            "transition_ms",
+            "[audio]",
+            "tail_ms",
+            "out/video.mp4",
+        ] {
             assert!(t.contains(w), "{w}");
         }
         let v = docs("voice").unwrap();
@@ -351,14 +379,23 @@ mod tests {
         let skill = include_str!("../../../skills/explainer/SKILL.md");
         for w in [
             "index.html",
-            "[audio]",
-            "at_ms",
+            "tail_ms",
+            "[[effect]]",
             "docs voice",
             "docs timing",
             "schema timing",
         ] {
             assert!(skill.contains(w), "{w}");
         }
+    }
+
+    #[test]
+    fn scene_doc_promises_cue_names_in_scene_code() {
+        let t = docs("scene").unwrap();
+        for w in ["scene.cues", "scene.at(", "\"x+0.3s\""] {
+            assert!(t.contains(w), "{w}");
+        }
+        assert!(!t.contains("named cues are not supported"));
     }
 
     #[test]

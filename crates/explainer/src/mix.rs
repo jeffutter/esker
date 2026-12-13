@@ -121,21 +121,74 @@ fn total_ms(scene_ms: &[Ms], overlap_ms: &[Ms]) -> Ms {
 
 /// `duration_ms` rounded to a whole number of frames at `fps`, in ms, so audio and video
 /// agree on where each scene begins.
-#[cfg_attr(not(test), allow(dead_code))] // the cue-driven render path rounds scene durations with this
 pub fn frame_rounded_ms(duration_ms: Ms, fps: u32) -> Ms {
     let frames = (duration_ms as f64 * fps as f64 / 1000.0).round();
     (frames * 1000.0 / fps as f64).round() as Ms
 }
 
+/// How long each scene lasts, and which scenes have no take WAV yet.
+pub struct SceneDurations {
+    /// Frame-rounded, in scene order.
+    pub ms: Vec<Ms>,
+    /// Ids of scenes with no `takes/<id>.wav`; their duration comes from the last timed word.
+    pub missing_takes: Vec<String>,
+}
+
+/// The one place a scene's length is decided: its narration (the take WAV's length, or the end
+/// of its last timed word when there is no WAV yet) plus `tail_ms`, rounded to whole frames.
+/// Render, audio and captions all call this so they agree on where every scene starts.
+pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixError> {
+    let mut ms = Vec::new();
+    let mut missing_takes = Vec::new();
+    for scene in &video.scenes {
+        let wav = take_audio_path(dir, &scene.id);
+        let spoken = if wav.is_file() {
+            crate::voice::wav_info(&wav).map_err(MixError::Input)?.2
+        } else {
+            missing_takes.push(scene.id.clone());
+            scene
+                .words
+                .iter()
+                .filter_map(|w| w.end_ms)
+                .max()
+                .unwrap_or(0)
+        };
+        let tail = scene.tail_ms.unwrap_or(crate::project::DEFAULT_TAIL_MS);
+        ms.push(frame_rounded_ms(spoken + tail, video.fps));
+    }
+    Ok(SceneDurations { ms, missing_takes })
+}
+
 impl AudioPlan {
     /// Join a loaded `Video` with each scene's duration (`scene_ms`, in scene order, already
     /// frame-rounded). Music and effect files resolve against the project directory `dir`.
-    #[cfg_attr(not(test), allow(dead_code))] // the cue-driven render path (video.toml in, MP4 out) calls this
+    #[cfg(test)] // render always allows placeholder takes; tests pin the strict behaviour
     pub fn from_video(
         dir: &Path,
         video: &Video,
         scene_ms: &[Ms],
         target_lufs: Option<f64>,
+    ) -> Result<AudioPlan, MixError> {
+        AudioPlan::build(dir, video, scene_ms, target_lufs, false)
+    }
+
+    /// Like `from_video`, but a scene with no take WAV simply has no narration clip (the
+    /// placeholder takes `init` writes), instead of failing the plan.
+    pub fn from_video_allowing_missing_takes(
+        dir: &Path,
+        video: &Video,
+        scene_ms: &[Ms],
+        target_lufs: Option<f64>,
+    ) -> Result<AudioPlan, MixError> {
+        AudioPlan::build(dir, video, scene_ms, target_lufs, true)
+    }
+
+    fn build(
+        dir: &Path,
+        video: &Video,
+        scene_ms: &[Ms],
+        target_lufs: Option<f64>,
+        skip_missing_takes: bool,
     ) -> Result<AudioPlan, MixError> {
         if scene_ms.len() != video.scenes.len() {
             return Err(MixError::Input(format!(
@@ -148,8 +201,12 @@ impl AudioPlan {
         let starts = scene_starts(scene_ms, &overlaps);
         let mut narration = Vec::new();
         for (scene, start_ms) in video.scenes.iter().zip(&starts) {
+            let wav = take_audio_path(dir, &scene.id);
+            if skip_missing_takes && !wav.is_file() {
+                continue;
+            }
             narration.push(Narration {
-                path: existing(take_audio_path(dir, &scene.id))?,
+                path: existing(wav)?,
                 start_ms: *start_ms,
             });
         }

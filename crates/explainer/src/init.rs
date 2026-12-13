@@ -1,13 +1,13 @@
 //! `explainer init <dir>`: writes a minimal project that passes `check` and renders today.
 //!
-//! Two files are interim and exist only because the tool is not finished:
+//! Two things are interim and exist only because the tool is not finished:
 //! - `takes/<id>.words.json`: `Video::load` needs a take for every scene, and init has no
 //!   voice provider. Each is a placeholder with evenly spaced words (`PLACEHOLDER_HASH` in both
 //!   hashes). There is no `takes/<id>.wav` beside it, so `voice` classes the scene "missing"
-//!   and replaces the placeholder on the first real run.
-//! - `timing.toml` and `scenes/<id>/index.html`: `render` and `verify` take a timing file and a
-//!   page per scene, not a project. Whoever builds page assembly (render from a project)
-//!   deletes both from here.
+//!   and replaces the placeholder on the first real run. `render` lasts each such scene as long
+//!   as its placeholder words plus the tail and warns that it has no narration.
+//! - `scenes/<id>/index.html`: `render` loads a page per scene, not a project. Whoever builds
+//!   page assembly deletes it from here.
 //!
 //! Nothing is left behind on failure: everything is written into a sibling directory and
 //! renamed into place once complete.
@@ -39,13 +39,9 @@ const SCENES: &[(&str, &str, &str)] = &[
 const VIDEO_TOML: &str = include_str!("init/video.toml");
 const INDEX_HTML: &str = include_str!("init/index.html");
 
-/// The scene `video.toml` crossfades into; `timing.toml` must say the same.
-const CROSSFADE_INTO: &str = "kit";
 const PLACEHOLDER_HASH: &str = "init-placeholder";
 /// Length given to each placeholder word.
 const WORD_MS: u64 = 300;
-/// Silence after the last word, so a scene outlasts its narration and a transition fits.
-const TAIL_MS: u64 = 1000;
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct InitOutput {
@@ -153,10 +149,6 @@ fn build(root: &Path) -> Result<Vec<PathBuf>, InitError> {
         exit: Exit::Environment,
         message: format!("init template is invalid: {e}"),
     })?;
-    let mut timing = String::from(
-        "# Interim: render and verify take a timing file until they can take a project.\n\
-         schema = 1\nsize = [1280, 720]\nfps = 30\n",
-    );
     for scene in &script.scenes {
         let mut at: u64 = 0;
         let mut words = Vec::new();
@@ -183,16 +175,7 @@ fn build(root: &Path) -> Result<Vec<PathBuf>, InitError> {
             &(json + "\n"),
             &mut files,
         )?;
-        timing.push_str(&format!(
-            "\n[[scene]]\ndir = \"scenes/{}\"\nduration_ms = {}\n",
-            scene.id,
-            at + TAIL_MS
-        ));
-        if scene.id == CROSSFADE_INTO {
-            timing.push_str("transition = \"crossfade\"\n");
-        }
     }
-    write(root, "timing.toml", &timing, &mut files)?;
     files.sort();
     Ok(files)
 }
