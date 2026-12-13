@@ -1,6 +1,8 @@
 ---
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
+explainer_version: 0.1.0
+hash: 825da4462fd7b369719bdf98874a3f31ffb4ecb610e52c345ca06513bc954d19
 ---
 
 # Explainer
@@ -26,6 +28,18 @@ guessing, because the rules change with the binary.
    `explainer docs voice` explains the voice config.
 
 ## Loop
+
+The whole path, from a new project to a video:
+
+```sh
+explainer init my-video
+explainer check my-video
+explainer layout my-video
+explainer verify my-video
+explainer render my-video
+```
+
+The steps:
 
 1. `explainer init <dir>` writes a three-scene sample that passes `check` and renders. Edit it.
    - `video.toml`: title, size, fps, and one `[[scene]] id = "..."` per scene.
@@ -96,21 +110,126 @@ Worked example (the init sample's `kit` scene):
 </div>
 ```
 
-## Exit codes
+## Command reference
 
-Every failure prints one error line on stderr: `error: <message>` as text, or
-`{"error":{"code","message"}}` with `--json`. Warnings print as `warning: <message>` on stderr.
+Global flags, accepted by every command:
 
-| Exit | Code | Meaning |
-|---|---|---|
-| 0 | | success |
-| 1 | `failure` | a check found problems (check, layout, verify, voice --dry-run, doctor with ffmpeg or the browser missing), or something failed while rendering (a crashed browser, a failed encode) |
-| 2 | `usage` | a bad flag or argument, an unknown cue or bad `--at`, no voice config or an unset API key variable |
-| 3 | `not_found` | an unknown scene id |
-| 4 | `invalid` | a project or timing file that cannot load, a scene that fails, a target that is not a directory (`init`) |
-| 4 | `refused` | a sample file that already exists, or a symlink in the way (`init`) |
-| 6 | `unavailable` | ffmpeg, the browser, the type checker or the voice provider is missing, cannot run or cannot be reached (see `explainer doctor`) |
-| 8 | `storage` | an output cannot be written |
+- `--db <DB>`: Database file (`EXPLAINER_DB`)
+- `--json`: Print JSON (`EXPLAINER_FORMAT=json`)
+- `--text`: Print text (`EXPLAINER_FORMAT=text`)
+
+### `explainer init <DIR>`
+
+Write a minimal sample project into a directory, refusing to overwrite any file
+
+- `<DIR>`: The directory to create (required)
+
+### `explainer doctor [OPTIONS]`
+
+Report whether ffmpeg, the browser and a TypeScript checker are available
+
+- `--install`: Download the pinned browser into the user cache if none is available
+
+### `explainer render <TIMING> [OPTIONS]`
+
+Render a project to an MP4 (or a PNG sequence with --frames)
+
+- `<TIMING>`: The project directory or its video.toml (durations, narration and transitions come from the takes), or a hand-written timing TOML file (required)
+- `--out <OUT>`: MP4 to write; missing directories are created (default: out/video.mp4 in the project, or the timing file with an .mp4 extension)
+- `--frames <FRAMES>`: Write numbered PNGs into this directory instead of an MP4
+- `--workers <WORKERS>`: Browser processes rendering in parallel (default 4)
+- `--shuffle-seed <SHUFFLE_SEED>`: Permute the order chunks are handed to workers (the output must not change)
+- `--captions <CAPTIONS>`: Burn this SRT file into the MP4 (not with --frames)
+
+### `explainer preview [DIR] [OPTIONS]`
+
+Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change
+
+- `<DIR>`: The project directory (holds video.toml) (default .)
+- `--port <PORT>`: Port to listen on (0 picks a free one) (default 0)
+- `--open`: Open the page in the default browser
+
+### `explainer captions [DIR] [OPTIONS]`
+
+Write captions (SRT or WebVTT) from the narration text and word times
+
+- `<DIR>`: The project directory (holds video.toml and takes/) (default .)
+- `--format <FORMAT>` (values: srt, vtt; default srt)
+- `--out <OUT>`: File to write (default: out/captions.srt or .vtt in the project)
+
+### `explainer verify <TIMING> [OPTIONS]`
+
+Render sampled frames in two different ways and fail if any differ
+
+- `<TIMING>`: The project directory or its video.toml, or a hand-written timing TOML file (required)
+- `--all`: Compare every frame instead of a sample
+
+### `explainer still <SCENE> [OPTIONS]`
+
+Write one frame of a scene as a PNG
+
+- `<SCENE>`: Scene id from video.toml (required)
+- `--at <AT>`: Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from <mark> in narration.xml (required)
+- `--dir <DIR>`: The project directory (holds video.toml) (default .)
+- `--out <OUT>`: File to write (default: out/<scene>-<ms>ms.png under --dir)
+
+### `explainer check [DIR]`
+
+Validate scene code against the authoring deny list; exit 1 on findings
+
+- `<DIR>`: The project directory (holds video.toml) (default .)
+
+### `explainer layout [DIR] [OPTIONS]`
+
+Measure each scene's boxes at sampled times; report overlaps, clipped text and off-canvas elements; exit 1 on findings
+
+- `<DIR>`: The project directory (holds video.toml) (default .)
+- `--scene <SCENE>`: Only this scene
+- `--min-area <MIN_AREA>`: Ignore overlaps and clipping smaller than this many square pixels (default 100)
+
+### `explainer voice [DIR] [OPTIONS]`
+
+Generate takes/<id>.wav and .words.json for missing or stale scenes
+
+- `<DIR>`: The project directory (holds video.toml) (default .)
+- `--scene <SCENE>`: Only this scene
+- `--dry-run`: Report missing and stale takes without calling a provider; exit 1 if any
+
+### `explainer schema [NAME]`
+
+Print a JSON schema (or TypeScript declarations) for a file or output format
+
+- `<NAME>`: video, take, init, check, layout, voice, doctor, render, verify, still, scene or kit. Omit to list them
+
+### `explainer docs [TOPIC]`
+
+Print authoring documentation. Omit the topic to list the topics
+
+- `<TOPIC>`: scene, rules, kit, types, preview, timing, voice or layout
+
+Exit codes:
+
+| Code | Name | Meaning | What to do |
+| --- | --- | --- | --- |
+| 0 |  | Success | Read the result on standard output. |
+| 1 | `failure` | Unexpected error, or a check that found problems | A check, layout, verify or voice --dry-run found problems: read the findings and fix the project. With an error line instead, report it. |
+| 2 | `usage` | Malformed command line or request | Fix the command. Run it with --help. |
+| 3 | `not_found` | Missing target or no running server | Check the id, or start the server. |
+| 4 | `invalid`, `refused` | Content rejected, or a rule forbids the action | A project or timing file cannot load, or init refused to overwrite a file: read the message, fix the file or pick another directory. |
+| 5 | `conflict` | Another writer got there first | Read the current state, merge, then retry. Do not drop the check that failed. |
+| 6 | `unavailable` | A program the tool needs is missing or cannot run | A program or service is missing or unreachable, not your files: run `explainer doctor`. |
+| 7 |  | Timed out, and a result is printed | Run the command again to keep waiting. |
+| 8 | `storage`, `busy` | Database, schema or file system error | Retry once if the code is busy. Otherwise report it. |
+
+## Long text
+
+Pass long or Markdown text through standard input with a quoted heredoc, so the shell changes nothing:
+
+    explainer <command> --<field>-file - <<'EOF'
+    Text with `backticks`, $(parentheses) and "quotes" arrives as written.
+    EOF
+
+Only one argument per call can read standard input. For several long fields, write each to a file and pass its `--<field>-file` flag.
 
 ## Rules that matter
 

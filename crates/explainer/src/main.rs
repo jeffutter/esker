@@ -32,6 +32,8 @@ mod render_tests;
 mod results;
 #[cfg(test)]
 mod runtime_tests;
+#[cfg(test)]
+mod skill_tests;
 mod stage;
 mod still;
 mod strip;
@@ -52,8 +54,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use belay_cli::{Cli, CliError, Parsed, args_from_process, env_from_process, run_async};
-use belay_core::{Categorize, Category, RawText, ToolInfo, Warning};
+use belay_cli::{
+    Cli, CliError, Completions, Parsed, Shell, args_from_process, env_from_process, run_async,
+};
+use belay_core::{Categorize, Category, RawText, Specs, ToolInfo, Warning};
+use belay_skill::Skill;
 use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use thiserror::Error;
@@ -87,6 +92,20 @@ impl Parsed for Root {
 
 #[derive(Subcommand, belay_core::Specs)]
 enum Command {
+    /// Print the agent skill, or check an installed copy.
+    #[belay(local, needs_dir, hidden_from_skill)]
+    Skill {
+        /// Compare this file with the skill instead of printing it.
+        #[arg(long, value_name = "PATH")]
+        check: Option<PathBuf>,
+    },
+    /// Print the completions of this tool for a shell.
+    #[belay(local, hidden_from_skill)]
+    Completions {
+        /// The shell to complete for.
+        #[arg(value_enum)]
+        shell: Shell,
+    },
     /// Write a minimal sample project into a directory, refusing to overwrite any file.
     #[belay(writes)]
     Init {
@@ -255,6 +274,9 @@ enum MainError {
     /// `schema` or `docs` was given a name that does not exist.
     #[error(transparent)]
     Contract(#[from] belay_cli::ContractError),
+    /// The skill's template does not fit its commands, or a skill file cannot be read.
+    #[error(transparent)]
+    Skill(#[from] belay_skill::Error),
     /// The runtime of `preview` could not start.
     #[error("cannot start the async runtime")]
     Runtime(#[source] io::Error),
@@ -280,6 +302,7 @@ impl Categorize for MainError {
             Self::Paths(e) => e.category(),
             Self::Missing(_) | Self::Install(_) | Self::Typecheck(_) => Category::Unavailable,
             Self::Contract(e) => e.category(),
+            Self::Skill(e) => e.category(),
             Self::Runtime(_) => Category::Storage,
         }
     }
@@ -671,6 +694,34 @@ fn doctor_command(cli: &Cli, install: bool) -> Result<doctor::DoctorReport, Main
     ))
 }
 
+/// The agent skill: `skill/template.md` with the command reference generated from the CLI.
+/// `skills/explainer/SKILL.md` is its output; regenerate it with
+/// `cargo run -p explainer -- skill > skills/explainer/SKILL.md`.
+pub(crate) fn skill() -> Skill<'static> {
+    Skill {
+        tool: &TOOL,
+        description: "Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.",
+        template: include_str!("../skill/template.md"),
+        slots: &[],
+        command: Root::command(),
+        specs: Command::specs(),
+        advice: &[
+            (
+                1,
+                "A check, layout, verify or voice --dry-run found problems: read the findings and fix the project. With an error line instead, report it.",
+            ),
+            (
+                4,
+                "A project or timing file cannot load, or init refused to overwrite a file: read the message, fix the file or pick another directory.",
+            ),
+            (
+                6,
+                "A program or service is missing or unreachable, not your files: run `explainer doctor`.",
+            ),
+        ],
+    }
+}
+
 fn main() -> ExitCode {
     let (cli, root) = match Cli::parse::<Root>(&TOOL, args_from_process(), env_from_process()) {
         Ok(parsed) => parsed,
@@ -684,6 +735,15 @@ fn main() -> ExitCode {
             let result = doctor_command(&cli, install);
             cli.finish(result)
         }
+        Command::Skill { check: None } => cli.finish(skill().generate().map_err(MainError::from)),
+        Command::Skill { check: Some(path) } => {
+            cli.finish(skill().check(&path).map_err(MainError::from))
+        }
+        Command::Completions { shell } => cli.finish(Ok::<_, MainError>(Completions::new(
+            Root::command(),
+            shell,
+            TOOL.name,
+        ))),
         Command::Init { dir } => cli.finish(init_command(dir)),
         Command::Render {
             timing,
