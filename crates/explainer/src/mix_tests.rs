@@ -39,6 +39,7 @@ fn video(effects: Vec<crate::project::Effect>) -> Video {
         fps: 30,
         browser: None,
         voice: None,
+        style: None,
         loudness_lufs: None,
         scenes: vec![scene("a"), scene("b")],
         music: vec![crate::project::Music {

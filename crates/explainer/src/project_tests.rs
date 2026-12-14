@@ -162,3 +162,36 @@ fn orphan_takes_lists_takes_without_a_scene_sorted() {
         "takes/old.words.json has no scene \"old\" in video.toml (delete it)"
     );
 }
+
+fn style_project(video_extra: &str, with_style: bool) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("scenes")).unwrap();
+    let toml = format!("schema = 1\ntitle = \"t\"\nsize = [320, 180]\nfps = 30\n{video_extra}\n");
+    std::fs::write(tmp.path().join("video.toml"), toml).unwrap();
+    if with_style {
+        let d = tmp.path().join("styles/ink");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("tokens.css"), ":root { --a: 1; }").unwrap();
+        std::fs::write(d.join("STYLE.md"), "x").unwrap();
+    }
+    tmp
+}
+
+#[test]
+fn style_key_loads_the_named_style() {
+    let tmp = style_project("style = \"ink\"", true);
+    let v = Video::load(tmp.path()).expect("load");
+    assert_eq!(v.style.unwrap().name, "ink");
+    let tmp = style_project("", false);
+    assert!(Video::load(tmp.path()).unwrap().style.is_none());
+}
+
+#[test]
+fn unknown_style_names_video_toml_line() {
+    let tmp = style_project("style = \"gone\"", false);
+    let e = Video::load(tmp.path()).unwrap_err().to_string();
+    assert!(
+        e.contains("video.toml:5:") && e.contains("style \"gone\" not found"),
+        "{e}"
+    );
+}

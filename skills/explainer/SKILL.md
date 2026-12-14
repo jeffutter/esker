@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: bd0e63b94f49ce2c6bac06b4445775f43c21f8662f15d09d27bd31384a13bb27
+hash: 5bff3a647e17358b13f358ba400d06ac524c26ad261eaed82d0e52bb52e5d6ea
 ---
 
 # Explainer
@@ -208,11 +208,12 @@ Print a JSON schema (or TypeScript declarations) for a file or output format
 
 - `<NAME>`: video, take, init, check, layout, voice, doctor, render, verify, still, scene or kit. Omit to list them
 
-### `explainer docs [TOPIC]`
+### `explainer docs [TOPIC] [NAME]`
 
 Print authoring documentation. Omit the topic to list the topics
 
-- `<TOPIC>`: scene, rules, kit, types, preview, timing, voice or layout
+- `<TOPIC>`: scene, rules, kit, types, preview, timing, voice, layout or style
+- `<NAME>`: With `style`: print only that style's STYLE.md (project styles, then built-in)
 
 Exit codes:
 

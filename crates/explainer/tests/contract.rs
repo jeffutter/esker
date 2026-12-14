@@ -274,3 +274,55 @@ fn declaration_schemas_print_unchanged_in_both_formats() {
         assert_eq!(text.trim_end(), dts.trim_end(), "{name}");
     }
 }
+
+fn style_project() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("styles/ink");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tokens.css"), ":root { --color-ink: #111; }").unwrap();
+    std::fs::write(dir.join("STYLE.md"), "Ink on paper.\n").unwrap();
+    tmp
+}
+
+#[test]
+fn docs_style_prints_the_format_and_lists_in_the_index() {
+    let doc = stdout(&["docs", "style"]);
+    for w in [
+        "tokens.css",
+        "STYLE.md",
+        "--color-*",
+        "--fill-*",
+        "--font-*",
+        "--stroke",
+        "--space-*",
+    ] {
+        assert!(doc.contains(w), "{w}");
+    }
+    assert!(stdout(&["docs"]).contains("style"));
+}
+
+#[test]
+fn docs_style_name_prints_only_that_styles_style_md() {
+    let tmp = style_project();
+    let out = common::explainer()
+        .args(["docs", "style", "ink"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "Ink on paper.\n");
+}
+
+#[test]
+fn docs_style_unknown_name_lists_the_available_styles() {
+    let tmp = style_project();
+    let out = common::explainer()
+        .args(["docs", "style", "nope"])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(err.contains("nope") && err.contains("ink"), "{err}");
+}

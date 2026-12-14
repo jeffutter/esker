@@ -52,6 +52,9 @@ mod skill_tests;
 mod stage;
 mod still;
 mod strip;
+mod style;
+#[cfg(test)]
+mod style_tests;
 mod transition;
 #[cfg(test)]
 mod transition_tests;
@@ -263,8 +266,10 @@ enum Command {
     /// Print authoring documentation. Omit the topic to list the topics.
     #[belay(local)]
     Docs {
-        /// scene, rules, kit, types, preview, timing, voice or layout.
+        /// scene, rules, kit, types, preview, timing, voice, layout or style.
         topic: Option<String>,
+        /// With `style`: print only that style's STYLE.md (project styles, then built-in).
+        name: Option<String>,
     },
 }
 
@@ -829,10 +834,17 @@ fn main() -> ExitCode {
                 .schema_reply(name.as_deref())
                 .map_err(MainError::from),
         ),
-        Command::Docs { topic } => cli.finish(
-            contract::contract()
-                .docs_reply(topic.as_deref())
-                .map_err(MainError::from),
+        Command::Docs { topic, name } => cli.finish(
+            match (topic.as_deref(), name.as_deref()) {
+                (Some("style"), Some(name)) => style::style_md_reply(Path::new("."), name),
+                (_, Some(_)) => Err(belay_cli::ContractError::Unknown {
+                    kind: "doc topic with a name (only `style` takes one)",
+                    name: topic.unwrap_or_default(),
+                    valid: "style".to_string(),
+                }),
+                (topic, None) => contract::contract().docs_reply(topic),
+            }
+            .map_err(MainError::from),
         ),
     }
 }

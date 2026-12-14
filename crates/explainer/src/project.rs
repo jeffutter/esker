@@ -93,6 +93,12 @@ pub struct Video {
     pub browser: Option<String>,
     pub voice: Option<String>,
     pub loudness_lufs: Option<f64>,
+    /// The style named by `style` in video.toml, validated at load.
+    #[allow(
+        dead_code,
+        reason = "later EXP-28 subtasks read it; this one loads and validates it"
+    )]
+    pub style: Option<crate::style::Style>,
     pub scenes: Vec<Scene>,
     pub music: Vec<Music>,
     pub effects: Vec<Effect>,
@@ -252,6 +258,9 @@ pub(crate) struct RawVideo {
     voice: Option<String>,
     /// Integrated loudness target in LUFS; the mix defaults to -16.
     loudness_lufs: Option<f64>,
+    /// Name of a style: a directory `styles/<name>/` in the project or a built-in one.
+    #[schemars(with = "Option<String>")]
+    style: Option<Spanned<String>>,
     #[serde(default)]
     scene: Vec<RawScene>,
     #[serde(default)]
@@ -451,6 +460,17 @@ impl Video {
             scenes.push(scene);
         }
 
+        let style = match &raw.style {
+            None => None,
+            Some(name) => {
+                let line = line_at(&src, name.span().start);
+                Some(
+                    crate::style::Style::resolve(dir, name.get_ref())
+                        .map_err(|e| err(&toml_path, line, e.message))?,
+                )
+            }
+        };
+
         let mut effects = Vec::new();
         for e in &raw.effect {
             let line = line_at(&src, e.at.span().start);
@@ -481,6 +501,7 @@ impl Video {
             browser: raw.browser,
             loudness_lufs: raw.loudness_lufs,
             voice: raw.voice,
+            style,
             scenes,
             music: raw
                 .music

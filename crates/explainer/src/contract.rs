@@ -117,7 +117,47 @@ pub fn contract() -> Contract {
             "`layout`: overlap, clipping and off-canvas findings, data-overlap-ok",
             LAYOUT_DOC,
         )
+        .doc(
+            "style",
+            "a style: tokens.css, STYLE.md, sample scenes; `docs style <name>` prints one STYLE.md",
+            STYLE_DOC,
+        )
 }
+
+const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
+
+  styles/<name>/
+    tokens.css    CSS custom properties, the only place colours, fonts and sizes are chosen
+    STYLE.md      what the style looks like and when to use each token
+    scenes/       optional, at most three sample scenes to copy from
+
+Select it in video.toml with `style = "<name>"`. The name is lowercase letters, digits and "-".
+The project's styles/<name>/ is used first, then the styles built into explainer. A project
+directory that is broken is an error; it does not fall back to a built-in of the same name.
+`explainer docs style <name>` prints that style's STYLE.md and nothing else.
+
+Validation, each failure naming the file and the fix:
+- tokens.css exists, is not empty, declares at least one custom property (`--name: value`) and
+  has balanced braces.
+- STYLE.md exists and is not empty.
+- scenes/ holds at most three entries.
+
+Token naming. Declare tokens on :root with these prefixes:
+  --color-*   text and background colours:   --color-ink, --color-paper, --color-accent
+  --fill-*    shape fills in diagrams:       --fill-node, --fill-highlight
+  --font-*    font families and sizes:       --font-body, --font-mono, --font-size-title
+  --stroke    the line width of diagram strokes (a single token)
+  --space-*   gaps and padding:              --space-1, --space-2, --space-3
+
+Using tokens in scenes. Scene code and inline SVG refer to tokens with var(), never a literal
+value:
+
+  <rect fill="var(--fill-node)" stroke="var(--color-ink)" stroke-width="var(--stroke)"/>
+  <text style="font-family: var(--font-body); fill: var(--color-ink)">label</text>
+
+STYLE.md holds what tokens.css cannot say: the mood, which token goes with which role, what to
+avoid, and how a typical scene is laid out.
+"#;
 
 const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export:
 
@@ -522,7 +562,7 @@ mod tests {
         let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
             panic!("no topic lists the index");
         };
-        assert_eq!(entries.len(), 8);
+        assert_eq!(entries.len(), 9);
         for e in entries {
             assert!(docs(&e.name).is_some(), "{}", e.name);
         }

@@ -1,0 +1,288 @@
+//! A style is a directory: `tokens.css` (CSS custom properties), `STYLE.md` (how to use them)
+//! and up to three sample scenes under `scenes/`. This module finds and validates one; callers
+//! ask it and never read the directory themselves.
+
+use belay_core::{Categorize, Category};
+use std::path::Path;
+
+/// Sample scenes a style may carry. More would cost an author more tokens than they teach.
+pub const MAX_SAMPLE_SCENES: usize = 3;
+
+/// A style that is missing, incomplete or malformed. The message names the file and the fix.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct StyleError {
+    pub message: String,
+}
+
+impl Categorize for StyleError {
+    fn category(&self) -> Category {
+        Category::Invalid
+    }
+}
+
+fn invalid(message: impl Into<String>) -> StyleError {
+    StyleError {
+        message: message.into(),
+    }
+}
+
+/// A style shipped inside the binary.
+struct BuiltIn {
+    name: &'static str,
+    tokens_css: &'static str,
+    style_md: &'static str,
+}
+
+/// Empty until the first built-in style lands.
+const BUILT_IN: &[BuiltIn] = &[];
+
+#[derive(Debug, Clone)]
+#[allow(
+    dead_code,
+    reason = "later EXP-28 subtasks read name and sample_scenes; this one loads and validates them"
+)]
+pub struct Style {
+    pub name: String,
+    tokens_css: String,
+    style_md: String,
+    /// Names of the entries under `scenes/`, sorted. Empty for a built-in.
+    pub sample_scenes: Vec<String>,
+}
+
+#[allow(
+    dead_code,
+    reason = "the render and init subtasks of EXP-28 read the style; this one defines and validates it"
+)]
+impl Style {
+    pub fn tokens_css(&self) -> &str {
+        &self.tokens_css
+    }
+
+    pub fn style_md(&self) -> &str {
+        &self.style_md
+    }
+
+    /// Finds `styles/<name>/` in the project, then the built-in styles. A project directory
+    /// that exists but is broken is an error; it does not fall back to a built-in of that name.
+    pub fn resolve(project_dir: &Path, name: &str) -> Result<Style, StyleError> {
+        check_name(name)?;
+        let dir = project_dir.join("styles").join(name);
+        if dir.is_dir() {
+            return Style::load(name, &dir);
+        }
+        if let Some(b) = BUILT_IN.iter().find(|b| b.name == name) {
+            return Ok(Style {
+                name: name.to_string(),
+                tokens_css: b.tokens_css.to_string(),
+                style_md: b.style_md.to_string(),
+                sample_scenes: Vec::new(),
+            });
+        }
+        let available = available(project_dir);
+        Err(invalid(format!(
+            "style \"{name}\" not found: there is no {} and no built-in style of that name \
+             (available: {}). Create that directory with tokens.css and STYLE.md; \
+             `explainer docs style` describes the format",
+            dir.display(),
+            if available.is_empty() {
+                "none".to_string()
+            } else {
+                available.join(", ")
+            }
+        )))
+    }
+
+    /// Reads and validates the style directory `dir`.
+    pub fn load(name: &str, dir: &Path) -> Result<Style, StyleError> {
+        let tokens_path = dir.join("tokens.css");
+        let tokens_css = std::fs::read_to_string(&tokens_path).map_err(|e| {
+            invalid(format!(
+                "{}: cannot read ({e}); a style needs a tokens.css of CSS custom properties, \
+                 see `explainer docs style`",
+                tokens_path.display()
+            ))
+        })?;
+        check_tokens(&tokens_path, &tokens_css)?;
+
+        let md_path = dir.join("STYLE.md");
+        let style_md = std::fs::read_to_string(&md_path).map_err(|e| {
+            invalid(format!(
+                "{}: cannot read ({e}); a style needs a STYLE.md saying when to use each token, \
+                 see `explainer docs style`",
+                md_path.display()
+            ))
+        })?;
+        if style_md.trim().is_empty() {
+            return Err(invalid(format!(
+                "{}: is empty; write when to use each token and what the style looks like",
+                md_path.display()
+            )));
+        }
+
+        let scenes_dir = dir.join("scenes");
+        let mut sample_scenes = Vec::new();
+        if scenes_dir.is_dir() {
+            let entries = std::fs::read_dir(&scenes_dir)
+                .map_err(|e| invalid(format!("{}: cannot read ({e})", scenes_dir.display())))?;
+            for entry in entries {
+                let entry = entry
+                    .map_err(|e| invalid(format!("{}: cannot read ({e})", scenes_dir.display())))?;
+                sample_scenes.push(entry.file_name().to_string_lossy().into_owned());
+            }
+            sample_scenes.sort();
+        }
+        if sample_scenes.len() > MAX_SAMPLE_SCENES {
+            return Err(invalid(format!(
+                "{}: has {} sample scenes, at most {MAX_SAMPLE_SCENES} are allowed; \
+                 delete the extras",
+                scenes_dir.display(),
+                sample_scenes.len()
+            )));
+        }
+
+        Ok(Style {
+            name: name.to_string(),
+            tokens_css,
+            style_md,
+            sample_scenes,
+        })
+    }
+}
+
+/// A style name is a directory name: lowercase letters, digits and `-`, nothing else.
+pub fn check_name(name: &str) -> Result<(), StyleError> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(invalid(format!(
+            "invalid style name \"{name}\": use lowercase letters, digits and \"-\" only \
+             (it names the directory styles/<name>/)"
+        )));
+    }
+    Ok(())
+}
+
+/// Names of the project's styles (directories under `styles/`) and the built-in ones, sorted.
+pub fn available(project_dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = BUILT_IN.iter().map(|b| b.name.to_string()).collect();
+    if let Ok(entries) = std::fs::read_dir(project_dir.join("styles")) {
+        for e in entries.flatten() {
+            if e.path().is_dir() {
+                names.push(e.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// `tokens.css` must hold at least one `--name: value` declaration and balanced braces.
+/// This is a text scan, not a CSS parser: it catches an empty or truncated file, which is
+/// what an author gets wrong.
+fn check_tokens(path: &Path, css: &str) -> Result<(), StyleError> {
+    if css.trim().is_empty() {
+        return Err(invalid(format!(
+            "{}: is empty; declare custom properties such as `:root {{ --color-ink: #111; }}`",
+            path.display()
+        )));
+    }
+    let mut depth: i64 = 0;
+    let mut declarations = 0;
+    let mut chars = css.chars().peekable();
+    let mut prev = ' ';
+    while let Some(c) = chars.next() {
+        match c {
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut last = ' ';
+                let mut closed = false;
+                for d in chars.by_ref() {
+                    if last == '*' && d == '/' {
+                        closed = true;
+                        break;
+                    }
+                    last = d;
+                }
+                if !closed {
+                    return Err(invalid(format!(
+                        "{}: has a comment that never closes; add the closing */",
+                        path.display()
+                    )));
+                }
+            }
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return Err(invalid(format!(
+                        "{}: has a closing brace with no opening one; remove it",
+                        path.display()
+                    )));
+                }
+            }
+            '-' if chars.peek() == Some(&'-') && !prev.is_alphanumeric() && prev != '-' => {
+                chars.next();
+                let mut ident = 0;
+                while chars
+                    .peek()
+                    .is_some_and(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+                {
+                    chars.next();
+                    ident += 1;
+                }
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                if ident > 0 && chars.peek() == Some(&':') {
+                    declarations += 1;
+                }
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    if depth != 0 {
+        return Err(invalid(format!(
+            "{}: has {depth} unclosed brace(s); add the missing }}",
+            path.display()
+        )));
+    }
+    if declarations == 0 {
+        return Err(invalid(format!(
+            "{}: declares no custom property; add lines such as `--color-ink: #111;` \
+             inside `:root {{ }}`",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// The `docs style <name>` body: that style's STYLE.md only.
+pub fn style_md_reply(
+    project_dir: &Path,
+    name: &str,
+) -> Result<belay_cli::ContractReply, belay_cli::ContractError> {
+    let unknown = || belay_cli::ContractError::Unknown {
+        kind: "style",
+        name: name.to_string(),
+        valid: available(project_dir).join(", "),
+    };
+    if check_name(name).is_err() {
+        return Err(unknown());
+    }
+    let dir = project_dir.join("styles").join(name);
+    if dir.is_dir() {
+        return std::fs::read_to_string(dir.join("STYLE.md"))
+            .map(belay_cli::ContractReply::Body)
+            .map_err(|_| unknown());
+    }
+    BUILT_IN
+        .iter()
+        .find(|b| b.name == name)
+        .map(|b| belay_cli::ContractReply::Body(b.style_md.to_string()))
+        .ok_or_else(unknown)
+}
