@@ -1,0 +1,19 @@
+name: Security audit
+
+on:
+  schedule:
+    # Runs at 00:00 UTC everyday
+    - cron: '0 0 * * *'
+  push:
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+  pull_request:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  audit:
+    uses: jeffutter/belay/.github/workflows/rust-audit.yml@82fd48162883d5469058f153749a7a4015bfe407

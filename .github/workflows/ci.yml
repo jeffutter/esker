@@ -1,0 +1,44 @@
+name: CI # Continuous Integration
+
+# Browser-backed tests. Chrome hangs in the Darwin Nix build sandbox, so the flake's nextest
+# check excludes the integration binaries that drive a browser (init, layout, still, preview,
+# verify) and leaves ESKER_BROWSER unset so the unit tests that need one skip themselves. That
+# leaves them unrun by `nix flake check`. They run in the separate `browser-tests` job below,
+# on ubuntu-latest only, outside the Nix build sandbox: `nix develop -c cargo test --workspace`
+# uses the devShell, which sets ESKER_BROWSER to the playwright chromium from nix. Verified on
+# the x86_64-linux workstation, where the whole workspace test run passes that way. macOS stays
+# out of this job because the Darwin hang is the reason the tests are excluded in the first place.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # `nix flake check` runs the crane checks in flake.nix: build, clippy, fmt and
+  # nextest (without the browser-backed binaries, see above).
+  ci:
+    uses: jeffutter/belay/.github/workflows/rust-ci.yml@82fd48162883d5469058f153749a7a4015bfe407
+    with:
+      cachix-name: jeffutter
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  browser-tests:
+    name: Browser tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ github.token }}
+      - uses: cachix/cachix-action@v17
+        with:
+          name: jeffutter
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - run: nix develop --accept-flake-config -c cargo test --workspace
