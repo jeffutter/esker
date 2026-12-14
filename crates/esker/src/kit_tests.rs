@@ -18,6 +18,7 @@ macro_rules! row {
 // mid-effect and 1500 is after it, so each effect should give four distinct frames.
 row!(kit_build, "kit-build", 4);
 row!(kit_draw, "kit-draw", 4);
+row!(kit_draw_arrow, "kit-draw-arrow", 4);
 row!(kit_swing, "kit-swing", 4);
 row!(kit_rise, "kit-rise", 4);
 row!(kit_pop, "kit-pop", 4);
@@ -71,6 +72,57 @@ async fn build_draws_the_outline_then_fills() {
     // Seeking back must restore the earlier state: a function of t alone.
     let (off, fill) = circle_state(&stage, 550.0).await;
     assert!(off > 0.0 && off < 1.0 && fill == 0.0);
+    stage.close().await.unwrap();
+}
+
+/// The shaft's dashoffset and the opacity of the head and of the label of connect() group `id`
+/// at time `ms`.
+async fn arrow_state(stage: &Stage, id: &str, ms: f64) -> (f64, f64, f64) {
+    stage.seek(ms).await.unwrap();
+    let s = stage
+        .eval_string(&format!(
+            "(() => {{ const [line, head, label] = document.getElementById('scene-root').shadowRoot.getElementById('{id}').children; \
+             return [getComputedStyle(line).strokeDashoffset, getComputedStyle(head).opacity, getComputedStyle(label).opacity].map(parseFloat).join(',') }})()"
+        ))
+        .await
+        .unwrap();
+    let v: Vec<f64> = s.split(',').map(|n| n.parse().unwrap()).collect();
+    (v[0], v[1], v[2])
+}
+
+#[tokio::test]
+async fn draw_and_build_reveal_a_connect_arrow_shaft_first() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-draw-arrow"), SIZE)
+        .await
+        .unwrap();
+    // at=250, duration=1000: shaft from 250 to 1050, head and label from 1050 to 1250.
+    // "wrapped" is drawn through the <g> around it.
+    for id in ["drawn", "built", "wrapped"] {
+        // Opacity 0 hides the head's fill and its outline.
+        assert_eq!(
+            arrow_state(&stage, id, 0.0).await,
+            (1.0, 0.0, 0.0),
+            "{id}: hidden before at"
+        );
+        let (off, head, label) = arrow_state(&stage, id, 650.0).await;
+        assert!(off > 0.0 && off < 1.0, "{id}: shaft partly drawn, {off}");
+        assert_eq!((head, label), (0.0, 0.0), "{id}: head waits for the shaft");
+        let (off, head, _) = arrow_state(&stage, id, 1040.0).await;
+        assert!(off > 0.0 && off < 0.05, "{id}: shaft nearly there, {off}");
+        assert_eq!(head, 0.0, "{id}: head waits for the shaft");
+        let (off, head, _) = arrow_state(&stage, id, 1150.0).await;
+        assert_eq!(off, 0.0, "{id}: shaft complete");
+        assert!(head > 0.0 && head < 1.0, "{id}: head partly in, {head}");
+        assert_eq!(
+            arrow_state(&stage, id, 1500.0).await,
+            (0.0, 1.0, 1.0),
+            "{id}: complete"
+        );
+        let (off, head, label) = arrow_state(&stage, id, 650.0).await;
+        assert!(off > 0.0 && off < 1.0, "{id}: seeking back, {off}");
+        assert_eq!((head, label), (0.0, 0.0), "{id}: seeking back");
+    }
     stage.close().await.unwrap();
 }
 

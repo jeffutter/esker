@@ -42,6 +42,27 @@ function strokeReveal(scene: SceneLike, shape: SVGGeometryElement, at: number, d
 	scene.animate(shape, [{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { at, duration, easing });
 }
 
+/**
+ * Animates every connect() arrow at or inside `el` as one arrow: the shaft is revealed from start
+ * to tip over the first 80% of the duration, then the head and the label fade in over the rest.
+ * Returns the shapes of `el` that belong to no arrow, for the caller's own outline effect.
+ */
+function revealArrows(scene: SceneLike, el: Element, at: number, duration: number, easing: string): SVGGeometryElement[] {
+	const arrows = [...el.querySelectorAll("[data-arrow]")];
+	if (el.matches("[data-arrow]")) arrows.push(el);
+	const shaftMs = duration * 0.8;
+	for (const arrow of arrows) {
+		// connect() appends the shaft first.
+		const [shaft, ...tip] = arrow.children;
+		strokeReveal(scene, shaft as SVGGeometryElement, at, shaftMs, easing);
+		// Opacity, not the outline: it hides the head's fill too, and the label has no outline.
+		for (const part of tip) {
+			scene.animate(part, [{ opacity: 0 }, { opacity: 1 }], { at: at + shaftMs, duration: duration - shaftMs, easing });
+		}
+	}
+	return shapesOf(el).filter((s) => !arrows.some((arrow) => arrow.contains(s)));
+}
+
 export function fade(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const { at, duration, easing } = opts(scene, o, 500);
 	scene.animate(el, [{ opacity: 0 }, { opacity: 1 }], { at, duration, easing });
@@ -132,20 +153,23 @@ export function swing(scene: SceneLike, el: Element, o: EffectOptions & { angle?
 	);
 }
 
-/** Draws the outline of an SVG shape (or of every shape in a group). Fill is not touched. */
+/**
+ * Draws the outline of an SVG shape (or of every shape in a group). Fill is not touched, except
+ * that a connect() arrow draws its shaft first and shows its head and label when the shaft is there.
+ */
 export function draw(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const { at, duration, easing } = opts(scene, o, 800);
-	for (const s of shapesOf(el)) strokeReveal(scene, s, at, duration, easing);
+	for (const s of revealArrows(scene, el, at, duration, easing)) strokeReveal(scene, s, at, duration, easing);
 }
 
 /**
  * Draws the outline over the first 60% of the duration, then fades the fill in over
- * the rest. Before the fill starts its opacity is 0.
+ * the rest. Before the fill starts its opacity is 0. A connect() arrow is revealed as draw() does it.
  */
 export function build(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const { at, duration, easing } = opts(scene, o, 1000);
 	const strokeMs = duration * 0.6;
-	for (const s of shapesOf(el)) {
+	for (const s of revealArrows(scene, el, at, duration, easing)) {
 		strokeReveal(scene, s, at, strokeMs, easing);
 		scene.animate(s, [{ fillOpacity: 0 }, { fillOpacity: 1 }], {
 			at: at + strokeMs,
@@ -280,8 +304,8 @@ function boxInSvg(el: SVGGraphicsElement, svg: SVGSVGElement): { x0: number; y0:
  * lies on the border of `toEl`, whatever the stroke width. The head is a closed path drawn here
  * (no <marker>), so no refX or markerUnits is involved. `side` is the side of `toEl` the tip lands
  * on (default "auto": the side facing `fromEl`). Borders are the geometric bounding boxes (getBBox,
- * stroke excluded), measured at mount from the elements' resting geometry. Returns the new <g>;
- * its head path carries data-tip="x,y", the visible tip in the SVG's user space.
+ * stroke excluded), measured at mount from the elements' resting geometry. Returns the new <g>,
+ * marked data-arrow for draw() and build(); its head path carries data-tip="x,y", the visible tip in the SVG's user space.
  */
 export function connect(
 	scene: SceneLike,
@@ -322,6 +346,7 @@ export function connect(
 	const hw = size * 0.45;
 	const NS = "http://www.w3.org/2000/svg";
 	const g = document.createElementNS(NS, "g");
+	g.setAttribute("data-arrow", "");
 	const line = document.createElementNS(NS, "line");
 	line.setAttribute("x1", String(start.x));
 	line.setAttribute("y1", String(start.y));

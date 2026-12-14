@@ -29,9 +29,16 @@ export function pop(scene: SceneLike, el: Element, o?: EffectOptions): void;
  * keeps the element's own transform and style, and measures the element when called.
  */
 export function swing(scene: SceneLike, el: Element, o?: EffectOptions & { angle?: number }): void;
-/** Draws the outline of an SVG shape or of every shape in a group. Fill is untouched. */
+/**
+ * Draws the outline of an SVG shape or of every shape in a group. Fill is untouched, except on a
+ * connect() arrow (given directly or inside `el`): its shaft draws from start to tip over the first
+ * 80% of the duration, then its head and label fade in. Nothing of the arrow shows before `at`.
+ */
 export function draw(scene: SceneLike, el: Element, o?: EffectOptions): void;
-/** Draws the outline over the first 60% of the duration, then fades the fill in. */
+/**
+ * Draws the outline over the first 60% of the duration, then fades the fill in. A connect() arrow
+ * is revealed as draw() does it instead.
+ */
 export function build(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Highlighter sweep behind text. `color` is any CSS color, default yellow. */
 export function mark(scene: SceneLike, el: Element, o?: EffectOptions & { color?: string }): void;
@@ -87,7 +94,8 @@ export interface ConnectOptions {
  * marker. Borders are geometric bounding boxes (getBBox, stroke excluded), measured at mount from
  * the elements' resting geometry: their own attributes and CSS with no animation or effect
  * applied, so connect may be called before or after effects on the same elements. The arrow does
- * not follow an element that is animated later. Returns the new <g>; its head path has
+ * not follow an element that is animated later. draw() or build() on the returned <g> draws the
+ * shaft first and then shows the head and label. Returns the new <g>; its head path has
  * data-tip="x,y". Throws on an unknown side, a non-SVG element or elements in different SVGs.
  * Call it from mount.
  */
