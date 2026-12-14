@@ -18,18 +18,6 @@ fn fake(dir: &Path, name: &str, version: &str) -> PathBuf {
     p
 }
 
-/// A browser that answers `--version` but, like Chromium in a sandbox, dies when started.
-fn failing_browser(dir: &Path) -> PathBuf {
-    let p = dir.join("browser");
-    std::fs::write(
-        &p,
-        "#!/bin/sh\ncase \"$1\" in --version) echo 'Fake Browser 1.2'; exit 0;; esac\necho 'mach port denied' >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
-}
-
 /// The real browser named by `ESKER_BROWSER`, or None with a note on stderr.
 fn real_browser() -> Option<PathBuf> {
     let p = std::env::var_os("ESKER_BROWSER").filter(|v| !v.is_empty());
@@ -132,7 +120,7 @@ fn missing_tsc_is_not_a_problem() {
 #[test]
 fn browser_that_cannot_launch_is_a_problem_with_its_stderr() {
     let env = Env::new(true, false, true);
-    let browser = failing_browser(env.dir.path());
+    let browser = common::failing_browser(env.dir.path());
     let env = Env {
         browser: Some(browser),
         ..env

@@ -183,12 +183,9 @@ fn the_init_sample_shows_the_paper_background() {
 
 #[test]
 fn a_browser_that_cannot_start_is_unavailable_with_its_stderr_and_a_doctor_pointer() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let dir = init(tmp.path());
-    let browser = tmp.path().join("browser");
-    std::fs::write(&browser, "#!/bin/sh\necho 'mach port denied' >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let browser = common::failing_browser(tmp.path());
     let o = bin()
         .args(["still", "intro", "--at", "0", "--dir"])
         .arg(&dir)

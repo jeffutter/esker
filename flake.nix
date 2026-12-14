@@ -36,6 +36,8 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
             # nixpkgs defaults aws-lc-sys to a system AWS-LC that is not provided; build it from source.
             preBuild = "unset AWS_LC_SYS_USE_SYSTEM";
+            # Tests that build an HTTP client need CA roots; the Linux build sandbox has none.
+            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
             # ffmpeg and ffprobe come from PATH, the browser from ESKER_BROWSER (--set-default so
             # a user override wins). typescript is included, as in the devShell, so `check`
             # type-checks scenes. mkTool appends the shell completions after this block.

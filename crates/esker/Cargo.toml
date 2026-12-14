@@ -42,7 +42,7 @@ png = "0.18"
 rust-embed = "8.14.0"
 notify = "9.0.0"
 tokio-stream = { version = "0.1.19", features = ["sync"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }

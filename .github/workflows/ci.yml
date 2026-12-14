@@ -41,4 +41,7 @@ jobs:
         with:
           name: jeffutter
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      # Ubuntu 24.04 runners block unprivileged user namespaces with AppArmor, which
+      # Chromium's sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: nix develop --accept-flake-config -c cargo test --workspace
