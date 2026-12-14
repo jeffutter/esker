@@ -4,12 +4,12 @@
 # Not a library for crates.io; releases are GitHub tarballs built by cd.yml.
 publish = false
 
-# cd.yml fires on tags matching [v]?N.N.N.
+# cd.yml fires on tags matching vN.N.N.
 tag-name = "v{{version}}"
 allow-branch = ["main"]
 
-# The generated skill carries the crate version; crates/esker/tests/binary.rs and
+# Paths resolve against the crate dir (crates/esker). The generated skill carries the crate version; crates/esker/tests/binary.rs and
 # `esker skill --check` fail unless the release commit updates it too.
 pre-release-replacements = [
-  { file = "skills/esker/SKILL.md", search = 'esker_version: [0-9]+\.[0-9]+\.[0-9]+', replace = 'esker_version: {{version}}', exactly = 1 },
+  { file = "../../skills/esker/SKILL.md", search = 'esker_version: [0-9]+\.[0-9]+\.[0-9]+', replace = 'esker_version: {{version}}', exactly = 1 },
 ]
