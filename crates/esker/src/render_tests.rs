@@ -749,7 +749,7 @@ async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
         return;
     }
     // Three scenes at 25 fps with a crossfade and a wipe (see project_timing_tests::fixture):
-    // 62 + 63 + 50 frames less 18 + 10 overlap frames = 147 frames = 5.88 s.
+    // 85 + 78 + 50 frames less 18 + 10 overlap frames = 185 frames = 7.4 s.
     let (_tmp, dir) = crate::project_timing_tests::project();
     let out = dir.join("out/video.mp4");
     let opts = options(&env, 2, Output::Mp4(out.clone()), None, 8);
@@ -760,7 +760,7 @@ async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
     )
     .await
     .unwrap();
-    assert_eq!(s.frames, 147);
+    assert_eq!(s.frames, 185);
     assert!(s.audio.is_some(), "the takes make a mix");
     assert_eq!(
         probe(
@@ -775,7 +775,7 @@ async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
             ],
             &out
         ),
-        "147"
+        "185"
     );
     assert_eq!(
         probe(
@@ -802,7 +802,7 @@ async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
     )
     .parse()
     .unwrap();
-    assert!((secs - 5.88).abs() < 0.1, "duration {secs}");
+    assert!((secs - 7.4).abs() < 0.1, "duration {secs}");
 }
 
 #[test]

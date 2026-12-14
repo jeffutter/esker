@@ -157,19 +157,23 @@ pub fn frame_rounded_ms(duration_ms: Ms, fps: u32) -> Ms {
 
 /// How long each scene lasts, and which scenes have no take WAV yet.
 pub struct SceneDurations {
-    /// Frame-rounded, in scene order.
+    /// Whole frames, in scene order. Includes the transition into the next scene, which
+    /// overlaps the end of this one.
     pub ms: Vec<Ms>,
     /// Ids of scenes with no `takes/<id>.wav`; their duration comes from the last timed word.
     pub missing_takes: Vec<String>,
 }
 
 /// The one place a scene's length is decided: its narration (the take WAV's length, or the end
-/// of its last timed word when there is no WAV yet) plus `tail_ms`, rounded to whole frames.
+/// of its last timed word when there is no WAV yet) plus `tail_ms`, rounded up to whole frames,
+/// plus the overlap of the transition into the next scene. The next scene therefore starts, and
+/// speaks, at least `tail_ms` after this take ends, whether it cuts in or transitions.
 /// Render, audio and captions all call this so they agree on where every scene starts.
 pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixError> {
     let mut ms = Vec::new();
     let mut missing_takes = Vec::new();
-    for scene in &video.scenes {
+    let outgoing = overlaps_ms(video).into_iter().skip(1).chain([0]);
+    for (scene, outgoing_ms) in video.scenes.iter().zip(outgoing) {
         let wav = take_audio_path(dir, &scene.id);
         let spoken = if wav.is_file() {
             crate::voice::wav_info(&wav).map_err(MixError::Input)?.2
@@ -183,7 +187,10 @@ pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixE
                 .unwrap_or(0)
         };
         let tail = scene.tail_ms.unwrap_or(crate::project::DEFAULT_TAIL_MS);
-        ms.push(frame_rounded_ms(spoken + tail, video.fps));
+        // Up, not to nearest: rounding down would cut the quiet short of `tail_ms`.
+        let frames = ((spoken + tail) * Ms::from(video.fps)).div_ceil(1000);
+        let body_ms = (frames as f64 * 1000.0 / f64::from(video.fps)).round() as Ms;
+        ms.push(body_ms + outgoing_ms);
     }
     Ok(SceneDurations { ms, missing_takes })
 }

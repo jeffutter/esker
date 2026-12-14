@@ -122,8 +122,9 @@ pub struct Effect {
 /// Length of a transition when the scene does not say.
 pub const DEFAULT_TRANSITION_MS: u64 = 700;
 
-/// Silence after a scene's narration when the scene does not say (`tail_ms`).
-pub const DEFAULT_TAIL_MS: u64 = 500;
+/// Quiet after a scene's narration, before the next scene or the transition to it starts, when
+/// the scene does not say (`tail_ms`).
+pub const DEFAULT_TAIL_MS: u64 = 700;
 
 #[derive(Debug)]
 pub struct Scene {
@@ -131,7 +132,8 @@ pub struct Scene {
     pub transition: Option<String>,
     /// Overlap with the previous scene; `DEFAULT_TRANSITION_MS` when absent.
     pub transition_ms: Option<Ms>,
-    /// Time the scene lasts after its narration ends; `DEFAULT_TAIL_MS` when absent.
+    /// Quiet after its narration ends, before the next scene or the transition to it starts;
+    /// `DEFAULT_TAIL_MS` when absent.
     pub tail_ms: Option<Ms>,
     /// Spoken words in order, as captioned, with the aligner's times where it found them.
     pub words: Vec<Word>,

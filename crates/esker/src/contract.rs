@@ -342,10 +342,13 @@ fn rules_doc() -> String {
 const TIMING_DOC: &str = r#"`esker render <dir>` and `verify <dir>` take the project directory (or its video.toml)
 and work out the timing themselves; you do not write a timing file.
 
-- A scene lasts its take (takes/<id>.wav) plus `tail_ms` (default 500, set it per scene in
-  video.toml for a last animation that outlasts the speech), rounded to whole frames. A scene with
-  no take WAV yet (the placeholder takes `init` writes) lasts its last word plus the tail, has no
-  narration, and render warns.
+- A scene lasts its take (takes/<id>.wav) plus `tail_ms`, rounded up to whole frames, plus the
+  transition into the next scene. A scene with no take WAV yet (the placeholder takes `init`
+  writes) lasts its last word in place of the take, has no narration, and render warns.
+- `tail_ms` (default 700, set it per scene in video.toml) is the pause between scenes: the quiet
+  after speech before the next scene, or the transition to it, starts. A transition never cuts
+  into narration. Leave a longer pause after a dense scene, and raise it too when a last animation
+  outlasts the speech.
 - Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
@@ -360,8 +363,8 @@ and work out the timing themselves; you do not write a timing file.
 - `check` reports each take's loudness and its drift from first to last words, and warns when a
   scene starts more than 3 dB louder or quieter than the previous one ended.
 - The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
-- A transition needs the scene to be at least as long as the overlap into it plus the overlap out
-  of it; render says so and names `tail_ms` when it is not.
+- The transition into a scene must fit inside that scene's take plus `tail_ms`; render says so
+  and names `tail_ms` when it does not.
 
 Caching: `render` keeps finished frames in $ESKER_CACHE/frames (default ~/.cache/esker/frames),
 one directory per scene. A frame is reused when the scene's files, its cue times (takes), the

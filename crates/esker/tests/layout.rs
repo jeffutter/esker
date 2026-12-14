@@ -78,7 +78,7 @@ fn the_known_problems_are_found_and_the_rest_is_not() {
     let off = &f[1];
     assert_eq!(off["scene"], "over");
     assert_eq!(off["overlap_area"], 12000.0);
-    assert_eq!(off["times_ms"], serde_json::json!([0, 300, 600, 1167]));
+    assert_eq!(off["times_ms"], serde_json::json!([0, 300, 700, 1367]));
     assert_eq!(off["rects"][0]["x"], 1200.0);
 }
 
@@ -201,7 +201,7 @@ fn text_hidden_behind_an_opaque_element_is_covered_not_a_finding() {
     );
     assert!(
         text.lines()
-            .any(|l| l.starts_with("covered  covered@0,600,1167ms  text-text  ")),
+            .any(|l| l.starts_with("covered  covered@0,700,1367ms  text-text  ")),
         "{text}"
     );
 }
@@ -299,7 +299,7 @@ fn text_output_names_scene_time_selectors_and_area() {
     let text = String::from_utf8_lossy(&o.stdout);
     assert!(
         text.lines()
-            .any(|l| l.starts_with("over@0,300,600,1167ms  off-canvas  ")
+            .any(|l| l.starts_with("over@0,300,700,1367ms  off-canvas  ")
                 && l.contains("div#edge [1200,500 200x100]")
                 && l.ends_with("area=12000")),
         "{text}"

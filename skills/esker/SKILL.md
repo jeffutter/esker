@@ -2,7 +2,7 @@
 name: esker
 description: Make a narrated video from a project of scenes (video.toml, narration.xml, scene.ts) with the `esker` CLI. Use when asked to author, check, preview or render a narrated video.
 esker_version: 0.1.0
-hash: f34d46896ef7c9c8cabee5bbaf7037e0ab72c4c2ee612f7b64130ac0570d38e5
+hash: 889558ad95db6ecfa61f809edb6fe487897114cf7b8406173f85ae11c66456a1
 ---
 
 # Esker
@@ -114,10 +114,12 @@ The steps:
      takes, so you can still render. Do not invent a voice or provider; say that no real narration
      was produced.
 6. `esker verify <dir>` renders sampled frames two ways and fails if they differ. It takes the
-   project directory; there is no timing file to write. Each scene lasts its take plus `tail_ms`
-   (default 500; set it per scene in `video.toml` when an animation outlasts the speech), narration
-   plays where its scene starts, and transitions are accounted for (`docs timing`). Music and effect
-   sounds are `[[music]]` and `[[effect]]` entries in `video.toml`.
+   project directory; there is no timing file to write. Narration plays where its scene starts,
+   and `tail_ms` (default 700, set per scene in `video.toml`) is the pacing between scenes: the
+   quiet after speech before the next scene or transition starts. Leave a longer pause after a
+   dense scene, and raise it when an animation outlasts the speech. Transition time is added on
+   top (`docs timing`). Music and effect sounds are `[[music]]` and `[[effect]]` entries in
+   `video.toml`.
 7. `esker render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
    directories). Finished frames are cached for 14 days. A re-render pays only for changed scenes. If
    a frame looks stale, `--no-cache` renders fresh (`docs timing` lists what the cache keys on). With

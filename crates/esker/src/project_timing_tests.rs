@@ -36,12 +36,12 @@ fn put(root: &Path, rel: &str, bytes: impl AsRef<[u8]>) {
 }
 
 /// Three scenes at 25 fps:
-/// - a: take 1980 ms, default tail 500 -> 2480 ms = 62 frames
-/// - b: take 2010 ms, default tail -> 2510 ms = 62.75 -> 63 frames = 2520 ms; crossfade 700 ms
-///   = 17.5 -> 18 frames = 720 ms
+/// - a: take 1980 ms, default tail 700 -> 2680 ms = 67 frames, plus b's crossfade = 85 frames
+/// - b: take 2010 ms, default tail -> 2710 ms = 67.75 -> 68 frames = 2720 ms, plus c's wipe
+///   = 78 frames; crossfade 700 ms = 17.5 -> 18 frames = 720 ms
 /// - c: take 1000 ms, tail 1000 -> 2000 ms = 50 frames; wipe 400 ms = 10 frames
 ///
-/// Starts: a 0, b 2480 - 720 = 1760, c 1760 + 2520 - 400 = 3880. Total 5880 ms.
+/// Starts: a 0, b 2680, c 2680 + 2720 = 5400. Total 7400 ms.
 fn fixture(root: &Path) {
     put(
         root,
@@ -108,13 +108,13 @@ pub(crate) fn project() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-fn scene_frames_come_from_the_take_plus_tail_rounded_to_frames() {
+fn scene_frames_are_the_take_plus_tail_plus_the_outgoing_transition() {
     let (_tmp, dir) = project();
     let t = Timing::from_project(&dir).unwrap();
     assert_eq!(t.size, (320, 180));
     assert_eq!(t.fps, 25);
     let frames: Vec<u32> = t.scenes.iter().map(|s| s.frames).collect();
-    assert_eq!(frames, [62, 63, 50]);
+    assert_eq!(frames, [85, 78, 50]);
     assert_eq!(t.scenes[0].dir, dir.join("scenes/a"));
     assert!(t.missing_takes.is_empty(), "{:?}", t.missing_takes);
 }
@@ -125,7 +125,7 @@ fn transitions_become_overlap_frames() {
     let t = Timing::from_project(&dir).unwrap();
     let overlaps: Vec<u32> = t.scenes.iter().map(|s| s.overlap_frames).collect();
     assert_eq!(overlaps, [0, 18, 10]);
-    assert_eq!(t.total_frames(), (62 + 63 + 50 - 18 - 10) as usize);
+    assert_eq!(t.total_frames(), (85 + 78 + 50 - 18 - 10) as usize);
 }
 
 #[test]
@@ -133,13 +133,38 @@ fn narration_and_effects_start_where_their_scene_starts_after_the_overlaps() {
     let (_tmp, dir) = project();
     let plan = Timing::from_project(&dir).unwrap().audio.unwrap();
     let starts: Vec<u64> = plan.narration.iter().map(|n| n.start_ms).collect();
-    assert_eq!(starts, [0, 1760, 3880]);
+    assert_eq!(starts, [0, 2680, 5400]);
     assert_eq!(plan.narration[1].path, dir.join("takes/b.wav"));
     // The cue "go" is the word "world", at 500 ms in the scene, plus 0.2 s, plus scene b's start.
     assert_eq!(plan.effects.len(), 1);
-    assert_eq!(plan.effects[0].at_ms, 1760 + 500 + 200);
+    assert_eq!(plan.effects[0].at_ms, 2680 + 500 + 200);
     // The last frame of the video is the end of the last scene.
-    assert_eq!(plan.total_ms, 3880 + 2000);
+    assert_eq!(plan.total_ms, 5400 + 2000);
+}
+
+#[test]
+fn the_next_take_waits_tail_ms_after_the_previous_one_for_a_transition_and_a_cut() {
+    for cut in [false, true] {
+        let (_tmp, dir) = project();
+        if cut {
+            let toml = dir.join("video.toml");
+            let text = std::fs::read_to_string(&toml).unwrap();
+            let text = text.replace("transition = \"crossfade\"\n", "");
+            std::fs::write(&toml, text).unwrap();
+        }
+        let t = Timing::from_project(&dir).unwrap();
+        assert_eq!(t.scenes[1].overlap_frames, if cut { 0 } else { 18 });
+        let plan = t.audio.unwrap();
+        // (take, tail) of each scene that has a successor.
+        for (i, (take_ms, tail_ms)) in [(1980, 700), (2010, 700)].into_iter().enumerate() {
+            let gap = plan.narration[i + 1].start_ms - (plan.narration[i].start_ms + take_ms);
+            // At least the tail, and less than one 40 ms frame more.
+            assert!(
+                (tail_ms..tail_ms + 40).contains(&gap),
+                "cut {cut}, after scene {i}: {gap} ms"
+            );
+        }
+    }
 }
 
 #[test]
@@ -147,8 +172,8 @@ fn a_missing_take_wav_warns_and_lasts_as_long_as_its_words() {
     let (_tmp, dir) = project();
     std::fs::remove_file(dir.join("takes/a.wav")).unwrap();
     let t = Timing::from_project(&dir).unwrap();
-    // The last word ends at 900 ms; 900 + 500 tail = 1400 ms = 35 frames.
-    assert_eq!(t.scenes[0].frames, 35);
+    // The last word ends at 900 ms; 900 + 700 tail = 1600 ms = 40 frames, plus b's 18.
+    assert_eq!(t.scenes[0].frames, 58);
     assert_eq!(t.missing_takes, ["a"]);
     let plan = t.audio.unwrap();
     assert_eq!(plan.narration.len(), 2);

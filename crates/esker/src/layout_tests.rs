@@ -192,17 +192,17 @@ fn plan_uses_the_marks_of_each_scene_and_can_pick_one_scene() {
     assert_eq!(
         times,
         [
-            ("over", &[0, 300, 600, 1167][..]),
-            ("clean", &[0, 600, 1167][..]),
-            ("covered", &[0, 600, 1167][..]),
-            ("see-through", &[0, 600, 1167][..]),
-            ("partial", &[0, 600, 1167][..]),
-            ("text-over-text", &[0, 600, 1167][..]),
-            ("clipped-shape", &[0, 600, 1167][..]),
-            ("shape-edge", &[0, 600, 1167][..]),
-            ("shape-over-text", &[0, 600, 1167][..]),
-            ("label-on-box", &[0, 600, 1167][..]),
-            ("gradient-over-text", &[0, 600, 1167][..])
+            ("over", &[0, 300, 700, 1367][..]),
+            ("clean", &[0, 700, 1367][..]),
+            ("covered", &[0, 700, 1367][..]),
+            ("see-through", &[0, 700, 1367][..]),
+            ("partial", &[0, 700, 1367][..]),
+            ("text-over-text", &[0, 700, 1367][..]),
+            ("clipped-shape", &[0, 700, 1367][..]),
+            ("shape-edge", &[0, 700, 1367][..]),
+            ("shape-over-text", &[0, 700, 1367][..]),
+            ("label-on-box", &[0, 700, 1367][..]),
+            ("gradient-over-text", &[0, 700, 1367][..])
         ]
     );
     let one = plan(&video, &dir, Some("clean"), DEFAULT_MIN_AREA).unwrap();

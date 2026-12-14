@@ -350,8 +350,8 @@ impl Timing {
         })
     }
 
-    /// Derive the timing of a project (`video.toml`, `scenes/<id>/index.html`, `takes/`): each
-    /// scene lasts its take plus `tail_ms`, narration starts where its scene starts (less the
+    /// Derive the timing of a project (`video.toml`, `scenes/<id>/index.html`, `takes/`): scene
+    /// lengths come from `mix::scene_durations`, narration starts where its scene starts (less the
     /// overlap of every transition before it), and effects sit at their cue times. The result is
     /// the same `Timing` a hand-written timing file produces, so everything after this is shared.
     pub fn from_project(dir: &Path) -> Result<Timing, RenderError> {
