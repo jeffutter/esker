@@ -47,30 +47,35 @@ export function fade(scene: SceneLike, el: Element, o: EffectOptions = {}): void
 	scene.animate(el, [{ opacity: 0 }, { opacity: 1 }], { at, duration, easing });
 }
 
+// rise, pop and swing add their transform to the element's own (composite "add"), so an element
+// placed by a `transform` attribute stays put. Opacity is a separate animation because it must
+// replace: added to the element's own 1, a fade from 0 would never show.
 export function rise(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
-	const { at, duration, easing } = opts(scene, o, 600);
+	const t = opts(scene, o, 600);
+	scene.animate(el, [{ opacity: 0 }, { opacity: 1 }], t);
 	scene.animate(
 		el,
 		[
-			{ opacity: 0, transform: "translateY(24px)" },
-			{ opacity: 1, transform: "translateY(0)" },
+			{ transform: "translateY(24px)", composite: "add" },
+			{ transform: "translateY(0)", composite: "add" },
 		],
-		{ at, duration, easing },
+		t,
 	);
 }
 
 export function pop(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
-	const { at, duration, easing } = opts(scene, o, 500);
+	const t = opts(scene, o, 500);
 	(el as HTMLElement).style.transformOrigin = "center";
 	(el as HTMLElement).style.transformBox = "fill-box";
+	scene.animate(el, [{ opacity: 0, offset: 0 }, { opacity: 1, offset: 0.6 }, { opacity: 1, offset: 1 }], t);
 	scene.animate(
 		el,
 		[
-			{ opacity: 0, transform: "scale(0.6)", offset: 0 },
-			{ opacity: 1, transform: "scale(1.08)", offset: 0.6 },
-			{ opacity: 1, transform: "scale(1)", offset: 1 },
+			{ transform: "scale(0.6)", composite: "add", offset: 0 },
+			{ transform: "scale(1.08)", composite: "add", offset: 0.6 },
+			{ transform: "scale(1)", composite: "add", offset: 1 },
 		],
-		{ at, duration, easing },
+		t,
 	);
 }
 
@@ -83,7 +88,7 @@ export function swing(scene: SceneLike, el: Element, o: EffectOptions & { angle?
 	const swings = [1, -0.6, 0.36, -0.2, 0];
 	scene.animate(
 		el,
-		swings.map((k, i) => ({ transform: `rotate(${a * k}deg)`, offset: i / (swings.length - 1) })),
+		swings.map((k, i) => ({ transform: `rotate(${a * k}deg)`, composite: "add", offset: i / (swings.length - 1) })),
 		{ at, duration, easing },
 	);
 }
@@ -172,9 +177,10 @@ function xmlEscape(v: string): string {
 
 /**
  * Inserts a named shape definition as real SVG elements in a new <g> and returns the group.
- * `x` and `y` place it through a wrapper <g>, so rise/pop/swing, which animate the returned
- * group's `transform`, do not move it back to the origin; `into` picks the SVG element to insert in (default: the first
- * <svg> in the scene). Other params fill the definition's {{slots}}. Call it from mount.
+ * `x` and `y` place it through a wrapper <g>, so a scene's own animation of the returned group's
+ * `transform` does not move it back to the origin; `into` picks the SVG element to insert in
+ * (default: the first <svg> in the scene). Other params fill the definition's {{slots}}. Call it
+ * from mount.
  */
 export function shape(
 	scene: SceneLike,

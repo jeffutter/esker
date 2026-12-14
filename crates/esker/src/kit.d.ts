@@ -17,7 +17,7 @@ export type SceneLike = SceneContext;
 
 /** Opacity 0 to 1. Hidden before `at`. */
 export function fade(scene: SceneLike, el: Element, o?: EffectOptions): void;
-/** Slides up 24px while fading in. */
+/** Slides up 24px while fading in. Like pop and swing, adds to the element's own transform instead of replacing it. */
 export function rise(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Scales 0.6 to 1.08 to 1 while fading in. */
 export function pop(scene: SceneLike, el: Element, o?: EffectOptions): void;

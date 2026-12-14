@@ -147,34 +147,74 @@ async fn shape_inserts_real_svg_that_draw_and_build_act_on() {
     stage.close().await.unwrap();
 }
 
+/// The centre and width of a group's rect from the <svg> origin, and the group's opacity.
+#[derive(Debug)]
+struct Placed {
+    x: f64,
+    y: f64,
+    w: f64,
+    opacity: f64,
+}
+
+async fn placed(stage: &Stage, id: &str, ms: f64) -> Placed {
+    stage.seek(ms).await.unwrap();
+    let s = stage
+        .eval_string(&format!(
+            "(() => {{ const r = document.getElementById('scene-root').shadowRoot; \
+             const o = r.querySelector('svg').getBoundingClientRect(); const g = r.getElementById('{id}'); \
+             const b = g.querySelector('rect').getBoundingClientRect(); \
+             return [b.x + b.width / 2 - o.x, b.y + b.height / 2 - o.y, b.width, getComputedStyle(g).opacity].join(',') }})()"
+        ))
+        .await
+        .unwrap();
+    let v: Vec<f64> = s.split(',').map(|n| n.parse().unwrap()).collect();
+    Placed {
+        x: v[0],
+        y: v[1],
+        w: v[2],
+        opacity: v[3],
+    }
+}
+
+/// a, b and c are placed by shape()'s x/y; d, e and f by their own transform attribute.
 #[tokio::test]
-async fn rise_and_pop_leave_a_placed_shape_where_x_and_y_put_it() {
+async fn transform_effects_keep_an_element_where_it_was_placed() {
     let Some(path) = browser() else { return };
     let stage = Stage::launch(&path, &fixture("shape-effects"), SIZE)
         .await
         .unwrap();
-    // Offsets of each group's rect from the <svg> origin, in the 1:1 viewBox.
-    let at = |ms: f64| {
-        let stage = &stage;
-        async move {
-            stage.seek(ms).await.unwrap();
-            stage
-                .eval_string(
-                    "(() => { const r = document.getElementById('scene-root').shadowRoot; \
-                     const o = r.querySelector('svg').getBoundingClientRect(); \
-                     return ['a', 'b'].map((id) => { const b = r.querySelector('#' + id + ' rect').getBoundingClientRect(); \
-                     return Math.round(b.x - o.x) + ',' + Math.round(b.y - o.y); }).join('|') })()",
-                )
-                .await
-                .unwrap()
-        }
+    // The effects run from 250 to 850.
+    let (start, mid, end) = (250.0, 550.0, 2000.0);
+    let near = |p: &Placed, x: f64, y: f64, tolerance: f64| {
+        assert!(
+            (p.x - x).abs() <= tolerance && (p.y - y).abs() <= tolerance,
+            "{p:?} is not within {tolerance} of {x},{y}"
+        );
     };
-    assert_eq!(at(2000.0).await, "20,40|220,40");
-    // Half way through, rise is still below its resting place and nowhere near the origin.
-    let mid = at(550.0).await;
-    let (x, y) = mid.split('|').next().unwrap().split_once(',').unwrap();
-    assert_eq!(x, "20", "{mid}");
-    assert!((41..64).contains(&y.parse::<i32>().unwrap()), "{mid}");
+
+    for (id, x, y, w) in [("b", 300.0, 90.0, 160.0), ("d", 165.0, 190.0, 70.0)] {
+        let p = placed(&stage, id, start).await;
+        near(&p, x, y, 0.5);
+        assert!((p.w - 0.6 * w).abs() <= 0.5, "pop runs on {id}: {p:?}");
+        assert_eq!(p.opacity, 0.0, "{id} starts hidden");
+        near(&placed(&stage, id, mid).await, x, y, 0.5);
+        near(&placed(&stage, id, end).await, x, y, 0.5);
+    }
+    for (id, x, y) in [("a", 100.0, 90.0), ("e", 255.0, 190.0)] {
+        let p = placed(&stage, id, start).await;
+        near(&p, x, y + 24.0, 0.5);
+        assert_eq!(p.opacity, 0.0, "{id} starts hidden");
+        near(&placed(&stage, id, mid).await, x, y + 12.0, 0.5);
+        near(&placed(&stage, id, end).await, x, y, 0.5);
+    }
+    for (id, x, y) in [("c", 65.0, 190.0), ("f", 345.0, 190.0)] {
+        // 12 degrees about the top centre moves the centre of a 60 high box by about 6px.
+        let p = placed(&stage, id, start).await;
+        near(&p, x, y, 8.0);
+        assert!((p.x - x).abs() > 4.0, "swing runs on {id}: {p:?}");
+        near(&placed(&stage, id, mid).await, x, y, 8.0);
+        near(&placed(&stage, id, end).await, x, y, 0.5);
+    }
     stage.close().await.unwrap();
 }
 
