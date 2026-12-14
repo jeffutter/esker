@@ -51,7 +51,7 @@ fn perturbed_order_is_a_permutation_that_is_not_ascending() {
 fn the_hidden_clock_fixture_is_invisible_to_check() {
     let src = std::fs::read_to_string(fixtures().join("verify-hidden-clock/scene.ts")).unwrap();
     assert!(src.contains("Date"), "the fixture must read the clock");
-    assert!(scan_source(&src, &[], None).is_empty());
+    assert!(scan_source(&src, &[], None, None).is_empty());
 }
 
 async fn run(timing: &str) -> Option<crate::verify::Report> {

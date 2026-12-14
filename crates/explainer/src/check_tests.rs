@@ -1,7 +1,7 @@
 use crate::check::scan_source;
 
 fn codes(src: &str) -> Vec<&'static str> {
-    scan_source(src, &[], None)
+    scan_source(src, &[], None, None)
         .into_iter()
         .map(|h| h.code)
         .collect()
@@ -76,7 +76,7 @@ fn each_row_fires() {
 
 #[test]
 fn parse_error_is_a_finding_with_offset() {
-    let hits = scan_source("const x: = 1;\n", &[], None);
+    let hits = scan_source("const x: = 1;\n", &[], None, None);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].code, "EX-PARSE");
     assert_eq!(hits[0].offset, 9);
@@ -144,7 +144,7 @@ fn false_positive_guards() {
 #[test]
 fn position_points_at_the_construct() {
     let src = "const a = 1;\nconst b = Math.random();\n";
-    let hits = scan_source(src, &[], None);
+    let hits = scan_source(src, &[], None, None);
     assert_eq!(hits[0].offset as usize, src.find("Math").unwrap());
 }
 
@@ -164,7 +164,7 @@ fn animated_image_is_found_by_content_not_name() {
     std::fs::write(dir.path().join("anim2.png"), webp).unwrap();
     let roots = [dir.path().to_path_buf()];
     let src = "const a = `<img src=\"sneaky.png\"><img src=\"anim.png\"><img src='still.png'><img src=\"anim2.png\">`;\nconst b = \"missing.png\";";
-    let hits = scan_source(src, &roots, None);
+    let hits = scan_source(src, &roots, None, None);
     let codes: Vec<_> = hits.iter().map(|h| h.code).collect();
     assert_eq!(codes, vec!["EX-ANIMATED-IMAGE"; 3], "{hits:?}");
     assert!(hits[0].message.contains("GIF"));
@@ -204,7 +204,7 @@ mod svg_color {
 
     fn run(src: &str) -> Vec<String> {
         let tokens = color_tokens(TOKENS);
-        scan_source(src, &[], Some(&tokens))
+        scan_source(src, &[], Some(&tokens), None)
             .into_iter()
             .map(|h| {
                 assert_eq!(h.code, "EX-SVG-COLOR", "{src}");
@@ -244,7 +244,7 @@ mod svg_color {
     fn position_is_the_value() {
         let src = "const s = `<svg><rect fill=\"#abc\"/></svg>`;";
         let tokens = color_tokens(TOKENS);
-        let hits = scan_source(src, &[], Some(&tokens));
+        let hits = scan_source(src, &[], Some(&tokens), None);
         assert_eq!(hits[0].offset as usize, src.find("#abc").unwrap());
     }
 
@@ -284,7 +284,7 @@ mod svg_color {
     fn svg_split_by_interpolation_is_scanned_across_pieces() {
         let src = "const s = `<svg>${a}<rect fill=\"#f2c14e\"/></svg>`;";
         let tokens = color_tokens(TOKENS);
-        let hits = scan_source(src, &[], Some(&tokens));
+        let hits = scan_source(src, &[], Some(&tokens), None);
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].offset as usize, src.find("#f2c14e").unwrap());
     }
@@ -319,8 +319,8 @@ mod svg_color {
     #[test]
     fn no_style_means_no_finding() {
         let src = "const s = `<svg><rect fill=\"#abc\"/></svg>`;";
-        assert!(scan_source(src, &[], None).is_empty());
-        assert!(scan_source(src, &[], Some(&color_tokens("a { b: c }"))).is_empty());
+        assert!(scan_source(src, &[], None, None).is_empty());
+        assert!(scan_source(src, &[], Some(&color_tokens("a { b: c }")), None).is_empty());
     }
 
     #[test]
@@ -337,5 +337,74 @@ mod svg_color {
                 ("--e", [0x12, 0x34, 0x56])
             ]
         );
+    }
+}
+
+mod shape_rule {
+    use crate::check::scan_source;
+    use crate::shapes::catalog;
+
+    fn messages(src: &str) -> Vec<String> {
+        let shapes = catalog(None).unwrap();
+        scan_source(src, &[], None, Some(&shapes))
+            .into_iter()
+            .inspect(|h| assert_eq!(h.code, "EX-SHAPE", "{src}"))
+            .map(|h| h.message)
+            .collect()
+    }
+
+    #[test]
+    fn unknown_shape_names_the_nearest() {
+        let m = messages("shape(scene, \"labeled-box\", { x: 1 });");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(m[0].contains("unknown shape \"labeled-box\""), "{m:?}");
+        assert!(m[0].contains("nearest: labelled-box"), "{m:?}");
+    }
+
+    #[test]
+    fn bad_param_names_the_nearest() {
+        let m = messages("shape(scene, \"node\", { x: 1, y: 2, lable: 'a', fill: 'blue' });");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(
+            m[0].contains("shape \"node\" has no param \"lable\""),
+            "{m:?}"
+        );
+        assert!(m[0].contains("nearest: label"), "{m:?}");
+    }
+
+    #[test]
+    fn valid_and_unknowable_calls_are_clean() {
+        let ok = [
+            "shape(scene, \"node\", { x: 1, y: 2, into: svg, r: 3, label: 'a' });",
+            "shape(scene, \"arrow\");",
+            "const n = 'nope'; shape(scene, n, { zzz: 1 });",
+            "shape(scene, \"node\", { [k]: 1, ...rest });",
+            "obj.shape(scene, \"nope\");",
+        ];
+        for src in ok {
+            assert!(messages(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn rule_is_off_without_a_catalog() {
+        assert!(scan_source("shape(scene, \"nope\");", &[], None, None).is_empty());
+    }
+
+    #[test]
+    fn project_shape_is_accepted_through_the_catalog() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join("shapes")).unwrap();
+        std::fs::write(
+            t.path().join("shapes/dot.svg"),
+            "<!-- params: size=5 --><circle r=\"{{size}}\"/>",
+        )
+        .unwrap();
+        let shapes = catalog(Some(t.path())).unwrap();
+        let hits = |src: &str| scan_source(src, &[], None, Some(&shapes));
+        assert!(hits("shape(scene, \"dot\", { size: 3, x: 1 });").is_empty());
+        let bad = hits("shape(scene, \"dot\", { siez: 3 });");
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].message.contains("nearest: size"), "{bad:?}");
     }
 }

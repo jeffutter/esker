@@ -21,6 +21,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 use crate::project::Video;
+use crate::shapes::{ShapeInfo, nearest};
 use crate::strip::{line_col, typescript_source_type};
 use crate::style::{ColorToken, parse_color};
 
@@ -112,6 +113,11 @@ pub const RULES: &[Rule] = &[
         use_instead: "inline the content",
     },
     Rule {
+        code: "EX-SHAPE",
+        reason: "shape() names a shape or param that does not exist (checked for literal names and keys)",
+        use_instead: "a listed shape and its params: explainer docs shapes",
+    },
+    Rule {
         code: "EX-SVG-COLOR",
         reason: "a hard-coded colour in SVG ignores the style (checked only when video.toml sets a style). Opt out per element with a data-raw-color attribute, or per line with `// explainer-allow EX-SVG-COLOR` on the source line above",
         use_instead: "a style colour token: var(--name)",
@@ -164,6 +170,10 @@ pub(crate) struct Hit {
 pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
     let style_tokens = video.style.as_ref().map(|s| s.color_tokens());
     let tokens = style_tokens.as_deref().filter(|t| !t.is_empty());
+    // A project whose shapes/ fails to load already fails at project load; fall back to presets.
+    let shapes = crate::shapes::catalog(Some(dir))
+        .or_else(|_| crate::shapes::catalog(None))
+        .unwrap_or_default();
     let mut out = Vec::new();
     for scene in &video.scenes {
         let scene_dir = dir.join("scenes").join(&scene.id);
@@ -192,7 +202,7 @@ pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
         };
         // Local asset references resolve against the scene directory, then the project.
         let roots = [scene_dir, dir.to_path_buf()];
-        for hit in scan_source(&source, &roots, tokens) {
+        for hit in scan_source(&source, &roots, tokens, Some(&shapes)) {
             let (line, col) = line_col(&source, hit.offset);
             out.push(finding(&hit, line, col));
         }
@@ -201,12 +211,13 @@ pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
 }
 
 /// Scan one scene's TypeScript source. `roots` are the directories local asset references are
-/// looked up in. `tokens` are the style's colour tokens; `None` turns EX-SVG-COLOR off. Hits come
-/// back in source order.
+/// looked up in. `tokens` are the style's colour tokens; `None` turns EX-SVG-COLOR off. `shapes`
+/// are the shapes `shape()` accepts; `None` turns EX-SHAPE off. Hits come back in source order.
 pub(crate) fn scan_source(
     source: &str,
     roots: &[PathBuf],
     tokens: Option<&[ColorToken]>,
+    shapes: Option<&[ShapeInfo]>,
 ) -> Vec<Hit> {
     let source_type = typescript_source_type("scene.ts").expect("scene.ts is TypeScript");
     let allocator = Allocator::default();
@@ -222,6 +233,7 @@ pub(crate) fn scan_source(
         source,
         roots,
         tokens,
+        shapes,
         hits: Vec::new(),
         seek_depth: 0,
         svg_open: false,
@@ -241,6 +253,7 @@ struct Scanner<'s> {
     source: &'s str,
     roots: &'s [PathBuf],
     tokens: Option<&'s [ColorToken]>,
+    shapes: Option<&'s [ShapeInfo]>,
     hits: Vec<Hit>,
     /// How many `seek` methods the walk is inside.
     seek_depth: usize,
@@ -294,6 +307,53 @@ impl<'s> Scanner<'s> {
             offset,
             message: message.into(),
         });
+    }
+
+    /// EX-SHAPE for `shape(scene, "name", { key: ... })`: an unknown literal shape name, or a literal
+    /// param key the shape does not declare. Non-literal names, computed keys and spreads are
+    /// skipped (not knowable here).
+    fn check_shape_call(&mut self, it: &CallExpression) {
+        let Some(shapes) = self.shapes else { return };
+        let Expression::Identifier(callee) = it.callee.get_inner_expression() else {
+            return;
+        };
+        if callee.name != "shape" {
+            return;
+        }
+        let Some(Argument::StringLiteral(name)) = it.arguments.get(1) else {
+            return;
+        };
+        let name_str = name.value.display().to_string();
+        let Some(info) = shapes.iter().find(|s| s.name == name_str) else {
+            let names: Vec<&str> = shapes.iter().map(|s| s.name.as_str()).collect();
+            let near = nearest(&name_str, &names).join(", ");
+            self.hit(
+                "EX-SHAPE",
+                name.span.start,
+                format!("unknown shape \"{name_str}\"; nearest: {near}"),
+            );
+            return;
+        };
+        let Some(Argument::ObjectExpression(params)) = it.arguments.get(2) else {
+            return;
+        };
+        let accepted = info.accepted();
+        for p in &params.properties {
+            let ObjectPropertyKind::ObjectProperty(p) = p else {
+                continue;
+            };
+            let Some(key) = p.key.static_name().map(|k| k.display().to_string()) else {
+                continue;
+            };
+            if !accepted.contains(&key.as_str()) {
+                let near = nearest(&key, &accepted).join(", ");
+                self.hit(
+                    "EX-SHAPE",
+                    p.span.start,
+                    format!("shape \"{name_str}\" has no param \"{key}\"; nearest: {near}"),
+                );
+            }
+        }
     }
 
     fn in_seek(&self) -> bool {
@@ -913,6 +973,7 @@ impl<'a, 's> Visit<'a> for Scanner<'s> {
                 _ => {}
             }
         }
+        self.check_shape_call(it);
         if let Some((obj, prop)) = simple_member(&it.callee) {
             match (obj.as_str(), prop.as_str()) {
                 ("Date", "now") => self.hit("EX-CLOCK", at, "Date.now reads the wall clock"),

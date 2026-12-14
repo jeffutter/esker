@@ -92,8 +92,8 @@ pub(crate) fn load_project(project: &Path) -> Result<Vec<(String, String)>, Proj
 
 /// Checks a definition against the format `kit.ts` `parseShape` reads: a leading
 /// `<!-- params: a=1 b= -->` header of `key=value` entries, and only declared `{{slots}}` in the
-/// body. Returns (line, message-with-fix).
-fn validate(src: &str) -> Result<(), (usize, String)> {
+/// body. Returns the declared (key, default) params in header order, or (line, message-with-fix).
+fn validate(src: &str) -> Result<Vec<(String, String)>, (usize, String)> {
     let line_of = |offset: usize| src[..offset].matches('\n').count() + 1;
     let header_fix = "add `<!-- params: name=default ... -->` as the first line, listing every {{slot}} with a default";
     let trimmed = src.trim_start();
@@ -113,14 +113,13 @@ fn validate(src: &str) -> Result<(), (usize, String)> {
             "params header is not closed; end it with `-->`".to_string(),
         ));
     };
-    let mut declared: Vec<&str> = Vec::new();
+    let mut declared: Vec<(String, String)> = Vec::new();
     for pair in after_kw[..close].split_whitespace() {
-        let key = pair.split_once('=').map(|(k, _)| k);
-        match key {
-            Some(k)
+        match pair.split_once('=') {
+            Some((k, v))
                 if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
             {
-                declared.push(k)
+                declared.push((k.to_string(), v.to_string()))
             }
             _ => {
                 return Err((
@@ -151,7 +150,7 @@ fn validate(src: &str) -> Result<(), (usize, String)> {
                 format!("bad slot {{{{{slot}}}}}; slot names use only letters, digits and _"),
             ));
         }
-        if !declared.contains(&slot) {
+        if !declared.iter().any(|(k, _)| k.as_str() == slot) {
             return Err((
                 line_of(offset),
                 format!("slot {{{{{slot}}}}} is not declared; add `{slot}=` to the params header"),
@@ -159,7 +158,115 @@ fn validate(src: &str) -> Result<(), (usize, String)> {
         }
         rest = &tail[end + 2..];
     }
-    Ok(())
+    Ok(declared)
+}
+
+/// One shape `shape()` accepts: a built-in preset or a project's `shapes/<name>.svg`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ShapeInfo {
+    pub name: String,
+    /// Declared (key, default) params, in header order. `x`, `y` and `into` are always accepted too.
+    pub params: Vec<(String, String)>,
+    pub project: bool,
+}
+
+/// Params every shape takes besides its own: placement and the element to insert into.
+pub(crate) const COMMON_PARAMS: [&str; 3] = ["x", "y", "into"];
+
+impl ShapeInfo {
+    /// Every param key `shape()` accepts for this shape.
+    pub(crate) fn accepted(&self) -> Vec<&str> {
+        COMMON_PARAMS
+            .into_iter()
+            .chain(self.params.iter().map(|(k, _)| k.as_str()))
+            .collect()
+    }
+}
+
+/// Every shape `shape()` can insert: the presets, then the project's, with a project shape
+/// replacing a preset of the same name. Shared by `docs shapes` and the `check` rule so they
+/// cannot disagree. A malformed project shape is an error naming its file.
+pub(crate) fn catalog(project: Option<&Path>) -> Result<Vec<ShapeInfo>, ProjectError> {
+    let mut out: Vec<ShapeInfo> = BUILT_IN
+        .iter()
+        .map(|(name, src)| ShapeInfo {
+            name: name.to_string(),
+            params: validate(src).expect("built-in shape is valid"),
+            project: false,
+        })
+        .collect();
+    if let Some(project) = project {
+        for (name, src) in load_project(project)? {
+            let info = ShapeInfo {
+                params: validate(&src).expect("load_project validated it"),
+                name,
+                project: true,
+            };
+            match out.iter_mut().find(|s| s.name == info.name) {
+                Some(slot) => *slot = info,
+                None => out.push(info),
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The `docs shapes` text: one line per shape with its source and every accepted param.
+pub(crate) fn docs_text(shapes: &[ShapeInfo]) -> String {
+    let mut text = String::from(
+        "Shapes for shape(scene, name, params). Every shape also takes x, y and into; a param in\n\
+         [brackets] shows its default. Add your own as shapes/<name>.svg (a file named like a preset\n\
+         replaces it).\n\n",
+    );
+    for s in shapes {
+        let kind = if s.project { "project" } else { "preset" };
+        let params: Vec<String> = s
+            .params
+            .iter()
+            .map(|(k, v)| {
+                if v.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{k} [{v}]")
+                }
+            })
+            .collect();
+        text.push_str(&format!("  {} ({kind}): {}\n", s.name, params.join(", ")));
+    }
+    text
+}
+
+/// `explainer docs shapes`: presets plus the `shapes/` of the project at `dir`.
+pub(crate) fn docs_reply(dir: &Path) -> Result<belay_cli::ContractReply, ProjectError> {
+    Ok(belay_cli::ContractReply::Body(docs_text(&catalog(Some(
+        dir,
+    ))?)))
+}
+
+/// Up to three of `candidates` closest to `name` by edit distance (ties alphabetical), for a
+/// "nearest: a, b" hint.
+pub(crate) fn nearest<'a>(name: &str, candidates: &[&'a str]) -> Vec<&'a str> {
+    let mut scored: Vec<(usize, &str)> = candidates
+        .iter()
+        .map(|c| (edit_distance(name, c), *c))
+        .collect();
+    scored.sort();
+    scored.into_iter().take(3).map(|(_, c)| c).collect()
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
 }
 
 #[cfg(test)]
@@ -251,5 +358,35 @@ mod tests {
         let t = project_with(&[("my shape.svg", "<!-- params: --><g/>")]);
         let e = shapes_module(Some(t.path())).unwrap_err();
         assert!(e.contains("rename the file"), "{e}");
+    }
+
+    #[test]
+    fn catalog_lists_presets_and_project_shapes_with_params() {
+        let t = project_with(&[
+            ("dot.svg", "<!-- params: r=5 fill= --><circle r=\"{{r}}\"/>"),
+            ("arrow.svg", "<!-- params: len=9 --><g/>"),
+        ]);
+        let c = catalog(Some(t.path())).unwrap();
+        let get = |n: &str| c.iter().find(|s| s.name == n).unwrap();
+        assert!(!get("node").project);
+        assert_eq!(
+            get("dot").params,
+            [("r".into(), "5".into()), ("fill".into(), "".into())]
+        );
+        // A project shape replaces the preset of the same name.
+        assert!(get("arrow").project);
+        assert_eq!(c.iter().filter(|s| s.name == "arrow").count(), 1);
+        let text = docs_text(&c);
+        assert!(text.contains("dot (project): r [5], fill"), "{text}");
+        assert!(text.contains("node (preset): r [28]"), "{text}");
+    }
+
+    #[test]
+    fn nearest_ranks_by_distance_then_name() {
+        assert_eq!(
+            nearest("cabel", &["cog", "cable", "card"]),
+            ["cable", "card", "cog"]
+        );
+        assert_eq!(nearest("x", &["a", "b", "c", "d"]), ["a", "b", "c"]);
     }
 }

@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: 557137e68c53551debea45c597fdc40670488d0db2773e8c91b01300ee02e85a
+hash: d54b6b9a1e51f7f9d0d120e98ee7daa5679ce2b8c86c5355befdb69b9a5f02d1
 ---
 
 # Explainer
@@ -52,7 +52,7 @@ The steps:
    - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
      or `rise(scene, el, { at: "x+0.3s" })` for a kit effect).
-     For drawn parts, `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key, card, cable); `explainer docs kit` lists the params. Your own shapes live in `shapes/<name>.svg` (same format; a file named like a preset replaces it).
+     For drawn parts, `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key, card, cable); `explainer docs shapes` lists every shape with its params and defaults, and `check` flags an unknown shape or param with the nearest valid names (EX-SHAPE). Your own shapes live in `shapes/<name>.svg` (same format; a file named like a preset replaces it).
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.

@@ -1015,17 +1015,21 @@ fn main() -> ExitCode {
                 .schema_reply(name.as_deref())
                 .map_err(MainError::from),
         ),
-        Command::Docs { topic, name } => cli.finish(
-            match (topic.as_deref(), name.as_deref()) {
-                (Some("style"), Some(name)) => style::style_md_reply(Path::new("."), name),
-                (_, Some(_)) => Err(belay_cli::ContractError::Unknown {
-                    kind: "doc topic with a name (only `style` takes one)",
-                    name: topic.unwrap_or_default(),
-                    valid: "style".to_string(),
-                }),
-                (topic, None) => contract::contract().docs_reply(topic),
+        Command::Docs { topic, name } => cli.finish(match (topic.as_deref(), name.as_deref()) {
+            (Some("style"), Some(name)) => {
+                style::style_md_reply(Path::new("."), name).map_err(MainError::from)
             }
-            .map_err(MainError::from),
-        ),
+            (_, Some(_)) => Err(belay_cli::ContractError::Unknown {
+                kind: "doc topic with a name (only `style` takes one)",
+                name: topic.unwrap_or_default(),
+                valid: "style".to_string(),
+            }
+            .into()),
+            // The project's own shapes/ is read from the working directory, like `style <name>`.
+            (Some("shapes"), None) => shapes::docs_reply(Path::new(".")).map_err(MainError::from),
+            (topic, None) => contract::contract()
+                .docs_reply(topic)
+                .map_err(MainError::from),
+        }),
     }
 }

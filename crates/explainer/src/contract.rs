@@ -128,6 +128,11 @@ pub fn contract() -> Contract {
             STYLE_DOC,
         )
         .doc(
+            "shapes",
+            "the shape() presets and a project's shapes/*.svg, with their params",
+            SHAPES_DOC,
+        )
+        .doc(
             "comments",
             "comments.json: review comments pinned to a scene and time, and the `comments` commands",
             COMMENTS_DOC,
@@ -158,6 +163,12 @@ Commands (all take --dir, default "."):
 The default listing never shows addressed comments. An unknown scene or id exits 3 (not found).
 The file is replaced atomically, but two writers at once can lose an update.
 `explainer schema comments` describes the `comments --json` document."#;
+
+const SHAPES_DOC: &str = r#"shape(scene, name, params) inserts a drawn part as real SVG elements. The presets are
+labelled-box, arrow, node, cells, cog, lock-key, card and cable; every shape also takes x, y and
+into. Run `explainer docs shapes` inside a project for each shape's params and defaults, including
+the project's own shapes/<name>.svg. `explainer check` reports an unknown shape or param (EX-SHAPE)
+with the nearest valid names."#;
 
 const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
 
@@ -616,7 +627,7 @@ mod tests {
         let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
             panic!("no topic lists the index");
         };
-        assert_eq!(entries.len(), 10);
+        assert_eq!(entries.len(), 11);
         for e in entries {
             assert!(docs(&e.name).is_some(), "{}", e.name);
         }

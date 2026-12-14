@@ -326,3 +326,24 @@ fn docs_style_unknown_name_lists_the_available_styles() {
         String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
     assert!(err.contains("nope") && err.contains("ink"), "{err}");
 }
+
+#[test]
+fn docs_shapes_lists_presets_and_project_shapes_with_params() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("shapes")).unwrap();
+    std::fs::write(
+        dir.path().join("shapes/dot.svg"),
+        "<!-- params: r=5 tint=red --><circle r=\"{{r}}\" fill=\"{{tint}}\"/>",
+    )
+    .unwrap();
+    let out = common::explainer()
+        .args(["docs", "shapes"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("labelled-box (preset): w [240]"), "{text}");
+    assert!(text.contains("dot (project): r [5], tint [red]"), "{text}");
+    assert!(stdout(&["docs"]).contains("shapes"));
+}
