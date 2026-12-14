@@ -218,6 +218,59 @@ async fn transform_effects_keep_an_element_where_it_was_placed() {
     stage.close().await.unwrap();
 }
 
+/// pop and swing keep the pivot still and end where the twin without an effect is, on elements
+/// with their own rotate and scale.
+#[tokio::test]
+async fn pop_and_swing_keep_an_elements_own_rotate_and_scale() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-effects-transform"), SIZE)
+        .await
+        .unwrap();
+    // For each id: how far the pivot is from the twin's, and how far the whole placement is.
+    // The pivot is the centre of the resting rect for pop, its top centre for swing, and the div's <i>.
+    let offsets = |ms: f64| {
+        let stage = &stage;
+        async move {
+            stage.seek(ms).await.unwrap();
+            let s = stage
+                .eval_string(
+                    "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+                     const max = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i]))); \
+                     return ['pop','swing','pop-css','swing-css','nested','html'].map((id) => { \
+                       const read = (e) => { \
+                         if (id === 'html') { const p = e.firstChild.getBoundingClientRect(); const b = e.getBoundingClientRect(); \
+                           return [[p.x, p.y], [b.x, b.y, b.width, b.height]]; } \
+                         const m = e.getScreenCTM(); \
+                         const p = new DOMPoint(40, id.startsWith('swing') ? 6 : 26).matrixTransform(m); \
+                         return [[p.x, p.y], [m.a, m.b, m.c, m.d, m.e, m.f]]; }; \
+                       const [p, m] = read(r.getElementById(id)); const [tp, tm] = read(r.getElementById(id + '-still')); \
+                       return [id, max(p, tp), max(m, tm)].join(':'); \
+                     }).join(' ') })()",
+                )
+                .await
+                .unwrap();
+            s.split(' ')
+                .map(|item| {
+                    let v: Vec<&str> = item.split(':').collect();
+                    let n = |i: usize| v[i].parse::<f64>().unwrap();
+                    (v[0].to_string(), n(1), n(2))
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+    for (id, _, placement) in offsets(2000.0).await {
+        assert!(placement <= 0.01, "{id} rests {placement} from its twin");
+    }
+    // The effects run from 250 to 850.
+    for ms in [250.0, 400.0] {
+        for (id, pivot, placement) in offsets(ms).await {
+            assert!(pivot <= 0.5, "{id} at {ms}: pivot moved by {pivot}");
+            assert!(placement > 0.05, "{id} at {ms}: the effect does not run");
+        }
+    }
+    stage.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn shape_presets_resolve_style_tokens_under_paper() {
     let Some(path) = browser() else { return };

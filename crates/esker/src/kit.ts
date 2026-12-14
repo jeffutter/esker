@@ -49,7 +49,9 @@ export function fade(scene: SceneLike, el: Element, o: EffectOptions = {}): void
 
 // rise, pop and swing add their transform to the element's own (composite "add"), so an element
 // placed by a `transform` attribute stays put. Opacity is a separate animation because it must
-// replace: added to the element's own 1, a fade from 0 would never show.
+// replace: added to the element's own 1, a fade from 0 would never show. pop and swing carry their
+// pivot inside their keyframes, because the transform-origin and transform-box properties would
+// also move the pivot of the element's own rotate and scale.
 export function rise(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const t = opts(scene, o, 600);
 	scene.animate(el, [{ opacity: 0 }, { opacity: 1 }], t);
@@ -63,17 +65,55 @@ export function rise(scene: SceneLike, el: Element, o: EffectOptions = {}): void
 	);
 }
 
+/**
+ * Runs `measure` as if `animations` had no effect. Effects are paused at their start state while a
+ * scene mounts; cancel() would instead reset the animation's play state.
+ */
+function atRest<T>(animations: Animation[], measure: () => T): T {
+	const effects = animations.map((a) => a.effect);
+	for (const a of animations) a.effect = null;
+	const result = measure();
+	animations.forEach((a, i) => (a.effect = effects[i]));
+	return result;
+}
+
+/**
+ * The point of the element's resting box at its horizontal centre and `ay` of its height (0 top,
+ * 1 bottom), as coordinates for a translate() in a transform added to the element. They are relative
+ * to the element's transform-origin, wherever the browser or the scene put it. transform(k) applied
+ * between translate(point) and translate(-point) then leaves that point still.
+ */
+function pivot(el: Element, ay: number): { x: number; y: number } {
+	const inSvg = el instanceof SVGElement && el.ownerSVGElement !== null;
+	const h = el as HTMLElement;
+	const box = inSvg
+		? atRest(el.getAnimations({ subtree: true }), () => (el as SVGGraphicsElement).getBBox())
+		: { x: 0, y: 0, width: h.offsetWidth ?? h.clientWidth, height: h.offsetHeight ?? h.clientHeight };
+	const style = getComputedStyle(el);
+	let [x, y] = style.transformOrigin.split(" ").map(parseFloat);
+	// In SVG the origin is measured from the viewport unless transform-box names the element's box.
+	if (inSvg && (style.transformBox === "fill-box" || style.transformBox === "content-box")) {
+		x += box.x;
+		y += box.y;
+	}
+	return { x: box.x + box.width / 2 - x, y: box.y + ay * box.height - y };
+}
+
+/** `transform` applied about `p`, as a keyframe value. */
+function about(p: { x: number; y: number }, transform: string): string {
+	return `translate(${p.x}px, ${p.y}px) ${transform} translate(${-p.x}px, ${-p.y}px)`;
+}
+
 export function pop(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const t = opts(scene, o, 500);
-	(el as HTMLElement).style.transformOrigin = "center";
-	(el as HTMLElement).style.transformBox = "fill-box";
+	const p = pivot(el, 0.5);
 	scene.animate(el, [{ opacity: 0, offset: 0 }, { opacity: 1, offset: 0.6 }, { opacity: 1, offset: 1 }], t);
 	scene.animate(
 		el,
 		[
-			{ transform: "scale(0.6)", composite: "add", offset: 0 },
-			{ transform: "scale(1.08)", composite: "add", offset: 0.6 },
-			{ transform: "scale(1)", composite: "add", offset: 1 },
+			{ transform: about(p, "scale(0.6)"), composite: "add", offset: 0 },
+			{ transform: about(p, "scale(1.08)"), composite: "add", offset: 0.6 },
+			{ transform: about(p, "scale(1)"), composite: "add", offset: 1 },
 		],
 		t,
 	);
@@ -82,13 +122,12 @@ export function pop(scene: SceneLike, el: Element, o: EffectOptions = {}): void 
 export function swing(scene: SceneLike, el: Element, o: EffectOptions & { angle?: number } = {}): void {
 	const { at, duration, easing } = opts(scene, o, 1200);
 	const a = o.angle ?? 12;
-	(el as HTMLElement).style.transformOrigin = "top center";
-	(el as HTMLElement).style.transformBox = "fill-box";
+	const p = pivot(el, 0);
 	// Damped pendulum: each swing is smaller and opposite, ending at rest.
 	const swings = [1, -0.6, 0.36, -0.2, 0];
 	scene.animate(
 		el,
-		swings.map((k, i) => ({ transform: `rotate(${a * k}deg)`, composite: "add", offset: i / (swings.length - 1) })),
+		swings.map((k, i) => ({ transform: about(p, `rotate(${a * k}deg)`), composite: "add", offset: i / (swings.length - 1) })),
 		{ at, duration, easing },
 	);
 }
@@ -218,18 +257,13 @@ const CONNECT_SIDES = ["top", "right", "bottom", "left", "auto"];
 
 /**
  * The element's resting bounding box in its SVG's user space (viewBox units), robust to transforms.
- * Effects are paused at their start state while a scene mounts, so every animation that can move the
- * box (on the element, inside it, or between it and the <svg>) has its effect detached while
- * measuring. cancel() would instead reset the animation's play state.
+ * Measured without every animation that can move the box: on the element, inside it, or between it
+ * and the <svg>.
  */
 function boxInSvg(el: SVGGraphicsElement, svg: SVGSVGElement): { x0: number; y0: number; x1: number; y1: number } {
 	const animations = el.getAnimations({ subtree: true });
 	for (let n = el.parentElement; n && n !== (svg as Element); n = n.parentElement) animations.push(...n.getAnimations());
-	const effects = animations.map((a) => a.effect);
-	for (const a of animations) a.effect = null;
-	const m = svg.getScreenCTM()!.inverse().multiply(el.getScreenCTM()!);
-	const b = el.getBBox();
-	animations.forEach((a, i) => (a.effect = effects[i]));
+	const { m, b } = atRest(animations, () => ({ m: svg.getScreenCTM()!.inverse().multiply(el.getScreenCTM()!), b: el.getBBox() }));
 	const pts = [
 		[b.x, b.y],
 		[b.x + b.width, b.y],

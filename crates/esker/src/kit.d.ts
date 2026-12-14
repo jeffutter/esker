@@ -19,9 +19,15 @@ export type SceneLike = SceneContext;
 export function fade(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Slides up 24px while fading in. Like pop and swing, adds to the element's own transform instead of replacing it. */
 export function rise(scene: SceneLike, el: Element, o?: EffectOptions): void;
-/** Scales 0.6 to 1.08 to 1 while fading in. */
+/**
+ * Scales 0.6 to 1.08 to 1 about the centre while fading in. Keeps the element's own transform and
+ * does not set its style. The element is measured when this is called, so give it its content first.
+ */
 export function pop(scene: SceneLike, el: Element, o?: EffectOptions): void;
-/** Damped pendulum about the top centre, ending at rest. `angle` is degrees, default 12. */
+/**
+ * Damped pendulum about the top centre, ending at rest. `angle` is degrees, default 12. Like pop,
+ * keeps the element's own transform and style, and measures the element when called.
+ */
 export function swing(scene: SceneLike, el: Element, o?: EffectOptions & { angle?: number }): void;
 /** Draws the outline of an SVG shape or of every shape in a group. Fill is untouched. */
 export function draw(scene: SceneLike, el: Element, o?: EffectOptions): void;
