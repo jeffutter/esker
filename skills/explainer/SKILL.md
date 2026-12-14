@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: d54b6b9a1e51f7f9d0d120e98ee7daa5679ce2b8c86c5355befdb69b9a5f02d1
+hash: 3e02be7eb35b748a70487a1312eb2f3816e481ea653b204e401bfd546537fc56
 ---
 
 # Explainer
@@ -67,7 +67,9 @@ The steps:
    their boxes and the area in square pixels. Look at a `still` at that time, then fix real
    overlaps. Silence an intended one (a label on a picture, stacked layers) by putting
    `data-overlap-ok` on the element; raise `--min-area` (default 100 square pixels) to ignore
-   slivers. Elements animating in can show up at time 0 or mid-animation; judge by the times.
+   slivers. Text hidden behind an opaque element is listed separately under `covered` (a `covered`
+   prefix in text output) and does not set the exit code; it is still in the page, so remove it if
+   it is not meant to be there. Elements animating in can show up at time 0 or mid-animation; judge by the times.
 4. `explainer still <scene> --at <time> --dir <dir>` writes a PNG to `<dir>/out/<scene>-<ms>ms.png` (`--dir` defaults to `.`, so from inside the project omit it); open it and look at it. `--at`
    is a cue, `cue+0.3s`, `1.5s` or milliseconds; a cue plus an offset resolves to a time in the
    scene (the command prints it), which can land past the cue or near the scene's end. Check the first, middle and last moment of a scene.
@@ -116,7 +118,7 @@ The steps:
 ## Layout
 
 Numbers are for a 1280x720 canvas. `explainer layout <dir>` reports text overlap, clipping and off-canvas
-elements at sampled times; `explainer docs layout` lists the findings and the `data-overlap-ok` attribute.
+elements at sampled times; `explainer docs layout` lists the findings, the `covered` list (text fully hidden behind an opaque element) and the `data-overlap-ok` attribute.
 
 - Keep text and media at least 64px inside every edge: padding on the scene's root frame.
 - Text beside media goes in one flex or grid container (`display: grid; grid-template-columns: 1fr 1fr; gap: 48px`),

@@ -1,6 +1,8 @@
 //! Layout: measure each scene's boxes at sampled times and report overlaps.
 //!
 //! Callers see `plan`, `run`, `format_text`, `LayoutOutput`, `LayoutFinding` and `LayoutError`.
+//! Text hidden entirely behind an opaque element is not an overlap: it goes in `covered`, which
+//! has the same shape as `findings` but never sets the exit code.
 //! The sample times, the in-page measurement (`layout.js`) and the merging of one finding seen
 //! at several times into one are hidden here.
 //!
@@ -47,6 +49,9 @@ pub struct LayoutFinding {
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 pub struct LayoutOutput {
     pub findings: Vec<LayoutFinding>,
+    /// Overlaps where one text is fully hidden behind an opaque element: same fields and kinds as
+    /// `findings`, reported for review only.
+    pub covered: Vec<LayoutFinding>,
     /// Scenes measured.
     pub scenes: usize,
     /// Scene-and-time pairs measured.
@@ -93,6 +98,13 @@ struct RawFinding {
     selectors: Vec<String>,
     rects: Vec<LayoutRect>,
     overlap_area: f64,
+}
+
+/// What the probe returns at one time.
+#[derive(serde::Deserialize)]
+struct RawOutput {
+    findings: Vec<RawFinding>,
+    covered: Vec<RawFinding>,
 }
 
 struct SceneRun {
@@ -181,10 +193,12 @@ pub async fn run(
     });
     let expr = format!("({})({opts})", PROBE_JS.trim());
     let mut seen: Vec<(Ms, LayoutFinding)> = Vec::new();
+    let mut hidden: Vec<(Ms, LayoutFinding)> = Vec::new();
     let mut sampled = 0;
     for scene in &plan.scenes {
         let stage = Stage::launch(browser, &scene.dir, plan.size).await?;
         let mut at_scene = Vec::new();
+        let mut covered_at_scene = Vec::new();
         for &t in &scene.times {
             let text = match stage.eval_string_at(t as f64, &expr).await {
                 Ok(text) => text,
@@ -193,21 +207,23 @@ pub async fn run(
                     return Err(e.into());
                 }
             };
-            let raw: Vec<RawFinding> =
-                serde_json::from_str(&text).map_err(|e| LayoutError::Probe {
-                    scene: scene.id.clone(),
-                    at_ms: t,
-                    message: e.to_string(),
-                })?;
-            at_scene.push((t, raw));
+            let raw: RawOutput = serde_json::from_str(&text).map_err(|e| LayoutError::Probe {
+                scene: scene.id.clone(),
+                at_ms: t,
+                message: e.to_string(),
+            })?;
+            at_scene.push((t, raw.findings));
+            covered_at_scene.push((t, raw.covered));
             sampled += 1;
             progress.report(sampled as u64, Some(total), &scene.id);
         }
         let _ = stage.close().await;
         seen.extend(merge(&scene.id, at_scene));
+        hidden.extend(merge(&scene.id, covered_at_scene));
     }
     Ok(LayoutOutput {
         findings: seen.into_iter().map(|(_, f)| f).collect(),
+        covered: hidden.into_iter().map(|(_, f)| f).collect(),
         scenes: plan.scenes.len(),
         sampled,
         min_area: plan.min_area,
@@ -244,31 +260,38 @@ fn merge(scene: &str, at: Vec<(Ms, Vec<RawFinding>)>) -> Vec<(Ms, LayoutFinding)
     out
 }
 
-/// One line per finding, or the `ok` line when there are none.
+/// One line per finding, then one per covered entry behind a `covered  ` prefix. With no findings
+/// the first line is the `ok` line, which names the number of covered entries when there are any.
 pub fn format_text(out: &LayoutOutput) -> String {
-    if out.findings.is_empty() {
-        return format!(
-            "layout: ok - {} scenes, {} samples\n",
-            out.scenes, out.sampled
-        );
-    }
     let mut text = String::new();
-    for f in &out.findings {
-        let times: Vec<String> = f.times_ms.iter().map(|t| t.to_string()).collect();
-        let parts: Vec<String> = f
-            .selectors
-            .iter()
-            .zip(&f.rects)
-            .map(|(s, r)| format!("{s} [{},{} {}x{}]", r.x, r.y, r.w, r.h))
-            .collect();
+    if out.findings.is_empty() {
         text.push_str(&format!(
-            "{}@{}ms  {}  {}  area={}\n",
-            f.scene,
-            times.join(","),
-            f.kind,
-            parts.join(" vs "),
-            f.overlap_area
+            "layout: ok - {} scenes, {} samples",
+            out.scenes, out.sampled
         ));
+        if !out.covered.is_empty() {
+            text.push_str(&format!(", {} covered", out.covered.len()));
+        }
+        text.push('\n');
+    }
+    for (prefix, list) in [("", &out.findings), ("covered  ", &out.covered)] {
+        for f in list {
+            let times: Vec<String> = f.times_ms.iter().map(|t| t.to_string()).collect();
+            let parts: Vec<String> = f
+                .selectors
+                .iter()
+                .zip(&f.rects)
+                .map(|(s, r)| format!("{s} [{},{} {}x{}]", r.x, r.y, r.w, r.h))
+                .collect();
+            text.push_str(&format!(
+                "{prefix}{}@{}ms  {}  {}  area={}\n",
+                f.scene,
+                times.join(","),
+                f.kind,
+                parts.join(" vs "),
+                f.overlap_area
+            ));
+        }
     }
     text
 }

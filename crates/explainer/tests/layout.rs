@@ -65,7 +65,7 @@ fn the_known_problems_are_found_and_the_rest_is_not() {
     if !has_browser() {
         return;
     }
-    let (code, f) = findings(&[]);
+    let (code, f) = findings(&["--scene", "over"]);
     assert_eq!(code, Some(1));
     assert_eq!(
         kinds_and_ids(&f),
@@ -100,14 +100,14 @@ fn the_opt_out_and_the_speck_are_not_reported_until_the_threshold_drops() {
     if !has_browser() {
         return;
     }
-    let (_, f) = findings(&[]);
+    let (_, f) = findings(&["--scene", "over"]);
     let text = kinds_and_ids(&f).join("\n");
     assert!(
         !text.contains("ok-cap") && !text.contains("img#dot"),
         "{text}"
     );
     // The speck is a real overlap; only the default minimum area hides it. The opt-out stays hidden.
-    let (_, f) = findings(&["--min-area", "1"]);
+    let (_, f) = findings(&["--scene", "over", "--min-area", "1"]);
     let text = kinds_and_ids(&f).join("\n");
     assert!(text.contains("p#dotlabel | img#dot"), "{text}");
     assert!(
@@ -121,7 +121,7 @@ fn a_larger_minimum_area_drops_findings() {
     if !has_browser() {
         return;
     }
-    let (_, f) = findings(&["--min-area", "7000"]);
+    let (_, f) = findings(&["--scene", "over", "--min-area", "7000"]);
     assert_eq!(
         kinds_and_ids(&f),
         ["clipped-text div#clip", "off-canvas div#edge"]
@@ -145,12 +145,93 @@ fn two_runs_give_byte_identical_output() {
     }
 }
 
+fn json(args: &[&str]) -> (Option<i32>, Value) {
+    let o = common::explainer()
+        .arg("--json")
+        .arg("layout")
+        .arg(fixture())
+        .args(args)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    (o.status.code(), v)
+}
+
+#[test]
+fn text_hidden_behind_an_opaque_element_is_covered_not_a_finding() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "covered"]);
+    assert_eq!(code, Some(0));
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["covered"].as_array().unwrap()),
+        [
+            "text-text p#cover | p#hidden",
+            "text-text svg > text#one | svg > text#zero"
+        ]
+    );
+    assert_eq!(v["covered"][0]["scene"], "covered");
+
+    let o = layout(&["--scene", "covered"]);
+    assert_eq!(o.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        text.starts_with("layout: ok - 1 scenes, 3 samples, 2 covered\n"),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("covered  covered@0,600,1167ms  text-text  ")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_see_through_or_partial_cover_is_still_a_finding() {
+    if !has_browser() {
+        return;
+    }
+    for (scene, first) in [
+        ("see-through", "text-text p#glass | p#under"),
+        ("partial", "text-text p#small | p#under"),
+    ] {
+        let (code, v) = json(&["--scene", scene]);
+        assert_eq!(code, Some(1), "{scene}");
+        assert!(v["covered"].as_array().unwrap().is_empty(), "{scene}: {v}");
+        assert_eq!(kinds_and_ids(v["findings"].as_array().unwrap())[0], first);
+    }
+}
+
+#[test]
+fn covered_output_is_byte_identical_across_runs() {
+    if !has_browser() {
+        return;
+    }
+    for args in [&[][..], &["--json"][..]] {
+        let run = || {
+            common::explainer()
+                .args(args)
+                .arg("layout")
+                .arg(fixture())
+                .args(["--scene", "covered"])
+                .output()
+                .unwrap()
+        };
+        let (a, b) = (run(), run());
+        assert_eq!(a.status.code(), Some(0));
+        assert!(!a.stdout.is_empty());
+        assert_eq!(a.stdout, b.stdout, "{args:?}");
+    }
+}
+
 #[test]
 fn text_output_names_scene_time_selectors_and_area() {
     if !has_browser() {
         return;
     }
-    let o = layout(&[]);
+    let o = layout(&["--scene", "over"]);
     let text = String::from_utf8_lossy(&o.stdout);
     assert!(
         text.lines()
@@ -200,6 +281,7 @@ fn schema_and_docs_topics_exist() {
     assert_eq!(schema.status.code(), Some(0));
     let v: Value = serde_json::from_slice(&schema.stdout).unwrap();
     assert!(v["properties"]["findings"].is_object());
+    assert!(v["properties"]["covered"].is_object());
     let docs = common::explainer()
         .args(["docs", "layout"])
         .output()

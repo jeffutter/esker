@@ -1,6 +1,10 @@
 // Layout probe for `explainer layout`. Evaluated in the page as a function expression and called
-// with {minArea, w, h}; returns a JSON string, an array of findings:
+// with {minArea, w, h}; returns a JSON string, {findings, covered}, both arrays of
 //   { kind, selectors: [..], rects: [{x,y,w,h}, ..], overlap_area }
+// A text-text or text-media overlap where one text is fully hidden behind an opaque element goes
+// in `covered` instead of `findings`: every point of a 3x3 grid over each of its text rects has an
+// opaque, non-media element painted above it (root.elementsFromPoint, so pointer-events: none
+// elements are never covers).
 // Only DOM geometry is used. Elements in the page and in open shadow roots are visited; an
 // element with a `data-overlap-ok` attribute, and everything inside it, is never reported.
 (({ minArea, w, h }) => {
@@ -97,17 +101,59 @@
 	for (const c of document.body.children) visit(c, { opacity: 1, optOut: false, item: null });
 
 	const findings = [];
-	const push = (kind, parts, areaPx) =>
-		findings.push({
+	const covered = [];
+	const pushTo = (list, kind, parts, areaPx) =>
+		list.push({
 			kind,
 			selectors: parts.map((p) => p.sel),
 			rects: parts.map((p) => box(p.rect)),
 			overlap_area: r1(areaPx),
 		});
+	const push = (kind, parts, areaPx) => pushTo(findings, kind, parts, areaPx);
 	const ancestors = (el) => {
 		const list = new Set();
 		for (let e = parentOf(el); e; e = parentOf(e)) list.add(e);
 		return list;
+	};
+
+	// Alpha of a computed colour; unknown forms count as 0 so they never make a cover.
+	const alpha = (c) => {
+		if (c.startsWith("rgb(")) return 1;
+		const m = c.match(/^(?:rgba\([^,]+,[^,]+,[^,]+,|color\([^/]*\/)\s*([\d.]+)(%?)\s*\)$/);
+		if (m) return parseFloat(m[1]) / (m[2] ? 100 : 1);
+		return /^color\([^/]*\)$/.test(c) ? 1 : 0;
+	};
+	const FILLED = new Set(["rect", "circle", "ellipse", "path", "polygon", "polyline", "text", "tspan"]);
+	// Paints every pixel of its box at full strength: opacity 1 up the tree, an opaque background
+	// (HTML) or fill (SVG shape or text). Pictures, canvas and video never count.
+	const opaque = (el) => {
+		const tag = el.localName;
+		if (MEDIA.has(tag)) return false;
+		for (let e = el; e; e = parentOf(e)) if (getComputedStyle(e).opacity !== "1") return false;
+		const cs = getComputedStyle(el);
+		if (el instanceof SVGElement) {
+			return FILLED.has(tag) && cs.fillOpacity === "1" && alpha(cs.fill) === 1;
+		}
+		return alpha(cs.backgroundColor) === 1;
+	};
+	// Whether an opaque element is painted above every sampled point of the item's text.
+	const isCovered = (a) => {
+		const root = a.el.getRootNode();
+		let tested = 0;
+		for (const r of a.texts) {
+			for (const fx of [0.25, 0.5, 0.75]) for (const fy of [0.25, 0.5, 0.75]) {
+				const x = r1(r.left + r.width * fx);
+				const y = r1(r.top + r.height * fy);
+				if (x < 0 || y < 0 || x >= w || y >= h) continue;
+				const hit = root.elementsFromPoint(x, y);
+				const mine = hit.findIndex((e) => e === a.el || a.el.contains(e));
+				if (mine < 1) return false;
+				const top = hit[0];
+				if (top === a.el || a.el.contains(top) || !opaque(top)) return false;
+				tested++;
+			}
+		}
+		return tested > 0;
 	};
 
 	const textItems = items.filter((i) => i.texts.length);
@@ -128,7 +174,7 @@
 			const sum = pairArea(a.texts, b.texts);
 			if (tiny(sum)) continue;
 			const [p, q] = [asText(a), asText(b)].sort((x, y) => (x.sel < y.sel ? -1 : x.sel > y.sel ? 1 : 0));
-			push("text-text", [p, q], sum);
+			pushTo(isCovered(a) || isCovered(b) ? covered : findings, "text-text", [p, q], sum);
 		}
 		for (const m of items) {
 			if (!m.media || m.el === a.el) continue;
@@ -138,7 +184,7 @@
 			if (root && root === svgRoot(m.el)) continue;
 			const sum = pairArea(a.texts, [m.rect]);
 			if (tiny(sum)) continue;
-			push("text-media", [asText(a), { sel: m.sel, rect: m.rect }], sum);
+			pushTo(isCovered(a) ? covered : findings, "text-media", [asText(a), { sel: m.sel, rect: m.rect }], sum);
 		}
 	}
 
@@ -147,9 +193,9 @@
 	for (const i of items) {
 		const outside = area(i.rect) - inter(i.rect, canvas);
 		if (tiny(outside)) continue;
-		let covered = false;
-		for (let p = i.parent; p; p = p.parent) if (off.has(p)) covered = true;
-		if (covered) continue;
+		let inside = false;
+		for (let p = i.parent; p; p = p.parent) if (off.has(p)) inside = true;
+		if (inside) continue;
 		off.add(i);
 		push("off-canvas", [i], outside);
 	}
@@ -182,9 +228,11 @@
 		}
 	}
 
-	findings.sort((a, b) =>
+	const order = (a, b) =>
 		a.kind !== b.kind
 			? (a.kind < b.kind ? -1 : 1)
-			: (a.selectors.join("\n") < b.selectors.join("\n") ? -1 : a.selectors.join("\n") > b.selectors.join("\n") ? 1 : 0));
-	return JSON.stringify(findings);
+			: (a.selectors.join("\n") < b.selectors.join("\n") ? -1 : a.selectors.join("\n") > b.selectors.join("\n") ? 1 : 0);
+	findings.sort(order);
+	covered.sort(order);
+	return JSON.stringify({ findings, covered });
 })

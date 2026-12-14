@@ -111,6 +111,7 @@ fn text_output_has_scene_times_selectors_rects_and_area() {
         .into_iter()
         .map(|(_, f)| f)
         .collect(),
+        covered: vec![],
         scenes: 1,
         sampled: 2,
         min_area: 100.0,
@@ -121,10 +122,51 @@ fn text_output_has_scene_times_selectors_rects_and_area() {
     );
 }
 
+fn covered_entry() -> Vec<LayoutFinding> {
+    merge("s", vec![(0, vec![raw("text-text", &["#a", "#b"], 5.0)])])
+        .into_iter()
+        .map(|(_, f)| f)
+        .collect()
+}
+
+#[test]
+fn covered_entries_follow_the_findings_behind_a_prefix() {
+    let out = LayoutOutput {
+        findings: merge("s", vec![(0, vec![raw("off-canvas", &["#e"], 9.0)])])
+            .into_iter()
+            .map(|(_, f)| f)
+            .collect(),
+        covered: covered_entry(),
+        scenes: 1,
+        sampled: 1,
+        min_area: 100.0,
+    };
+    assert_eq!(
+        format_text(&out),
+        "s@0ms  off-canvas  #e [1,2 3x4]  area=9\ncovered  s@0ms  text-text  #a [1,2 3x4] vs #b [1,2 3x4]  area=5\n"
+    );
+}
+
+#[test]
+fn the_ok_line_counts_covered_entries_only_when_there_are_some() {
+    let out = LayoutOutput {
+        findings: vec![],
+        covered: covered_entry(),
+        scenes: 1,
+        sampled: 3,
+        min_area: 100.0,
+    };
+    assert_eq!(
+        format_text(&out),
+        "layout: ok - 1 scenes, 3 samples, 1 covered\ncovered  s@0ms  text-text  #a [1,2 3x4] vs #b [1,2 3x4]  area=5\n"
+    );
+}
+
 #[test]
 fn a_clean_run_prints_the_ok_line() {
     let out = LayoutOutput {
         findings: vec![],
+        covered: vec![],
         scenes: 2,
         sampled: 7,
         min_area: 100.0,
@@ -151,7 +193,10 @@ fn plan_uses_the_marks_of_each_scene_and_can_pick_one_scene() {
         times,
         [
             ("over", &[0, 300, 600, 1167][..]),
-            ("clean", &[0, 600, 1167][..])
+            ("clean", &[0, 600, 1167][..]),
+            ("covered", &[0, 600, 1167][..]),
+            ("see-through", &[0, 600, 1167][..]),
+            ("partial", &[0, 600, 1167][..])
         ]
     );
     let one = plan(&video, &dir, Some("clean"), DEFAULT_MIN_AREA).unwrap();

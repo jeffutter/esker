@@ -119,7 +119,7 @@ pub fn contract() -> Contract {
         )
         .doc(
             "layout",
-            "`layout`: overlap, clipping and off-canvas findings, data-overlap-ok",
+            "`layout`: overlap, clipping and off-canvas findings, covered text, data-overlap-ok",
             LAYOUT_DOC,
         )
         .doc(
@@ -444,6 +444,15 @@ shadow roots, and reports:
   off-canvas    an element is partly or wholly outside the video size (the outermost one only)
   clipped-text  text is cut off by its own or an ancestor's overflow: hidden or clip
 
+Covered: a text-text or text-media overlap where one text is hidden completely behind an opaque
+element is not a finding. It goes in a separate `covered` list (same fields, a `covered  ` prefix in
+text output) and does not set the exit code. "Completely" means a 3x3 grid of points over each of
+its text rects all have, topmost, an element with opacity 1 and a non-transparent background (HTML)
+or fill (svg shape or text) that is not an <img>, <canvas> or <video>; the browser's own hit test
+(elementsFromPoint) decides, so svg text counts by its glyph box and an element with
+pointer-events: none is never a cover. Semi-transparent, partial and picture covers stay findings.
+A covered element is still in the page: delete it if it is not meant to be there.
+
 Text is measured by its own line boxes, so a wide block with a short line does not count as
 wide. Elements that are display: none, visibility: hidden or fully transparent at that time are
 skipped, so an element that has not faded in yet is not reported until it shows.
@@ -465,7 +474,7 @@ Reading and silencing findings:
   through an animation; the finding's times say when. Mark intended ones with data-overlap-ok.
   Transitions between scenes are not measured, only each scene alone.
 
-Exit codes: 0 clean, 1 findings, 3 unknown --scene, 4 the project cannot load, 6 no browser. With --json the document is `explainer schema layout`. The same project gives the same
+Exit codes: 0 clean (covered entries do not count), 1 findings, 3 unknown --scene, 4 the project cannot load, 6 no browser. With --json the document is `explainer schema layout`. The same project gives the same
 output on one machine, run after run; text widths depend on installed fonts, so other machines
 may differ slightly.
 "#;
@@ -614,10 +623,15 @@ mod tests {
     fn layout_doc_and_skill_name_the_opt_out_and_threshold() {
         let t = docs("layout").unwrap();
         let skill = include_str!("../../../skills/explainer/SKILL.md");
-        for w in ["data-overlap-ok", "--min-area", "100"] {
+        for w in ["data-overlap-ok", "--min-area", "100", "covered"] {
             assert!(t.contains(w), "doc {w}");
         }
-        for w in ["explainer layout", "data-overlap-ok", "--min-area"] {
+        for w in [
+            "explainer layout",
+            "data-overlap-ok",
+            "--min-area",
+            "covered",
+        ] {
             assert!(skill.contains(w), "skill {w}");
         }
     }
