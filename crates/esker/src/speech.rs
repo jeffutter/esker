@@ -20,6 +20,9 @@ use std::path::Path;
 const TAKE_LUFS: f64 = -20.0;
 /// A scene-start jump above this (dB, either way) is worth a warning.
 pub const JUMP_WARN_DB: f64 = 3.0;
+/// ebur128 needs 400 ms of audio, so a shorter take is repeated to at least this many seconds
+/// to measure it.
+const MEASURE_SECONDS: u64 = 3;
 /// Evens out drift over a window of about 2 s (9 frames of 200 ms).
 const LEVELLER: &str = "dynaudnorm=f=200:g=9:p=0.9:m=20:b=1";
 
@@ -62,7 +65,8 @@ pub struct TakeReport {
 
 /// Write `out` as `take` at the common speech loudness (48 kHz stereo float WAV, so a peak over
 /// full scale survives until the mix limits it), evening out its drift first when `leveller`.
-/// A take too quiet or short to measure keeps its level. Scratch files go beside `out`.
+/// A take under 400 ms is brought to the same loudness but not evened out, and a take too quiet
+/// to measure keeps its level. Scratch files go beside `out`.
 pub fn level(
     ffmpeg: &Path,
     take: &Path,
@@ -71,7 +75,9 @@ pub fn level(
 ) -> Result<TakeLevel, MixError> {
     let raw = out.with_extension("f32");
     let source = decode(ffmpeg, take, &input_format(), &raw)?;
-    let shaped = if leveller {
+    // dynaudnorm peak-normalises a take too short to even out, and the result still could not be
+    // measured to bring it back down.
+    let shaped = if leveller && source.lufs > SILENCE_LUFS {
         // dynaudnorm caps the gain it will add, so a very quiet take would keep much of its
         // drift. Bring it to the common loudness first.
         let filters = format!(
@@ -83,12 +89,14 @@ pub fn level(
     } else {
         source.clone()
     };
-    let gain_db = gain_to_common(shaped.lufs);
+    let gain_db = gain_to_common(if shaped.lufs > SILENCE_LUFS {
+        shaped.lufs
+    } else {
+        repeated_loudness(ffmpeg, &raw)?
+    });
 
-    let mut args: Vec<String> = ["-f", "f32le", "-ar"].map(String::from).to_vec();
-    args.extend([SAMPLE_RATE.to_string(), "-ac".into(), "2".into()]);
     // `raw` holds the last decode, which is the one `shaped` measured.
-    args.extend(["-i".into(), raw.display().to_string()]);
+    let mut args = raw_input(&raw);
     args.extend(["-af".into(), format!("volume={gain_db}dB")]);
     args.extend(BITEXACT.map(String::from));
     args.extend(["-c:a".into(), "pcm_f32le".into(), out.display().to_string()]);
@@ -113,6 +121,32 @@ fn gain_to_common(lufs: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// ffmpeg arguments that read `raw`, a file `decode` wrote.
+fn raw_input(raw: &Path) -> Vec<String> {
+    let rate = SAMPLE_RATE.to_string();
+    let mut args: Vec<String> = ["-f", "f32le", "-ar", &rate, "-ac", "2", "-i"]
+        .map(String::from)
+        .to_vec();
+    args.push(raw.display().to_string());
+    args
+}
+
+/// Integrated loudness of `raw` played over and over, for audio too short to measure once.
+/// Silence still reads -70.
+fn repeated_loudness(ffmpeg: &Path, raw: &Path) -> Result<f64, MixError> {
+    let bytes = std::fs::metadata(raw)
+        .map_err(|e| MixError::Environment(format!("cannot read {}: {e}", raw.display())))?
+        .len();
+    if bytes == 0 {
+        return Ok(SILENCE_LUFS);
+    }
+    let wanted = MEASURE_SECONDS * u64::from(SAMPLE_RATE) * 2 * 4;
+    let mut args = vec!["-stream_loop".into(), wanted.div_ceil(bytes).to_string()];
+    args.extend(raw_input(raw));
+    args.extend(["-af", "ebur128=peak=true", "-f", "null", "-"].map(String::from));
+    Ok(loudness_summary(&run(ffmpeg, &args)?)?.0)
 }
 
 /// Level every take of `video` under project directory `dir`, with the project's leveller

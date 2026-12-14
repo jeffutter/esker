@@ -180,12 +180,38 @@ fn a_very_quiet_take_is_evened_out_as_much_as_a_loud_one() {
 }
 
 #[test]
-fn silent_and_very_short_takes_keep_their_level() {
+fn a_take_under_400_ms_lands_on_the_same_level_as_a_long_one() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let (short, long) = (tmp.path().join("short.wav"), tmp.path().join("long.wav"));
+    let silent = tmp.path().join("silent.wav");
+    synth(&ff, &short, "sine=f=440:r=44100:d=0.3,volume=-12dB");
+    synth(&ff, &long, "sine=f=440:r=44100:d=3,volume=-12dB");
+    synth(&ff, &silent, "anullsrc=r=44100:d=0.3");
+    let copy = tmp.path().join("copy.wav");
+    for leveller in [true, false] {
+        let levelled = |take: &Path| {
+            level(&ff, take, leveller, &copy).unwrap();
+            let samples = decode(&ff, &copy);
+            assert_eq!(samples.len(), decode(&ff, take).len());
+            samples
+        };
+        let level_db = |take: &Path, secs: f64| rms_db(&levelled(take), 0.0, secs);
+        let diff = level_db(&short, 0.3) - level_db(&long, 3.0);
+        assert!(diff.abs() <= 1.5, "leveller {leveller}: {diff:.1} dB apart");
+        assert!(levelled(&silent).iter().all(|s| *s == 0.0));
+    }
+}
+
+/// ebur128 reads -70 for both, which is what `check` reports.
+#[test]
+fn silent_and_very_short_takes_mix_and_report_minus_70() {
     let Some(ff) = ffmpeg() else { return };
     let tmp = tempfile::tempdir().unwrap();
     for (name, source) in [
         ("silent", "anullsrc=r=44100:d=2"),
         ("short", "sine=f=440:r=44100:d=0.2"),
+        ("empty", "anullsrc=r=44100:d=0"),
     ] {
         let take = tmp.path().join(format!("{name}.wav"));
         synth(&ff, &take, source);
@@ -194,9 +220,6 @@ fn silent_and_very_short_takes_keep_their_level() {
             let l = level(&ff, &take, leveller, &copy).unwrap();
             assert_eq!(l.source_lufs, -70.0, "{name}");
             assert_eq!(decode(&ff, &copy).len(), decode(&ff, &take).len(), "{name}");
-            if !leveller {
-                assert_eq!(decode(&ff, &copy), decode(&ff, &take), "{name}");
-            }
         }
         let r = mix(
             &narration_plan(&[(&take, 0)], 2000),
