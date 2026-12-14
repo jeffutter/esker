@@ -552,3 +552,126 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v["takes"].as_array().unwrap().is_empty(), "{v}");
 }
+
+/// The `check-import-lib` project with the given files written over it, run through the real
+/// checker. `None` when there is no compiler on PATH.
+fn check_lib_project(files: &[(&str, &str)]) -> Option<Output> {
+    let Some(path) = real_checker_dir() else {
+        eprintln!("skipped: neither tsgo nor tsc is on PATH (run inside `nix develop`)");
+        return None;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&fixture("check-import-lib"), tmp.path());
+    for (file, text) in files {
+        let dest = tmp.path().join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(dest, text).unwrap();
+    }
+    Some(check_with_path(tmp.path(), true, &path))
+}
+
+fn assert_one_type_error(out: &Output, scene: &str, file: &str) {
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let f = findings(out);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0]["code"], "EX-TYPE");
+    assert_eq!(f[0]["scene"], scene, "{f:?}");
+    assert!(f[0]["file"].as_str().unwrap().ends_with(file), "{f:?}");
+    assert!(
+        f[0]["message"].as_str().unwrap().starts_with("TS2322"),
+        "{f:?}"
+    );
+}
+
+#[test]
+fn the_real_checker_resolves_an_import_from_lib() {
+    let Some(out) = check_lib_project(&[]) else {
+        return;
+    };
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(findings(&out).is_empty());
+}
+
+#[test]
+fn the_real_checker_resolves_lib_from_a_nested_helper_and_scene_types_from_lib() {
+    let Some(out) = check_lib_project(&[
+        (
+            "scenes/x/scene.ts",
+            "import { n } from \"./sub/helper.ts\";\nexport default { mount() { return n; } };\n",
+        ),
+        (
+            "scenes/x/sub/helper.ts",
+            "import { ui } from \"../../lib/ui.ts\";\nexport const n: number = ui;\n",
+        ),
+        (
+            "lib/ui.ts",
+            "import type { SceneModule } from \"../scene\";\nexport const ui: number = 1;\nexport type M = SceneModule;\n",
+        ),
+    ]) else {
+        return;
+    };
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn the_real_checker_type_checks_names_imported_from_lib() {
+    let Some(out) = check_lib_project(&[(
+        "scenes/x/scene.ts",
+        "import { ui } from \"../lib/ui.ts\";\nconst s: string = ui;\nexport default { mount() { return s; } };\n",
+    )]) else {
+        return;
+    };
+    assert_one_type_error(&out, "x", "scenes/x/scene.ts");
+}
+
+#[test]
+fn the_real_checker_reports_a_type_error_inside_lib_with_its_path() {
+    let Some(out) = check_lib_project(&[("lib/ui.ts", "export const ui: number = \"no\";\n")])
+    else {
+        return;
+    };
+    assert_one_type_error(&out, "lib", "/lib/ui.ts");
+    assert!(
+        !findings(&out)[0]["file"]
+            .as_str()
+            .unwrap()
+            .contains("scenes")
+    );
+}
+
+/// The checker then names the file relative to the resolved directory, not the one it was given.
+#[test]
+fn the_real_checker_reports_a_lib_error_in_a_project_reached_through_symlinks() {
+    let Some(path) = real_checker_dir() else {
+        eprintln!("skipped: neither tsgo nor tsc is on PATH (run inside `nix develop`)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("deep/er/project");
+    copy_dir(&fixture("check-import-lib"), &project);
+    let shared = tmp.path().join("shared");
+    std::fs::rename(project.join("lib"), &shared).unwrap();
+    std::os::unix::fs::symlink(&shared, project.join("lib")).unwrap();
+    std::fs::write(shared.join("ui.ts"), "export const ui: number = \"no\";\n").unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    let out = check_with_path(&link, true, &path);
+    assert_one_type_error(&out, "lib", "/link/lib/ui.ts");
+}
+
+#[test]
+fn a_type_error_the_checker_reports_in_lib_is_a_finding() {
+    let tsc = fake_tsc("lib/ui.ts(1,14): error TS2322: bad", 2);
+    let out = check_with_path(&fixture("check-import-lib"), true, tsc.path());
+    assert_one_type_error(&out, "lib", "check-import-lib/lib/ui.ts");
+}

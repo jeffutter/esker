@@ -144,6 +144,7 @@ pub(crate) fn rule(code: &str) -> &'static Rule {
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct Finding {
     pub code: &'static str,
+    /// The scene's id, or `lib` for a type error in the project's shared `lib/`.
     pub scene: String,
     pub file: String,
     pub line: usize,

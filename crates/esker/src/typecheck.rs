@@ -4,6 +4,8 @@
 //! tsconfig go in a temp dir. Scenes import their types by a relative path to `scene.d.ts`
 //! (`docs types`), which does not exist in the project, so `rootDirs` merges the project and the
 //! temp dir and the import resolves into the temp copy. `/__kit.js` is mapped with `paths`.
+//! The project's `scenes/` is a root too: the scene server serves `<project>/lib/` at `../lib/`
+//! from a scene, and this makes `scenes/lib/` and `lib/` one directory to the checker.
 //! The checker runs with the project as its working directory and `--pretty false`, whose
 //! diagnostics are one `path(line,col): error TSnnnn: message` line each.
 
@@ -62,6 +64,25 @@ fn scene_of<'a>(path: &str, video: &'a Video) -> Option<(&'a str, String)> {
     })
 }
 
+/// The `scene` and `file` of a finding for a diagnostic at `path`, which is relative to the
+/// project `dir` or absolute. Shared code in `lib/` belongs to no scene and is reported as
+/// `lib`, a reserved scene id. `None` for a file outside both `lib/` and the scenes.
+fn locate<'a>(dir: &Path, path: &str, video: &'a Video) -> Option<(&'a str, PathBuf)> {
+    // The checker names a file relative to its real working directory, so when the project or
+    // lib/ is reached through a symlink only the resolved paths compare. The finding keeps the
+    // caller's spelling of the project.
+    let lib = dir.join("lib");
+    let real = |p: PathBuf| std::fs::canonicalize(p).ok();
+    let file = real(dir.to_path_buf()).and_then(|d| real(d.join(path)));
+    if let (Some(file), Some(real_lib)) = (file, real(lib.clone()))
+        && let Ok(rel) = file.strip_prefix(real_lib)
+    {
+        return Some(("lib", lib.join(rel)));
+    }
+    let (id, rel) = scene_of(path, video)?;
+    Some((id, dir.join("scenes").join(id).join(rel)))
+}
+
 /// Type-checks every existing scene. `Err` is an environment failure: the checker could not be
 /// run or its output was not understood, which must not read as a pass.
 pub fn run(dir: &Path, video: &Video, env: &belay_core::Env) -> Result<Outcome, String> {
@@ -106,7 +127,7 @@ pub fn run(dir: &Path, video: &Video, env: &belay_core::Env) -> Result<Outcome, 
             "moduleResolution": "bundler",
             "target": "es2022",
             "lib": ["es2022", "dom"],
-            "rootDirs": [dir, tmp.path()],
+            "rootDirs": [dir, tmp.path(), dir.join("scenes")],
             "paths": { "/__kit.js": [tmp.path().join("kit.d.ts")] }
         },
         "include": scenes,
@@ -150,12 +171,13 @@ pub fn run(dir: &Path, video: &Video, env: &belay_core::Env) -> Result<Outcome, 
         }
         let d = parse_diagnostic(line)
             .ok_or_else(|| format!("{name} reported something unexpected: {line}"))?;
-        let (id, rel) = scene_of(&d.path, video)
-            .ok_or_else(|| format!("{name} reported a problem outside the scenes: {line}"))?;
+        let (scene, file) = locate(&dir, &d.path, video).ok_or_else(|| {
+            format!("{name} reported a problem outside the scenes and lib/: {line}")
+        })?;
         findings.push(Finding {
             code: "EX-TYPE",
-            scene: id.to_owned(),
-            file: dir.join("scenes").join(id).join(rel).display().to_string(),
+            scene: scene.to_owned(),
+            file: file.display().to_string(),
             line: d.line,
             col: d.col,
             message: d.message,

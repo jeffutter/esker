@@ -287,13 +287,15 @@ kit.d.ts imports ./scene, so keep both in one directory. The kit is imported fro
       "moduleResolution": "bundler",
       "target": "es2022",
       "lib": ["es2022", "dom"],
+      "rootDirs": [".", "./scenes"],
       "paths": { "/__kit.js": ["./kit.d.ts"] }
     },
     "include": ["scenes/**/*.ts"]
   }
 
 A scene imports its own helper modules with the .ts extension (the browser needs the exact path), so
-allowImportingTsExtensions is required.
+allowImportingTsExtensions is required. It imports shared code in <project>/lib/ as "../lib/x.ts", the
+URL the browser uses; the "./scenes" entry in rootDirs is what lets TypeScript resolve that.
 
 Then run `tsc -p .` (or `tsgo -p .`). Type a scene with `const scene: SceneModule = { ... }`, using `import type { SceneModule }`
 from the relative path of scene.d.ts (e.g. "../../scene" for scenes/<id>/scene.ts).
