@@ -326,6 +326,58 @@ async fn connect_tip_lies_on_target_border() {
     assert_eq!(out.split(' ').count(), 8, "{out}");
 }
 
+/// connect() measures where the elements rest, although pop and rise applied before it hold
+/// them at the effect's start state while mounting, and leaves those effects running.
+#[tokio::test]
+async fn connect_measures_the_resting_box_of_animated_elements() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-connect-effects"), SIZE)
+        .await
+        .unwrap();
+    // Borders come from the rects' own attributes, so no animation can move the expectation.
+    let out = stage
+        .eval_string(
+            "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+             const n = (e, a) => Number(e.getAttribute(a)); \
+             return [['c-popped','a1','popped'],['c-risen','a2','risen'],['c-inparent','a3','inparent'], \
+             ['c-group','a4','child'],['c-source','source','t5']].map(([g, f, t]) => { \
+               const [line, head] = r.getElementById(g).children; \
+               const from = r.getElementById(f); const to = r.getElementById(t); \
+               const [tx, ty] = head.getAttribute('data-tip').split(',').map(Number); \
+               const hb = head.getBBox(); const sw = n(head, 'stroke-width'); \
+               return [g, Math.abs(tx - n(to, 'x')), Math.abs(ty - n(to, 'y') - n(to, 'height') / 2), \
+                 Math.abs(hb.x + hb.width + sw / 2 - n(to, 'x')), \
+                 Math.abs(n(line, 'x1') - n(from, 'x') - n(from, 'width')), \
+                 Math.abs(n(line, 'y1') - n(from, 'y') - n(from, 'height') / 2)].join(':'); \
+             }).join(' ') })()",
+        )
+        .await
+        .unwrap();
+    for item in out.split(' ') {
+        for off in item.split(':').skip(1) {
+            let off: f64 = off.parse().unwrap();
+            assert!(off <= 0.5, "{item}: arrow misses the resting border");
+        }
+    }
+    assert_eq!(out.split(' ').count(), 5, "{out}");
+
+    stage.seek(0.0).await.unwrap();
+    let state = stage
+        .eval_string(
+            "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+             const top = r.querySelector('svg').getBoundingClientRect().y; \
+             return [...['popped','parent','child','source'].map((id) => r.getElementById(id).getScreenCTM().a), \
+             r.getElementById('risen').getBoundingClientRect().y - top].map((v) => v.toFixed(2)).join(' ') })()",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        state, "0.60 0.60 0.60 0.60 84.00",
+        "effects still apply after connect()"
+    );
+    stage.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn connect_rejects_a_bad_side_and_mixed_svgs() {
     let Some(path) = browser() else { return };

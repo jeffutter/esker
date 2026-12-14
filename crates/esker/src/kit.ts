@@ -216,10 +216,20 @@ export function shape(
 
 const CONNECT_SIDES = ["top", "right", "bottom", "left", "auto"];
 
-/** The element's bounding box in its SVG's user space (viewBox units), robust to transforms. */
+/**
+ * The element's resting bounding box in its SVG's user space (viewBox units), robust to transforms.
+ * Effects are paused at their start state while a scene mounts, so every animation that can move the
+ * box (on the element, inside it, or between it and the <svg>) has its effect detached while
+ * measuring. cancel() would instead reset the animation's play state.
+ */
 function boxInSvg(el: SVGGraphicsElement, svg: SVGSVGElement): { x0: number; y0: number; x1: number; y1: number } {
+	const animations = el.getAnimations({ subtree: true });
+	for (let n = el.parentElement; n && n !== (svg as Element); n = n.parentElement) animations.push(...n.getAnimations());
+	const effects = animations.map((a) => a.effect);
+	for (const a of animations) a.effect = null;
 	const m = svg.getScreenCTM()!.inverse().multiply(el.getScreenCTM()!);
 	const b = el.getBBox();
+	animations.forEach((a, i) => (a.effect = effects[i]));
 	const pts = [
 		[b.x, b.y],
 		[b.x + b.width, b.y],

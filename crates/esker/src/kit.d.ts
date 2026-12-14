@@ -79,8 +79,10 @@ export interface ConnectOptions {
  * on the border of `toEl`, independent of stroke width. The head is a closed path drawn by
  * connect (no <marker>, so no refX), which is why to prefer it over a hand-placed line with a
  * marker. Borders are geometric bounding boxes (getBBox, stroke excluded), measured at mount from
- * the elements' resting geometry; animated transforms are not re-measured. Returns the new <g>;
- * its head path has data-tip="x,y". Throws on an unknown side, a non-SVG element or elements in
- * different SVGs. Call it from mount.
+ * the elements' resting geometry: their own attributes and CSS with no animation or effect
+ * applied, so connect may be called before or after effects on the same elements. The arrow does
+ * not follow an element that is animated later. Returns the new <g>; its head path has
+ * data-tip="x,y". Throws on an unknown side, a non-SVG element or elements in different SVGs.
+ * Call it from mount.
  */
 export function connect(scene: SceneLike, fromEl: Element, toEl: Element, o?: ConnectOptions): SVGGElement;
