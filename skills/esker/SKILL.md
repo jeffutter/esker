@@ -2,7 +2,7 @@
 name: esker
 description: Make a narrated video from a project of scenes (video.toml, narration.xml, scene.ts) with the `esker` CLI. Use when asked to author, check, preview or render a narrated video.
 esker_version: 0.1.0
-hash: 8dc248f29f3f3fe5179ee33ff1eba1ef5208c0b50876fc40f3675d0ae8e527b2
+hash: 006f3fe7d342096d2c6f0e776a1dae738a5f2a6a2acee25567c0cc20808e872c
 ---
 
 # Esker
@@ -119,7 +119,7 @@ The steps:
 ## Layout
 
 Numbers are for a 1280x720 canvas. `esker layout <dir>` reports text overlap, clipping and off-canvas
-elements at sampled times; `esker docs layout` lists the findings, the `covered` list (text fully hidden behind an opaque element) and the `data-overlap-ok` attribute.
+elements at sampled times; `esker docs layout` lists the findings (inside one svg only a shape painted after the text counts, not a box the label sits on), the `covered` list (text fully hidden behind an opaque element) and the `data-overlap-ok` attribute.
 
 - Keep text and media at least 64px inside every edge: padding on the scene's root frame.
 - Text beside media goes in one flex or grid container (`display: grid; grid-template-columns: 1fr 1fr; gap: 48px`),

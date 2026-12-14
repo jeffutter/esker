@@ -183,17 +183,20 @@ fn text_hidden_behind_an_opaque_element_is_covered_not_a_finding() {
     assert_eq!(
         kinds_and_ids(v["covered"].as_array().unwrap()),
         [
+            "text-media svg > text#one | svg > rect",
+            "text-media svg > text#zero | svg > rect",
             "text-text p#cover | p#hidden",
             "text-text svg > text#one | svg > text#zero"
         ]
     );
     assert_eq!(v["covered"][0]["scene"], "covered");
+    // An opaque svg shape painted after svg text covers it, like any other opaque element.
 
     let o = layout(&["--scene", "covered"]);
     assert_eq!(o.status.code(), Some(0));
     let text = String::from_utf8_lossy(&o.stdout);
     assert!(
-        text.starts_with("layout: ok - 1 scenes, 3 samples, 2 covered\n"),
+        text.starts_with("layout: ok - 1 scenes, 3 samples, 4 covered\n"),
         "{text}"
     );
     assert!(
@@ -231,6 +234,24 @@ fn svg_text_inside_larger_svg_text_is_a_finding_not_covered() {
         kinds_and_ids(v["findings"].as_array().unwrap())[0],
         "text-text svg > text#a | svg > text#b"
     );
+}
+
+#[test]
+fn a_shape_painted_over_text_in_one_svg_is_found_and_the_other_arrangements_are_clean() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "shape-over-text"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert!(v["covered"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        ["text-media svg > text#label | svg > circle#x"]
+    );
+    let (code, v) = json(&["--scene", "label-on-box"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+    assert!(v["covered"].as_array().unwrap().is_empty(), "{v}");
 }
 
 #[test]

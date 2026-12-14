@@ -112,7 +112,7 @@ The steps:
 ## Layout
 
 Numbers are for a 1280x720 canvas. `esker layout <dir>` reports text overlap, clipping and off-canvas
-elements at sampled times; `esker docs layout` lists the findings, the `covered` list (text fully hidden behind an opaque element) and the `data-overlap-ok` attribute.
+elements at sampled times; `esker docs layout` lists the findings (inside one svg only a shape painted after the text counts, not a box the label sits on), the `covered` list (text fully hidden behind an opaque element) and the `data-overlap-ok` attribute.
 
 - Keep text and media at least 64px inside every edge: padding on the scene's root frame.
 - Text beside media goes in one flex or grid container (`display: grid; grid-template-columns: 1fr 1fr; gap: 48px`),

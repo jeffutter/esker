@@ -5,6 +5,8 @@
 // in `covered` instead of `findings`: every point of a 3x3 grid over each of its text rects has an
 // opaque, non-media element painted above it (root.elementsFromPoint, so pointer-events: none
 // elements are never covers).
+// Text and shapes in the same svg are compared only when the shape is painted after the text
+// (later in tree order), paints a visible fill or stroke, and is above the text at a sampled point.
 // A `clipped-shape` finding is an svg shape (stroke included) cut by the svg that holds it.
 // Only DOM geometry is used. Elements in the page and in open shadow roots are visited; an
 // element with a `data-overlap-ok` attribute, and everything inside it, is never reported.
@@ -138,24 +140,50 @@
 		}
 		return alpha(cs.backgroundColor) === 1;
 	};
-	// Whether an opaque element is painted above every sampled point of the item's text.
-	const isCovered = (a) => {
-		const root = a.el.getRootNode();
-		let tested = 0;
+	// The 3x3 grid of in-canvas points over each text rect of the item.
+	const samples = (a) => {
+		const out = [];
 		for (const r of a.texts) {
 			for (const fx of [0.25, 0.5, 0.75]) for (const fy of [0.25, 0.5, 0.75]) {
 				const x = r1(r.left + r.width * fx);
 				const y = r1(r.top + r.height * fy);
 				if (x < 0 || y < 0 || x >= w || y >= h) continue;
-				const hit = root.elementsFromPoint(x, y);
-				const mine = hit.findIndex((e) => e === a.el || a.el.contains(e));
-				if (mine < 1) return false;
-				const top = hit[0];
-				if (top === a.el || a.el.contains(top) || !opaque(top)) return false;
-				tested++;
+				out.push([x, y]);
 			}
 		}
+		return out;
+	};
+	// Whether an opaque element is painted above every sampled point of the item's text.
+	const isCovered = (a) => {
+		const root = a.el.getRootNode();
+		let tested = 0;
+		for (const [x, y] of samples(a)) {
+			const hit = root.elementsFromPoint(x, y);
+			const mine = hit.findIndex((e) => e === a.el || a.el.contains(e));
+			if (mine < 1) return false;
+			const top = hit[0];
+			if (top === a.el || a.el.contains(top) || !opaque(top)) return false;
+			tested++;
+		}
 		return tested > 0;
+	};
+
+	// Whether the svg shape m is painted above the text of a at some sampled point.
+	const paintedOver = (a, m) => {
+		if (!(a.el.compareDocumentPosition(m.el) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+		const cs = getComputedStyle(m.el);
+		const fills = cs.fill !== "none" && alpha(cs.fill) > 0 && parseFloat(cs.fillOpacity) > 0;
+		const strokes = cs.stroke !== "none" && alpha(cs.stroke) > 0 && parseFloat(cs.strokeOpacity) > 0 &&
+			parseFloat(cs.strokeWidth) > 0;
+		if (!fills && !strokes) return false;
+		const root = a.el.getRootNode();
+		for (const [x, y] of samples(a)) {
+			const hit = root.elementsFromPoint(x, y);
+			const mine = hit.findIndex((e) => e === a.el || a.el.contains(e));
+			const shape = hit.findIndex((e) => e === m.el || m.el.contains(e));
+			if (shape >= 0 && (mine < 0 || shape < mine)) return true;
+		}
+		return false;
 	};
 
 	const textItems = items.filter((i) => i.texts.length);
@@ -181,9 +209,11 @@
 		for (const m of items) {
 			if (!m.media || m.el === a.el) continue;
 			if (aAnc.has(m.el) || ancestors(m.el).has(a.el)) continue;
-			// Labels inside a diagram's own svg sit on its shapes on purpose.
+			// Inside one svg only a shape painted after the text (later in tree order) that really
+			// paints and sits above a sampled point of the text is compared; labels on their own
+			// boxes and shapes beside the text are on purpose.
 			const root = svgRoot(a.el);
-			if (root && root === svgRoot(m.el)) continue;
+			if (root && root === svgRoot(m.el) && !paintedOver(a, m)) continue;
 			const sum = pairArea(a.texts, [m.rect]);
 			if (tiny(sum)) continue;
 			pushTo(isCovered(a) ? covered : findings, "text-media", [asText(a), { sel: m.sel, rect: m.rect }], sum);

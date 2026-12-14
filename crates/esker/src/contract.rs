@@ -443,8 +443,13 @@ shadow roots, and reports:
 
   text-text     two pieces of text overlap (an element and its own ancestor never count)
   text-media    text overlaps an <img>, <canvas>, <video> or an svg shape (rect, circle, ellipse,
-                path, polygon, polyline, image, use). Text and shapes inside the same <svg> are
-                not compared. Only the element's box is measured, not what a canvas draws.
+                path, polygon, polyline, image, use). Inside one <svg> a shape is compared with
+                text only when it is painted after the text (later in the document), has a visible
+                fill or stroke, and is above the text at a sampled point (the 3x3 grid below).
+                A shape before the text (a box the label sits on), beside it, or a ring with
+                fill none is never reported; neither is a shape with pointer-events: none, which
+                the hit test cannot see. Mark an intentional shape on top `data-overlap-ok`. Only
+                the element's box is measured, not what a canvas draws.
   off-canvas    an element is partly or wholly outside the video size (the outermost one only)
   clipped-text  text is cut off by its own or an ancestor's overflow: hidden or clip
   clipped-shape an svg shape (rect, circle, ellipse, path, polygon, polyline, image, use) reaches

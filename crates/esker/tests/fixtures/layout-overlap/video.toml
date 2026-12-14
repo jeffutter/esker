@@ -26,3 +26,9 @@ id = "clipped-shape"
 
 [[scene]]
 id = "shape-edge"
+
+[[scene]]
+id = "shape-over-text"
+
+[[scene]]
+id = "label-on-box"
