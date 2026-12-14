@@ -179,6 +179,7 @@ const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
   styles/<name>/
     tokens.css    CSS custom properties, the only place colours, fonts and sizes are chosen
     STYLE.md      what the style looks like and when to use each token
+    compact.css   optional, the properties that change at compact density
     scenes/       optional, at most three sample scenes to copy from
 
 Select it in video.toml with `style = "<name>"`. The name is lowercase letters, digits and "-".
@@ -188,9 +189,18 @@ directory that is broken is an error; it does not fall back to a built-in of the
 The built-in style is `paper`. `esker init` names it in video.toml and writes a copy to
 styles/paper/, which you may edit; the sample scenes use its tokens, not raw colours.
 
+Density. For dense technical scenes, set `density = "compact"` in video.toml (beside `style`;
+the default is "normal"). compact.css is then appended after tokens.css, so the properties it
+declares on :root win and the rest are inherited. `paper` ships one that shrinks --size-title,
+--size-heading, --size-body and --size-label. A style without compact.css cannot be compact; a
+styles/paper/ written by an older `init` has none, so add one:
+
+  :root { --size-title: 80px; --size-heading: 48px; --size-body: 28px; --size-label: 24px; }
+
 Validation, each failure naming the file and the fix:
 - tokens.css exists, is not empty, declares at least one custom property (`--name: value`) and
   has balanced braces.
+- at compact density, compact.css passes the same checks as tokens.css.
 - STYLE.md exists and is not empty.
 - scenes/ holds at most three entries.
 

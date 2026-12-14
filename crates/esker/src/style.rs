@@ -1,6 +1,7 @@
-//! A style is a directory: `tokens.css` (CSS custom properties), `STYLE.md` (how to use them)
-//! and up to three sample scenes under `scenes/`. This module finds and validates one; callers
-//! ask it and never read the directory themselves.
+//! A style is a directory: `tokens.css` (CSS custom properties), `STYLE.md` (how to use them),
+//! an optional `compact.css` (the custom properties that differ at compact density) and up to
+//! three sample scenes under `scenes/`. This module finds and validates one; callers ask it and
+//! never read the directory themselves.
 
 use belay_core::{Categorize, Category};
 use std::path::Path;
@@ -27,10 +28,23 @@ fn invalid(message: impl Into<String>) -> StyleError {
     }
 }
 
+/// How large a video's type is. A video picks it; a style supports `compact` by carrying a
+/// `compact.css`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    /// The sizes of `tokens.css`.
+    #[default]
+    Normal,
+    /// `compact.css` over `tokens.css`, for dense scenes.
+    Compact,
+}
+
 /// A style shipped inside the binary.
 struct BuiltIn {
     name: &'static str,
     tokens_css: &'static str,
+    compact_css: &'static str,
     style_md: &'static str,
     /// Sample scene ids with their `scene.ts`.
     scenes: &'static [(&'static str, &'static str)],
@@ -41,6 +55,7 @@ struct BuiltIn {
 const BUILT_IN: &[BuiltIn] = &[BuiltIn {
     name: "paper",
     tokens_css: include_str!("style/paper/tokens.css"),
+    compact_css: include_str!("style/paper/compact.css"),
     style_md: include_str!("style/paper/STYLE.md"),
     scenes: &[
         (
@@ -77,12 +92,13 @@ pub fn built_in_file(style: &str, path: &str) -> Option<&'static [u8]> {
 }
 
 /// The files of a built-in style as a project would hold them under `styles/<name>/`:
-/// `tokens.css`, `STYLE.md` and every font, as `(relative path, bytes)`. The sample scenes are
+/// `tokens.css`, `compact.css`, `STYLE.md` and every font, as `(relative path, bytes)`. The sample scenes are
 /// reference material and are not included. `None` for any other name.
 pub fn built_in_tree(style: &str) -> Option<Vec<(String, Vec<u8>)>> {
     let b = BUILT_IN.iter().find(|b| b.name == style)?;
     let mut out = vec![
         ("tokens.css".to_string(), b.tokens_css.as_bytes().to_vec()),
+        ("compact.css".to_string(), b.compact_css.as_bytes().to_vec()),
         ("STYLE.md".to_string(), b.style_md.as_bytes().to_vec()),
     ];
     out.extend(
@@ -123,6 +139,7 @@ pub struct Style {
     reason = "the render and init subtasks of EXP-28 read the style; this one defines and validates it"
 )]
 impl Style {
+    /// The CSS a scene gets: `tokens.css`, followed by `compact.css` at compact density.
     pub fn tokens_css(&self) -> &str {
         &self.tokens_css
     }
@@ -131,7 +148,7 @@ impl Style {
         &self.style_md
     }
 
-    /// The custom properties of `tokens.css` whose value is a colour (`#rgb`, `#rrggbb`, with
+    /// The custom properties of `tokens_css` whose value is a colour (`#rgb`, `#rrggbb`, with
     /// or without alpha, or `rgb()`/`rgba()`), in file order.
     pub fn color_tokens(&self) -> Vec<ColorToken> {
         color_tokens(&self.tokens_css)
@@ -139,16 +156,19 @@ impl Style {
 
     /// Finds `styles/<name>/` in the project, then the built-in styles. A project directory
     /// that exists but is broken is an error; it does not fall back to a built-in of that name.
-    pub fn resolve(project_dir: &Path, name: &str) -> Result<Style, StyleError> {
+    pub fn resolve(project_dir: &Path, name: &str, density: Density) -> Result<Style, StyleError> {
         check_name(name)?;
         let dir = project_dir.join("styles").join(name);
         if dir.is_dir() {
-            return Style::load(name, &dir);
+            return Style::load(name, &dir, density);
         }
         if let Some(b) = BUILT_IN.iter().find(|b| b.name == name) {
             return Ok(Style {
                 name: name.to_string(),
-                tokens_css: b.tokens_css.to_string(),
+                tokens_css: match density {
+                    Density::Normal => b.tokens_css.to_string(),
+                    Density::Compact => overlay(b.tokens_css, b.compact_css),
+                },
                 style_md: b.style_md.to_string(),
                 sample_scenes: b.scenes.iter().map(|(id, _)| (*id).to_string()).collect(),
             });
@@ -168,7 +188,7 @@ impl Style {
     }
 
     /// Reads and validates the style directory `dir`.
-    pub fn load(name: &str, dir: &Path) -> Result<Style, StyleError> {
+    pub fn load(name: &str, dir: &Path, density: Density) -> Result<Style, StyleError> {
         let tokens_path = dir.join("tokens.css");
         let tokens_css = std::fs::read_to_string(&tokens_path).map_err(|e| {
             invalid(format!(
@@ -178,6 +198,23 @@ impl Style {
             ))
         })?;
         check_tokens(&tokens_path, &tokens_css)?;
+        let tokens_css = match density {
+            Density::Normal => tokens_css,
+            Density::Compact => {
+                let path = dir.join("compact.css");
+                let compact = std::fs::read_to_string(&path).map_err(|e| {
+                    invalid(format!(
+                        "{}: cannot read ({e}); density = \"compact\" needs it. Write the \
+                         properties that shrink, such as `:root {{ --size-title: 80px; \
+                         --size-heading: 48px; --size-body: 28px; --size-label: 24px; }}`, \
+                         or remove density from video.toml",
+                        path.display()
+                    ))
+                })?;
+                check_tokens(&path, &compact)?;
+                overlay(&tokens_css, &compact)
+            }
+        };
 
         let md_path = dir.join("STYLE.md");
         let style_md = std::fs::read_to_string(&md_path).map_err(|e| {
@@ -222,6 +259,11 @@ impl Style {
             sample_scenes,
         })
     }
+}
+
+/// Later declarations win, so `compact` overrides what it names and inherits the rest.
+fn overlay(tokens: &str, compact: &str) -> String {
+    format!("{tokens}\n{compact}")
 }
 
 /// A style custom property that holds a colour. Alpha is dropped: tokens are compared by RGB.
@@ -397,7 +439,7 @@ pub fn available(project_dir: &Path) -> Vec<String> {
     names
 }
 
-/// `tokens.css` must hold at least one `--name: value` declaration and balanced braces.
+/// `tokens.css` (and `compact.css`) must hold at least one `--name: value` declaration and balanced braces.
 /// This is a text scan, not a CSS parser: it catches an empty or truncated file, which is
 /// what an author gets wrong.
 fn check_tokens(path: &Path, css: &str) -> Result<(), StyleError> {

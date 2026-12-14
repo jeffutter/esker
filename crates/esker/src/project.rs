@@ -261,6 +261,10 @@ pub(crate) struct RawVideo {
     /// Name of a style: a directory `styles/<name>/` in the project or a built-in one.
     #[schemars(with = "Option<String>")]
     style: Option<Spanned<String>>,
+    /// Type size of the style: "normal" (default) or "compact", for dense scenes. "compact"
+    /// needs a style with a compact.css.
+    #[schemars(with = "Option<crate::style::Density>")]
+    density: Option<Spanned<crate::style::Density>>,
     #[serde(default)]
     scene: Vec<RawScene>,
     #[serde(default)]
@@ -439,13 +443,7 @@ impl Video {
     /// Scene pages use this so styling does not depend on narration being ready.
     pub fn load_style(dir: &Path) -> Result<Option<crate::style::Style>, ProjectError> {
         let (raw, src, toml_path) = read_video_toml(dir)?;
-        let Some(name) = &raw.style else {
-            return Ok(None);
-        };
-        let line = line_at(&src, name.span().start);
-        crate::style::Style::resolve(dir, name.get_ref())
-            .map(Some)
-            .map_err(|e| err(&toml_path, line, e.message))
+        resolve_style(dir, &raw, &src, &toml_path)
     }
 
     pub fn load(dir: &Path) -> Result<Video, ProjectError> {
@@ -482,16 +480,7 @@ impl Video {
             scenes.push(scene);
         }
 
-        let style = match &raw.style {
-            None => None,
-            Some(name) => {
-                let line = line_at(&src, name.span().start);
-                Some(
-                    crate::style::Style::resolve(dir, name.get_ref())
-                        .map_err(|e| err(&toml_path, line, e.message))?,
-                )
-            }
-        };
+        let style = resolve_style(dir, &raw, &src, &toml_path)?;
 
         let mut effects = Vec::new();
         for e in &raw.effect {
@@ -536,6 +525,34 @@ impl Video {
             effects,
         })
     }
+}
+
+/// The style `video.toml` names, at the density it asks for.
+fn resolve_style(
+    dir: &Path,
+    raw: &RawVideo,
+    src: &str,
+    toml_path: &Path,
+) -> Result<Option<crate::style::Style>, ProjectError> {
+    let density = raw
+        .density
+        .as_ref()
+        .map(|d| *d.get_ref())
+        .unwrap_or_default();
+    let Some(name) = &raw.style else {
+        return match &raw.density {
+            Some(d) if density == crate::style::Density::Compact => Err(err(
+                toml_path,
+                line_at(src, d.span().start),
+                "density = \"compact\" needs a style; add `style = \"paper\"` or remove density",
+            )),
+            _ => Ok(None),
+        };
+    };
+    let line = line_at(src, name.span().start);
+    crate::style::Style::resolve(dir, name.get_ref(), density)
+        .map(Some)
+        .map_err(|e| err(toml_path, line, e.message))
 }
 
 fn read_narration(

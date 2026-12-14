@@ -19,6 +19,7 @@ uses `--font-body`. Both fonts ship inside the style, so rendering needs no netw
 - Line width: `--stroke` for every outline, arrow and leader line.
 - Type: `--font-display`, `--font-body`, `--font-mono`; sizes `--size-title`, `--size-heading`,
   `--size-body`, `--size-label`.
+- Dense scene: `density = "compact"` in video.toml shrinks all four sizes; do not edit tokens.
 - Space: `--space-1` to `--space-4`; keep content inside `--margin-safe` from every edge.
 
 ## Rules the tokens cannot say

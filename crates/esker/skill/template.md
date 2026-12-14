@@ -98,6 +98,8 @@ The steps:
   never raw colours or fonts. `check` reports a raw colour in SVG as EX-SVG-COLOR.
 - Start a scene by copying one of the style's sample scenes. Styles are listed by a wrong name:
   `style = "x"` fails with the available names.
+- Dense technical scenes: set `density = "compact"` in `video.toml` for smaller title, heading,
+  body and label type. It applies to the whole video. Do not edit the sizes by hand.
 - To change the look, edit `styles/<name>/tokens.css`, not each scene.
 
 ## Review comments

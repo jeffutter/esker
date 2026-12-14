@@ -2,7 +2,7 @@
 name: esker
 description: Make a narrated video from a project of scenes (video.toml, narration.xml, scene.ts) with the `esker` CLI. Use when asked to author, check, preview or render a narrated video.
 esker_version: 0.1.0
-hash: 36e2213513ab88184eac81e330cfd9924774e94bcf885bd4e914e117c3bef732
+hash: c2320ed4ff0d3e07d13bb9d0911d7eea98b51e939fa327e496b1182ef1668e66
 ---
 
 # Esker
@@ -105,6 +105,8 @@ The steps:
   never raw colours or fonts. `check` reports a raw colour in SVG as EX-SVG-COLOR.
 - Start a scene by copying one of the style's sample scenes. Styles are listed by a wrong name:
   `style = "x"` fails with the available names.
+- Dense technical scenes: set `density = "compact"` in `video.toml` for smaller title, heading,
+  body and label type. It applies to the whole video. Do not edit the sizes by hand.
 - To change the look, edit `styles/<name>/tokens.css`, not each scene.
 
 ## Review comments

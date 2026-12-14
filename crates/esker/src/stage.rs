@@ -836,6 +836,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn compact_density_shrinks_the_paper_type_of_a_dense_scene() {
+        let Some(path) = browser() else { return };
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/style-paper-dense");
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("scenes/main")).unwrap();
+        for rel in [
+            "video.toml",
+            "scenes/main/index.html",
+            "scenes/main/scene.ts",
+        ] {
+            std::fs::copy(fixture.join(rel), tmp.path().join(rel)).unwrap();
+        }
+        let toml = std::fs::read_to_string(tmp.path().join("video.toml")).unwrap();
+        let compact = toml.replace(
+            "style = \"paper\"\n",
+            "style = \"paper\"\ndensity = \"compact\"\n",
+        );
+        assert_ne!(compact, toml);
+        // title, heading, body, label
+        for (toml, sizes) in [
+            (toml, "120px|72px|36px|32px"),
+            (compact, "80px|48px|28px|24px"),
+        ] {
+            std::fs::write(tmp.path().join("video.toml"), toml).unwrap();
+            let s = Stage::launch(&path, &tmp.path().join("scenes/main"), (1280, 720))
+                .await
+                .unwrap();
+            let computed = s
+                .eval_string(
+                    "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+                     return ['title', 'heading', 'body', 'label']\
+                     .map(id => getComputedStyle(r.getElementById(id)).fontSize).join('|') })()",
+                )
+                .await
+                .unwrap();
+            assert_eq!(computed, sizes);
+            s.close().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn a_project_without_a_style_renders_with_var_unresolved() {
         let Some(path) = browser() else { return };
         let s = Stage::launch(&path, &style_scene("style-none"), (400, 300))

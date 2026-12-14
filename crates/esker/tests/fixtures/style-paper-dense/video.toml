@@ -1,0 +1,9 @@
+schema = 1
+title = "Dense paper fixture"
+size = [1280, 720]
+fps = 10
+voice = "narrator"
+style = "paper"
+
+[[scene]]
+id = "main"

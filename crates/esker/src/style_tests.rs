@@ -17,7 +17,9 @@ fn good(root: &Path, name: &str) {
 }
 
 fn err(root: &Path, name: &str) -> String {
-    Style::resolve(root, name).unwrap_err().to_string()
+    Style::resolve(root, name, Density::Normal)
+        .unwrap_err()
+        .to_string()
 }
 
 #[test]
@@ -25,7 +27,7 @@ fn resolves_a_project_style_with_accessors() {
     let tmp = tempfile::tempdir().unwrap();
     good(tmp.path(), "ink");
     write(tmp.path(), "styles/ink/scenes/a/scene.ts", "");
-    let s = Style::resolve(tmp.path(), "ink").unwrap();
+    let s = Style::resolve(tmp.path(), "ink", Density::Normal).unwrap();
     assert!(s.tokens_css().contains("--color-ink"));
     assert_eq!(s.style_md(), "Ink.\n");
     assert_eq!(s.sample_scenes, ["a"]);
@@ -104,7 +106,7 @@ fn more_than_three_sample_scenes_is_rejected() {
     for i in 0..3 {
         write(tmp.path(), &format!("styles/ink/scenes/s{i}/scene.ts"), "");
     }
-    assert!(Style::resolve(tmp.path(), "ink").is_ok());
+    assert!(Style::resolve(tmp.path(), "ink", Density::Normal).is_ok());
     write(tmp.path(), "styles/ink/scenes/s3/scene.ts", "");
     let e = err(tmp.path(), "ink");
     assert!(
@@ -134,6 +136,45 @@ fn page_css_moves_root_to_host_and_splits_font_faces() {
     assert_eq!(fonts.matches("@font-face").count(), 2);
 }
 
+#[test]
+fn compact_density_appends_the_overlay_so_it_wins() {
+    let tmp = tempfile::tempdir().unwrap();
+    good(tmp.path(), "ink");
+    write(
+        tmp.path(),
+        "styles/ink/compact.css",
+        ":root { --color-ink: #222; }",
+    );
+    let normal = Style::resolve(tmp.path(), "ink", Density::Normal).unwrap();
+    assert!(!normal.tokens_css().contains("#222"));
+    let compact = Style::resolve(tmp.path(), "ink", Density::Compact).unwrap();
+    let css = compact.tokens_css();
+    assert!(
+        css.find("#111").unwrap() < css.find("#222").unwrap(),
+        "{css}"
+    );
+}
+
+#[test]
+fn compact_density_without_a_usable_compact_css_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A project copy of a built-in name does not borrow the built-in's overlay.
+    good(tmp.path(), "paper");
+    let compact_err = || {
+        Style::resolve(tmp.path(), "paper", Density::Compact)
+            .unwrap_err()
+            .to_string()
+    };
+    let e = compact_err();
+    assert!(
+        e.contains("styles/paper/compact.css") && e.contains("--size-title"),
+        "{e}"
+    );
+    write(tmp.path(), "styles/paper/compact.css", ":root {");
+    let e = compact_err();
+    assert!(e.contains("compact.css: has 1 unclosed brace"), "{e}");
+}
+
 fn paper_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src/style/paper")
 }
@@ -142,16 +183,23 @@ fn paper_dir() -> std::path::PathBuf {
 fn every_built_in_style_passes_the_validator_and_is_self_contained() {
     let empty = tempfile::tempdir().unwrap();
     for name in available(empty.path()) {
-        let built_in = Style::resolve(empty.path(), &name).unwrap();
+        let built_in = Style::resolve(empty.path(), &name, Density::Normal).unwrap();
         // Validate the source directory with the same loader a project style goes through.
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/style")
             .join(&name);
-        let loaded = Style::load(&name, &dir).unwrap();
+        let loaded = Style::load(&name, &dir, Density::Normal).unwrap();
         assert_eq!(loaded.tokens_css(), built_in.tokens_css(), "{name}");
         assert_eq!(loaded.style_md(), built_in.style_md(), "{name}");
         assert_eq!(loaded.sample_scenes, built_in.sample_scenes, "{name}");
         assert!(built_in.sample_scenes.len() <= MAX_SAMPLE_SCENES, "{name}");
+        let compact = Style::resolve(empty.path(), &name, Density::Compact).unwrap();
+        let loaded = Style::load(&name, &dir, Density::Compact).unwrap();
+        assert_eq!(loaded.tokens_css(), compact.tokens_css(), "{name}");
+        assert!(
+            compact.tokens_css().starts_with(built_in.tokens_css()),
+            "{name}"
+        );
         assert_eq!(built_in_scenes(&name).len(), built_in.sample_scenes.len());
 
         // No remote url(): every url() is relative and names an embedded file.

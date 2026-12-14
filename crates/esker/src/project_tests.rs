@@ -197,6 +197,45 @@ fn unknown_style_names_video_toml_line() {
 }
 
 #[test]
+fn density_selects_the_styles_compact_css() {
+    for (extra, shrunk) in [
+        ("", false),
+        ("density = \"normal\"", false),
+        ("density = \"compact\"", true),
+    ] {
+        let tmp = style_project(&format!("style = \"ink\"\n{extra}"), true);
+        std::fs::write(
+            tmp.path().join("styles/ink/compact.css"),
+            ":root { --compact: 1; }",
+        )
+        .unwrap();
+        let v = Video::load(tmp.path()).expect("load");
+        let loaded = Video::load_style(tmp.path()).expect("load_style");
+        for style in [v.style.unwrap(), loaded.unwrap()] {
+            assert_eq!(style.tokens_css().contains("--compact"), shrunk, "{extra}");
+        }
+    }
+}
+
+#[test]
+fn bad_density_names_video_toml_line() {
+    let fail = |extra: &str| {
+        let tmp = style_project(extra, false);
+        Video::load(tmp.path()).unwrap_err().to_string()
+    };
+    let e = fail("style = \"paper\"\ndensity = \"tiny\"");
+    assert!(e.contains("video.toml:6:") && e.contains("compact"), "{e}");
+    let e = fail("density = \"compact\"");
+    assert!(
+        e.contains("video.toml:5:") && e.contains("needs a style"),
+        "{e}"
+    );
+    // The default spelled out asks for nothing a style has to provide.
+    let tmp = style_project("density = \"normal\"", false);
+    assert!(Video::load(tmp.path()).unwrap().style.is_none());
+}
+
+#[test]
 fn a_malformed_project_shape_fails_the_load_with_path_and_fix() {
     let tmp = tempfile::tempdir().unwrap();
     let from = fixture("shape-project");

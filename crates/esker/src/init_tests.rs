@@ -30,6 +30,7 @@ fn writes_the_expected_file_set() {
             "scenes/outro/narration.xml",
             "scenes/outro/scene.ts",
             "styles/paper/STYLE.md",
+            "styles/paper/compact.css",
             "styles/paper/fonts/caveat-700.woff2",
             "styles/paper/fonts/nunito-400.woff2",
             "styles/paper/tokens.css",
