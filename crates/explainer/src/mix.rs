@@ -328,9 +328,14 @@ fn mix_graph(plan: &AudioPlan) -> String {
     }
 
     let n = buses.len();
+    // amix takes its output timestamps from whichever input frame it sees first. Under CPU
+    // load that is sometimes a frame with no timestamp, the samples are identical but atrim
+    // then counts from garbage and the file loses its first second (seen at 3 of 800 runs).
+    // asetpts rebuilds the timestamps from the sample count so the length cannot depend on
+    // scheduling.
     // A silent source keeps the graph valid for an empty plan and fixes the length.
     parts.push(format!(
-        "{}amix=inputs={n}:normalize=0:duration=longest,apad=whole_dur={total},atrim=end={total}[mix]",
+        "{}amix=inputs={n}:normalize=0:duration=longest,asetpts=N/SR/TB,apad=whole_dur={total},atrim=end={total}[mix]",
         buses.join("")
     ));
     // A narration bus that nothing keys still needs a sink when there is no music.

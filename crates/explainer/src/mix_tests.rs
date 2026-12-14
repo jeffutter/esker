@@ -150,7 +150,7 @@ fn filtergraph_snapshot() {
         "[beds][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400:makeup=1[duck]",
         "[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=6500|6500[e2]",
         "[e2]amix=inputs=1:normalize=0:duration=longest[fx]",
-        "[nar][duck][fx]amix=inputs=3:normalize=0:duration=longest,apad=whole_dur=8.000,atrim=end=8.000[mix]",
+        "[nar][duck][fx]amix=inputs=3:normalize=0:duration=longest,asetpts=N/SR/TB,apad=whole_dur=8.000,atrim=end=8.000[mix]",
     ]
     .join(";");
     assert_eq!(graph, expected);
