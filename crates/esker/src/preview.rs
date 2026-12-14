@@ -19,7 +19,7 @@
 //! so saving a comment never reloads the scene iframes; the page refetches on focus instead.
 
 use crate::comments::{self, CommentsError};
-use crate::project::{Ms, Video, take_audio_path};
+use crate::project::{Ms, Video};
 use axum::Router;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::{StatusCode, Uri, header};
@@ -42,10 +42,6 @@ use walkdir::WalkDir;
 
 /// Edits that arrive less than this long after the previous one produce one reload.
 const COALESCE: Duration = Duration::from_millis(100);
-/// Length shown for a scene that has no narration timing at all.
-const DEFAULT_SCENE_MS: Ms = 5000;
-/// Room left after the last narrated word, so the end of a scene can be looked at.
-const TAIL_MS: Ms = 1000;
 
 #[derive(RustEmbed)]
 #[folder = "ui/"]
@@ -196,33 +192,35 @@ enum ProjectInfo {
     },
 }
 
+/// The project as the player sees it. Scene lengths are render's (`mix::scene_durations`), so
+/// every frame render draws for a scene can be scrubbed to and commented on.
+fn load_project(dir: &Path) -> Result<ProjectInfo, String> {
+    let v = Video::load(dir).map_err(|e| e.to_string())?;
+    let durations = crate::mix::scene_durations(dir, &v).map_err(|e| e.to_string())?;
+    let scenes = v
+        .scenes
+        .iter()
+        .zip(durations.ms)
+        .map(|(s, duration_ms)| SceneInfo {
+            id: s.id.clone(),
+            duration_ms,
+            cues: s.cues.clone(),
+            take: !durations.missing_takes.contains(&s.id),
+        })
+        .collect();
+    Ok(ProjectInfo::Ok {
+        title: v.title.clone(),
+        size: v.size,
+        scenes,
+    })
+}
+
 /// Loaded on every request so edits to `video.toml` and narration show up without a restart.
 /// A project that does not load is reported in the body, not as an HTTP error.
 async fn project_json(State(state): Shared) -> axum::Json<ProjectInfo> {
     let dir = state.dir.clone();
-    let info = tokio::task::spawn_blocking(move || match Video::load(&dir) {
-        Err(e) => ProjectInfo::Error {
-            error: e.to_string(),
-        },
-        Ok(v) => ProjectInfo::Ok {
-            title: v.title.clone(),
-            size: v.size,
-            scenes: v
-                .scenes
-                .iter()
-                .map(|s| {
-                    let last_word = s.words.iter().filter_map(|w| w.end_ms).max();
-                    let last_cue = s.cues.values().copied().max();
-                    let spoken = last_word.max(last_cue);
-                    SceneInfo {
-                        id: s.id.clone(),
-                        duration_ms: spoken.map_or(DEFAULT_SCENE_MS, |m| m + TAIL_MS),
-                        cues: s.cues.clone(),
-                        take: take_audio_path(&dir, &s.id).is_file(),
-                    }
-                })
-                .collect(),
-        },
+    let info = tokio::task::spawn_blocking(move || {
+        load_project(&dir).unwrap_or_else(|error| ProjectInfo::Error { error })
     })
     .await
     .unwrap_or_else(|e| ProjectInfo::Error {

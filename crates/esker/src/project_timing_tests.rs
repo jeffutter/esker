@@ -6,7 +6,7 @@ use crate::render::Timing;
 use std::path::{Path, PathBuf};
 
 /// A 16-bit mono PCM WAV of a 440 Hz tone (silence cannot be loudness-normalised) of `ms` milliseconds.
-fn tone_wav(ms: u32) -> Vec<u8> {
+pub(crate) fn tone_wav(ms: u32) -> Vec<u8> {
     let rate = 8000u32;
     let data = rate * ms / 1000 * 2;
     let mut b = Vec::new();

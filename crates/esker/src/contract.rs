@@ -319,7 +319,11 @@ serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the U
 - Editing anything under scenes/ or takes/, or video.toml, reloads the page at the same scene
   and time. Files under out/ are not watched.
   When the OS file watcher cannot start (a sandbox), preview polls every 500ms and warns once.
-- Errors in video.toml or a scene are shown on the page; the server keeps running.
+- A scene lasts as long in preview as render draws it: its take (or its last word when there is
+  no take) plus `tail_ms`, plus the frames that sit under the transition into the next scene
+  (`esker docs timing`). The transition itself is not drawn, so those last frames play in
+  silence here, while in the video the next scene is already coming in.
+- Errors in video.toml, a scene or a take are shown on the page; the server keeps running.
 - A reviewer adds, resolves and reopens comments from the scrubber; they are served at
   /api/comments and stored in comments.json, which is not watched and never affects render or
   verify (`esker docs comments`).

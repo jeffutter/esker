@@ -2,6 +2,7 @@
 //! thread, and the tests talk to it with blocking HTTP, so none of them needs a browser.
 use crate::init;
 use crate::preview;
+use crate::project_timing_tests::tone_wav;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -117,9 +118,42 @@ fn preview_project_lists_scenes_with_durations_cues_and_takes() {
     assert!(intro["duration_ms"].as_u64().unwrap() > 1000);
     assert!(!intro["cues"].as_object().unwrap().is_empty());
     assert_eq!(intro["take"], false);
-    std::fs::write(s.dir.join("takes/intro.wav"), b"RIFF").unwrap();
+    std::fs::write(s.dir.join("takes/intro.wav"), tone_wav(2000)).unwrap();
     let v: serde_json::Value = get(&format!("{}/api/project", s.url)).json().unwrap();
     assert_eq!(v["scenes"][0]["take"], true);
+}
+
+#[test]
+fn preview_scene_durations_are_the_ones_render_uses() {
+    let s = server();
+    std::fs::write(s.dir.join("takes/intro.wav"), tone_wav(2000)).unwrap();
+    let toml = std::fs::read_to_string(s.dir.join("video.toml")).unwrap();
+    let with_tail = toml.replacen("id = \"intro\"\n", "id = \"intro\"\ntail_ms = 500\n", 1);
+    assert_ne!(with_tail, toml);
+    std::fs::write(s.dir.join("video.toml"), with_tail).unwrap();
+
+    let v: serde_json::Value = get(&format!("{}/api/project", s.url)).json().unwrap();
+    let shown: Vec<u64> = v["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["duration_ms"].as_u64().unwrap())
+        .collect();
+    let video = crate::project::Video::load(&s.dir).unwrap();
+    let rendered = crate::mix::scene_durations(&s.dir, &video).unwrap();
+    assert_eq!(shown, rendered.ms);
+    // 2000 ms take + 500 ms tail, plus the 700 ms crossfade into `kit`.
+    assert_eq!(shown[0], 3200);
+}
+
+#[test]
+fn preview_project_reports_an_unreadable_take_in_the_body() {
+    let s = server();
+    std::fs::write(s.dir.join("takes/intro.wav"), b"RIFF").unwrap();
+    let res = get(&format!("{}/api/project", s.url));
+    assert_eq!(res.status(), 200);
+    let v: serde_json::Value = res.json().unwrap();
+    assert!(v["error"].as_str().unwrap().contains("intro.wav"), "{v}");
 }
 
 #[test]
