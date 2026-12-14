@@ -59,14 +59,14 @@ const BUILT_IN: &[BuiltIn] = &[BuiltIn {
     style_md: include_str!("style/paper/STYLE.md"),
     scenes: &[
         (
-            "labelled-diagram",
-            include_str!("style/paper/scenes/labelled-diagram/scene.ts"),
+            "before-after",
+            include_str!("style/paper/scenes/before-after/scene.ts"),
+        ),
+        (
+            "cutaway",
+            include_str!("style/paper/scenes/cutaway/scene.ts"),
         ),
         ("title", include_str!("style/paper/scenes/title/scene.ts")),
-        (
-            "two-box-flow",
-            include_str!("style/paper/scenes/two-box-flow/scene.ts"),
-        ),
     ],
     files: &[
         (
@@ -92,8 +92,10 @@ pub fn built_in_file(style: &str, path: &str) -> Option<&'static [u8]> {
 }
 
 /// The files of a built-in style as a project would hold them under `styles/<name>/`:
-/// `tokens.css`, `compact.css`, `STYLE.md` and every font, as `(relative path, bytes)`. The sample scenes are
-/// reference material and are not included. `None` for any other name.
+/// `tokens.css`, `compact.css`, `STYLE.md`, every font and each sample scene as
+/// `scenes/<id>/scene.ts`, as `(relative path, bytes)`. The samples are there for an author to read
+/// or to copy into the project's own `scenes/<id>/`, where their imports resolve. `None` for any
+/// other name.
 pub fn built_in_tree(style: &str) -> Option<Vec<(String, Vec<u8>)>> {
     let b = BUILT_IN.iter().find(|b| b.name == style)?;
     let mut out = vec![
@@ -106,19 +108,13 @@ pub fn built_in_tree(style: &str) -> Option<Vec<(String, Vec<u8>)>> {
             .iter()
             .map(|(p, bytes)| ((*p).to_string(), bytes.to_vec())),
     );
+    out.extend(b.scenes.iter().map(|(id, scene_ts)| {
+        (
+            format!("scenes/{id}/scene.ts"),
+            scene_ts.as_bytes().to_vec(),
+        )
+    }));
     Some(out)
-}
-
-/// Sample scenes of a built-in style as `(id, scene.ts)`; empty for any other name.
-#[allow(
-    dead_code,
-    reason = "the init subtask of EXP-28 copies these into a project"
-)]
-pub fn built_in_scenes(style: &str) -> &'static [(&'static str, &'static str)] {
-    BUILT_IN
-        .iter()
-        .find(|b| b.name == style)
-        .map_or(&[], |b| b.scenes)
 }
 
 #[derive(Debug, Clone)]

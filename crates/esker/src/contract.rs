@@ -171,8 +171,11 @@ the project's own shapes/<name>.svg. `esker check` reports an unknown shape or p
 with the nearest valid names.
 
 connect(scene, fromEl, toEl, { side, label }) draws an arrow between two SVG elements in one <svg>
-with the tip on the border of toEl; use it instead of a hand-placed line with a marker.
-`esker check` reports an unknown literal side (EX-CONNECT)."#;
+with the tip on the border of toEl. `esker check` reports an unknown literal side (EX-CONNECT).
+
+Both are optional building blocks. The normal way to draw is your own inline SVG, shaped like the
+thing you are explaining; use a preset or connect() when it is what the picture needs. A preset is
+unfilled unless you pass a fill (fill=, or c1= to c8= for cells), which names a --fill-* token."#;
 
 const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
 
@@ -180,14 +183,15 @@ const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
     tokens.css    CSS custom properties, the only place colours, fonts and sizes are chosen
     STYLE.md      what the style looks like and when to use each token
     compact.css   optional, the properties that change at compact density
-    scenes/       optional, at most three sample scenes to copy from
+    scenes/       optional, at most three sample scenes, each scenes/<id>/scene.ts
 
 Select it in video.toml with `style = "<name>"`. The name is lowercase letters, digits and "-".
 The project's styles/<name>/ is used first, then the styles built into esker. A project
 directory that is broken is an error; it does not fall back to a built-in of the same name.
 `esker docs style <name>` prints that style's STYLE.md and nothing else.
 The built-in style is `paper`. `esker init` names it in video.toml and writes a copy to
-styles/paper/, which you may edit; the sample scenes use its tokens, not raw colours.
+styles/paper/, which you may edit. Its sample scenes are in styles/paper/scenes/: read them, or
+copy one scene.ts into scenes/<id>/ to run it. They use its tokens, not raw colours.
 
 Density. For dense technical scenes, set `density = "compact"` in video.toml (beside `style`;
 the default is "normal"). compact.css is then appended after tokens.css, so the properties it

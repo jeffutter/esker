@@ -20,6 +20,21 @@ guessing, because the rules change with the binary.
    `esker schema` lists the others. `esker docs timing` explains `[audio]` and transitions;
    `esker docs voice` explains the voice config.
 
+## Design the picture first
+
+Per scene, before any code:
+
+1. Write one sentence, "the viewer should understand ...", as a comment at the top of `scene.ts`.
+2. Choose the visual that shows that sentence:
+   - the thing itself, drawn so it is recognisable;
+   - its parts, as a cutaway or close-up;
+   - movement: what flows, turns, heats or fills;
+   - before and after, side by side or one changing into the other;
+   - amount or size, to scale.
+   Boxes and arrows are for when the connections are the point.
+3. Draw it as custom inline SVG (the normal choice) and animate the part that changes.
+4. Check each `still`: does the picture carry the sentence without the narration?
+
 ## Loop
 
 The whole path, from a new project to a video:
@@ -45,9 +60,15 @@ The steps:
    - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
      or `rise(scene, el, { at: "x+0.3s" })` for a kit effect).
-     For drawn parts, `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key, card, cable); `esker docs shapes` lists every shape with its params and defaults, and `check` flags an unknown shape or param with the nearest valid names (EX-SHAPE). Your own shapes live in `shapes/<name>.svg` (same format; a file named like a preset replaces it).
-     For arrows between boxes use `connect(scene, fromEl, toEl, { side, label })` instead of a hand-placed line with a marker: it measures both SVG elements and draws a head whose tip lies on the border of `toEl`, whatever the stroke width (`check` flags an unknown literal `side`, EX-CONNECT).
-   - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
+   - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`. Draw with your own inline
+     SVG. Two optional building blocks help when they fit:
+     - `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key,
+       card, cable). `esker docs shapes` lists each one's params and defaults, and `check` flags an
+       unknown shape or param with the nearest valid names (EX-SHAPE). Your own reusable shapes live in
+       `shapes/<name>.svg` (same format; a file named like a preset replaces it).
+     - `connect(scene, fromEl, toEl, { side, label })` draws an arrow between two SVG elements, with
+       its tip on the border of `toEl` whatever the stroke width (`check` flags an unknown literal
+       `side`, EX-CONNECT).
    - `lib/<file>.ts`: code shared by scenes, imported as `import { x } from "../lib/x.ts"` (full file name). A scene can import only its own directory and `lib/`; any other relative import fails `check` with EX-IMPORT. `lib` is not a valid scene id.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.
@@ -102,8 +123,11 @@ The steps:
 - Read `esker docs style <name>` for the chosen style only. It is short; do not read others.
 - Write `var(--color-fg)`, `var(--fill-blue)`, `var(--font-display)`, `var(--stroke)` in HTML and SVG,
   never raw colours or fonts. `check` reports a raw colour in SVG as EX-SVG-COLOR.
-- Start a scene by copying one of the style's sample scenes. Styles are listed by a wrong name:
-  `style = "x"` fails with the available names.
+- `init` writes the style's sample scenes to `styles/paper/scenes/<id>/scene.ts`. Read one for how
+  a drawing explains something, then draw your own subject. To run a sample, copy its `scene.ts`
+  into `scenes/<id>/`.
+- Styles are listed by a wrong name: `style = "x"` fails with the available names.
+- What a colour means is the style's rule; read its STYLE.md before filling a shape.
 - Dense technical scenes: set `density = "compact"` in `video.toml` for smaller title, heading,
   body and label type. It applies to the whole video. Do not edit the sizes by hand.
 - To change the look, edit `styles/<name>/tokens.css`, not each scene.
@@ -127,6 +151,8 @@ Numbers are for a 1280x720 canvas. `esker layout <dir>` reports text overlap, cl
 elements at sampled times; `esker docs layout` lists the findings (inside one svg only a shape painted after the text counts, not a box the label sits on), the `covered` list (text fully hidden behind an opaque element) and the `data-overlap-ok` attribute.
 
 - Keep text and media at least 64px inside every edge: padding on the scene's root frame.
+- A label that belongs to a drawing is a `<text>` in that drawing's svg, written after the shapes,
+  next to the part it names. The rules below are for headings, paragraphs and captions beside media.
 - Text beside media goes in one flex or grid container (`display: grid; grid-template-columns: 1fr 1fr; gap: 48px`),
   children in normal flow. Never use `position: absolute` or hand-set top/left for text next to an image,
   video, canvas or svg. Absolute is only for deliberate stacked layers; mark those `data-overlap-ok`.
@@ -145,7 +171,7 @@ Worked example (the init sample's `kit` scene):
 <div class="frame" style="position: absolute; inset: 0; padding: 64px; box-sizing: border-box;
      display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center">
   <div><h2>The effect kit</h2><p style="max-width: 480px">Text and media share one grid.</p></div>
-  <figure style="margin: 0"><svg width="360" height="160">...</svg>
+  <figure style="margin: 0"><svg width="360" height="220">...</svg>
     <figcaption>Caption reserves its own space</figcaption></figure>
 </div>
 ```

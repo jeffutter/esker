@@ -66,7 +66,8 @@ export interface ShapeParams {
  * draw/build/pop. Presets: "labelled-box" (w, h, fill, label), "arrow" (len, angle),
  * "node" (r, fill, label), "cells" (w, h, c1..c8 fills; 8 adjoining w by h boxes), "cog" (scale, fill),
  * "lock-key" (fill), "card" (w, h, fill, label) and "cable" (half, step: a line with one step).
- * All use style tokens only (var(--fill-*), var(--color-fg), var(--stroke)). Call it from mount.
+ * All use style tokens only (var(--fill-*), var(--color-fg), var(--stroke)) and are unfilled unless
+ * you pass a fill. Optional: draw your own SVG when a preset does not show the thing. Call it from mount.
  * A project can add its own shapes, or replace a preset of the same name, as
  * `shapes/<name>.svg`: a first line `<!-- params: a=1 b= -->` of `name=default` entries, then an
  * SVG fragment with `{{name}}` slots; every slot must be in the header. Editing the file

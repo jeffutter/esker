@@ -10,8 +10,9 @@
 //!   page assembly deletes it from here.
 //!
 //! The sample names the built-in `paper` style in `video.toml` and carries a copy of it in
-//! `styles/paper/` (tokens, STYLE.md, fonts), so the project is self-contained and the style is
-//! editable. The sample scenes use its tokens, not raw colours.
+//! `styles/paper/` (tokens, STYLE.md, fonts, the style's sample scenes), so the project is
+//! self-contained and the style is editable. Both sets of sample scenes use its tokens, not raw
+//! colours.
 //!
 //! The sample goes in through `belay_cli::write_tree`, which checks every path and everything
 //! on disk before the first write, never follows a symlink below the directory, and replaces

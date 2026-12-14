@@ -1,6 +1,6 @@
-<!-- params: r=28 fill=blue label= -->
+<!-- params: r=28 fill=none label= -->
 <svg width="{{r}}" height="{{r}}" overflow="visible">
-  <circle cx="0" cy="0" r="{{r}}" style="fill: var(--fill-{{fill}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <circle cx="0" cy="0" r="{{r}}" style="fill: var(--fill-{{fill}}, none); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
   <svg y="{{r}}" width="1" height="1" overflow="visible">
     <text x="0" y="32" text-anchor="middle" dominant-baseline="central"
           style="font: 400 var(--size-label) var(--font-body); fill: var(--color-fg); stroke: none">{{label}}</text>

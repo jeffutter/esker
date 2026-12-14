@@ -8,7 +8,7 @@ It is for people and for AI coding agents. Every command prints text on a termin
 
 - A project is a directory: `video.toml` lists the scenes, each scene has a `scene.ts`, an `index.html` and a `narration.xml` with timed cues.
 - Voices: a speech provider (an OpenAI-compatible speech server, a command or recorded files) plus an optional aligner gives word-accurate timing. `esker voice` makes only the takes that are missing or stale.
-- Styles and an effect kit: a style is a directory of CSS tokens plus a `STYLE.md`, and the kit and shape presets cover the common animations.
+- Styles and an effect kit: a style is a directory of CSS tokens plus a `STYLE.md`, and the kit covers the common animations. Scenes draw their own SVG; shape presets and `connect()` arrows are there when they fit.
 - `check`, `layout` and `verify` catch problems before a render: banned scene code, overlapping, clipped or off-canvas boxes, and frames that differ between two rendering paths.
 - `still` writes one frame as a PNG. `preview` plays the scenes in your browser and lets you pin review comments to a scene and time.
 - `render` caches finished frames and renders in parallel workers. It also brings each narration take to one speech loudness, evens out drift inside a take (`speech_leveller = false` turns that off for recorded takes), mixes music with ducking under the narration and normalises loudness with one linear gain. `check` reports take loudness and jumps between scenes. Music and effect `gain_db` are relative to narration at -20 LUFS, so the balance of a project made with an earlier version can shift.

@@ -22,9 +22,10 @@ const scene: SceneModule = {
           <p>Text beside media sits in one grid.</p>
         </div>
         <figure>
-          <svg width="360" height="160" viewBox="0 0 360 160" style="fill: none; stroke: var(--color-fg); stroke-width: var(--stroke)">
-            <rect x="10" y="10" width="140" height="140" rx="12" style="fill: var(--fill-yellow)"/>
-            <circle cx="260" cy="80" r="70" style="fill: var(--fill-blue); stroke: var(--color-accent)"/>
+          <svg width="360" height="220" viewBox="0 0 360 220" style="fill: none; stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round">
+            <path d="M 90 90 L 105 200 Q 160 214 215 200 L 230 90 Z"/>
+            <path d="M 228 115 C 290 110 290 180 220 170"/>
+            <path d="M 130 70 c -18 -18 18 -28 0 -52 M 180 70 c -18 -18 18 -28 0 -52" style="stroke: var(--color-accent)"/>
           </svg>
           <figcaption>The caption reserves its own space</figcaption>
         </figure>

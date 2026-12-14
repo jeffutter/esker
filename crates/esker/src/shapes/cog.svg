@@ -1,6 +1,6 @@
-<!-- params: scale=1 fill=pink -->
+<!-- params: scale=1 fill=none -->
 <g transform="scale({{scale}})">
   <polygon points="49.0,-9.9 65.5,-7.9 65.5,7.9 49.0,9.9 41.7,27.6 51.9,40.7 40.7,51.9 27.6,41.7 9.9,49.0 7.9,65.5 -7.9,65.5 -9.9,49.0 -27.6,41.7 -40.7,51.9 -51.9,40.7 -41.7,27.6 -49.0,9.9 -65.5,7.9 -65.5,-7.9 -49.0,-9.9 -41.7,-27.6 -51.9,-40.7 -40.7,-51.9 -27.6,-41.7 -9.9,-49.0 -7.9,-65.5 7.9,-65.5 9.9,-49.0 27.6,-41.7 40.7,-51.9 51.9,-40.7 41.7,-27.6"
-           style="fill: var(--fill-{{fill}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+           style="fill: var(--fill-{{fill}}, none); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
   <circle cx="0" cy="0" r="16" style="fill: var(--color-bg); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
 </g>

@@ -341,14 +341,17 @@ async fn shape_presets_resolve_style_tokens_under_paper() {
              getComputedStyle(r.querySelector('#lock polygon, #lock rect')).fill, \
              getComputedStyle(r.querySelector('#card rect')).fill, \
              getComputedStyle(r.querySelector('#cable path')).strokeWidth, \
-             r.querySelectorAll('#cells rect')[7].getBBox().x].join('|') })()",
+             r.querySelectorAll('#cells rect')[7].getBBox().x, \
+             getComputedStyle(r.querySelector('#cells rect')).fill, \
+             getComputedStyle(r.querySelectorAll('#cells rect')[7]).fill].join('|') })()",
         )
         .await
         .unwrap();
-    // --fill-yellow is #fbe9a6 and --stroke is 4px in the paper style.
+    // --fill-yellow is #fbe9a6 and --stroke is 4px in the paper style. The eighth cell was given
+    // no fill, so it is unfilled by default.
     assert_eq!(
         s,
-        "rgb(251, 233, 166)|4px|4px|rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px|280"
+        "rgb(251, 233, 166)|4px|4px|rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px|280|rgb(207, 232, 198)|none"
     );
     stage.close().await.unwrap();
 }

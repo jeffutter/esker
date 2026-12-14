@@ -200,7 +200,12 @@ fn every_built_in_style_passes_the_validator_and_is_self_contained() {
             compact.tokens_css().starts_with(built_in.tokens_css()),
             "{name}"
         );
-        assert_eq!(built_in_scenes(&name).len(), built_in.sample_scenes.len());
+        let tree = built_in_tree(&name).unwrap();
+        for id in &built_in.sample_scenes {
+            let rel = format!("scenes/{id}/scene.ts");
+            let on_disk = std::fs::read(dir.join(&rel)).unwrap();
+            assert!(tree.contains(&(rel, on_disk)), "{name}: {id}");
+        }
 
         // No remote url(): every url() is relative and names an embedded file.
         let css = built_in.tokens_css();

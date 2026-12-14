@@ -16,6 +16,7 @@ uses `--font-body`. Both fonts ship inside the style, so rendering needs no netw
 
 - Colour: `--color-bg`, `--color-fg`, `--color-muted` (captions, leader lines), `--color-accent`.
 - Fills, pastel only: `--fill-yellow`, `--fill-pink`, `--fill-green`, `--fill-blue`, `--fill-lilac`.
+  Each stands for one concept; see below.
 - Line width: `--stroke` for every outline, arrow and leader line.
 - Type: `--font-display`, `--font-body`, `--font-mono`; sizes `--size-title`, `--size-heading`,
   `--size-body`, `--size-label`.
@@ -24,17 +25,20 @@ uses `--font-body`. Both fonts ship inside the style, so rendering needs no netw
 
 ## Rules the tokens cannot say
 
-- One accent per scene: `--color-accent` marks the one thing the narration is about.
-- Shapes get a pastel fill and a graphite outline (`stroke: var(--color-fg)`). Never a dark fill.
-- Label a shape with a short word and a leader line, not a paragraph inside the shape.
-- Lines are graphite and `--stroke` wide; arrows are drawn with `draw`, boxes appear with `pop`.
-- At most five words on screen per shape; the voice carries the rest.
+- Colour means a concept. Pick the few concepts the video is about and give each one `--fill-*`
+  (heat is pink, cold is blue). A concept keeps its colour in every scene.
+- Everything else is unfilled: `fill: none` with a graphite outline (`stroke: var(--color-fg)`).
+  A moving line or particle that is the concept may take the fill as its colour. Never a dark fill.
+- One accent per scene: `--color-accent` marks the one thing the narration is about now.
+- Draw the subject itself. Label parts with a short word and a leader line, not a paragraph.
+- Lines are graphite and `--stroke` wide; `draw` them on, then animate the part that changes.
+- At most five words on screen per part; the voice carries the rest.
 - Take colours from the tokens only: no hex values in scenes.
 
 ## Sample scenes
 
-Copy one into `scenes/` and edit it:
+In `styles/paper/scenes/`; each shows a mechanism, and heat is pink in all three:
 
-- `title`: a handwritten title with a subtitle.
-- `labelled-diagram`: an SVG shape with leader-line labels.
-- `two-box-flow`: two boxes joined by an arrow.
+- `before-after`: a bimetal switch, flat and then bent, cutting the power.
+- `cutaway`: a kettle opened up, with the element heating, water rising and labels in the svg.
+- `title`: a drawn kettle that starts to steam under a handwritten title.

@@ -1,6 +1,6 @@
-<!-- params: w=200 h=260 fill=lilac label= -->
+<!-- params: w=200 h=260 fill=none label= -->
 <svg width="{{w}}" height="{{h}}" overflow="visible">
-  <rect x="0" y="0" width="100%" height="100%" rx="8" style="fill: var(--fill-{{fill}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="0" y="0" width="100%" height="100%" rx="8" style="fill: var(--fill-{{fill}}, none); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
   <polygon points="0,0 28,0 0,28" style="fill: var(--color-bg); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
   <text x="50%" y="21.5%" text-anchor="middle" dominant-baseline="central"
         style="font: 400 var(--size-label) var(--font-body); fill: var(--color-fg); stroke: none">{{label}}</text>
