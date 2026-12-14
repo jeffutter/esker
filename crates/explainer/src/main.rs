@@ -29,6 +29,9 @@ mod paths_tests;
 mod preview;
 #[cfg(test)]
 mod preview_tests;
+mod profile;
+#[cfg(test)]
+mod profile_tests;
 mod project;
 #[cfg(test)]
 mod project_tests;
@@ -177,6 +180,10 @@ enum Command {
         /// Burn this SRT file into the MP4 (not with --frames).
         #[arg(long, conflicts_with = "frames")]
         captions: Option<PathBuf>,
+        /// Print per-phase, per-scene timing after the render (the `profile` field with --json) (or set EXPLAINER_PROFILE=1).
+        /// Frames are unchanged.
+        #[arg(long)]
+        profile: bool,
     },
     /// Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change.
     #[belay(local)]
@@ -572,15 +579,27 @@ fn timing_warnings(timing: &render::Timing, silent_check: bool) -> Vec<Warning> 
     warnings
 }
 
-fn render_command(
-    cli: &Cli,
-    timing_path: PathBuf,
+/// The `render` arguments, as parsed.
+struct RenderArgs {
+    timing: PathBuf,
     out: Option<PathBuf>,
     frames: Option<PathBuf>,
     workers: u32,
     shuffle_seed: Option<u64>,
     captions: Option<PathBuf>,
-) -> Result<Output<render::RenderOutput>, MainError> {
+    profile: bool,
+}
+
+fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOutput>, MainError> {
+    let RenderArgs {
+        timing: timing_path,
+        out,
+        frames,
+        workers,
+        shuffle_seed,
+        captions,
+        profile,
+    } = args;
     let timing = render::Timing::resolve(&timing_path)?;
     let warnings = timing_warnings(&timing, frames.is_none());
     let (Some(browser), Some(ffmpeg)) = (browser(cli), doctor::find_on_path("ffmpeg", cli.env()))
@@ -601,6 +620,11 @@ fn render_command(
         shuffle_seed,
         chunk_frames: render::DEFAULT_CHUNK_FRAMES,
         captions,
+        profile: profile
+            || cli
+                .env()
+                .get_os("EXPLAINER_PROFILE")
+                .is_some_and(|v| v == "1"),
     };
     let s = run_async(render::render(timing, &opts, &cli.progress()))??;
     let fps = s.frames as f64 / s.seconds;
@@ -618,6 +642,9 @@ fn render_command(
             a.integrated_lufs, a.true_peak_dbtp, a.mode
         ));
     }
+    if let Some(table) = &s.profile {
+        text.push_str(table);
+    }
     let value = render::RenderOutput {
         frames: s.frames,
         workers: s.workers,
@@ -625,6 +652,7 @@ fn render_command(
         fps_effective: fps,
         out: opts.output.path().to_path_buf(),
         audio: s.audio,
+        profile: s.profile,
     };
     Ok(Output::done(value, text).warnings(warnings))
 }
@@ -866,8 +894,20 @@ fn main() -> ExitCode {
             workers,
             shuffle_seed,
             captions,
+            profile,
         } => {
-            let result = render_command(&cli, timing, out, frames, workers, shuffle_seed, captions);
+            let result = render_command(
+                &cli,
+                RenderArgs {
+                    timing,
+                    out,
+                    frames,
+                    workers,
+                    shuffle_seed,
+                    captions,
+                    profile,
+                },
+            );
             cli.finish(result)
         }
         Command::Captions { dir, format, out } => cli.finish(captions_command(dir, format, out)),

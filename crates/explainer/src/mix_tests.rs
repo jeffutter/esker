@@ -409,6 +409,7 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
             shuffle_seed: None,
             chunk_frames: 8,
             captions: None,
+            profile: false,
         };
         let timing = Timing::load(&tmp.path().join(toml)).unwrap();
         async move {

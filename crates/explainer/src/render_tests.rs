@@ -45,6 +45,7 @@ async fn mp4_rejects_odd_size_before_launching_a_browser() {
         shuffle_seed: None,
         chunk_frames: DEFAULT_CHUNK_FRAMES,
         captions: None,
+        profile: false,
     };
     let err = render(t, &opts, &belay_core::NoProgress).await.unwrap_err();
     assert!(err.message.contains("must both be even"), "{}", err.message);
@@ -244,6 +245,7 @@ fn options(env: &Env, workers: usize, output: Output, seed: Option<u64>, chunk: 
         shuffle_seed: seed,
         chunk_frames: chunk,
         captions: None,
+        profile: false,
     }
 }
 
@@ -662,6 +664,7 @@ fn mp4_options(out: PathBuf) -> Options {
         shuffle_seed: None,
         chunk_frames: DEFAULT_CHUNK_FRAMES,
         captions: None,
+        profile: false,
     }
 }
 
@@ -794,4 +797,46 @@ async fn a_project_renders_to_an_mp4_whose_length_and_audio_follow_its_takes() {
     .parse()
     .unwrap();
     assert!((secs - 5.88).abs() < 0.1, "duration {secs}");
+}
+
+#[test]
+fn profiling_is_off_by_default_in_the_cli_options() {
+    // `Options` has no Default; the flag is a plain bool that every caller sets, and the CLI
+    // sets it only from --profile or EXPLAINER_PROFILE=1.
+    assert!(!mp4_options(PathBuf::from("x.mp4")).profile);
+}
+
+/// Profiling reads the clock around awaits that already exist, so the frames are the same.
+/// Uses the wipe fixture so the transition path (second stage, composite) is covered too.
+#[tokio::test]
+async fn frames_are_identical_with_and_without_profiling_and_the_table_is_only_built_when_on() {
+    let Some(env) = env() else { return };
+    let timing =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render-transition/wipe.toml");
+    let hashes = |profile: bool| {
+        let env = &env;
+        let timing = &timing;
+        async move {
+            let out = tempfile::tempdir().unwrap();
+            let mut opts = options(env, 2, Output::Frames(out.path().into()), None, 4);
+            opts.profile = profile;
+            let t = Timing::load(timing).unwrap();
+            let total = t.total_frames();
+            let summary = render(t, &opts, &belay_core::NoProgress).await.unwrap();
+            let hashes: Vec<String> = (0..total)
+                .map(|i| {
+                    let png = std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap();
+                    format!("{:x}", Sha256::digest(png))
+                })
+                .collect();
+            (hashes, summary.profile)
+        }
+    };
+    let (off, off_table) = hashes(false).await;
+    let (on, on_table) = hashes(true).await;
+    assert_eq!(off, on);
+    assert!(off_table.is_none());
+    let table = on_table.expect("profile table");
+    assert!(table.contains("transition"), "{table}");
+    assert!(table.contains("total"), "{table}");
 }

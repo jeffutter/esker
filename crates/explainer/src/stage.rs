@@ -6,6 +6,7 @@
 //! that time. Callers see `Stage::launch`, `Stage::frame`, `Stage::frame_at`, `Stage::eval_string_at` and
 //! `Stage::close`.
 
+use crate::profile::{Lap, PhaseTimes};
 use base64::Engine;
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
@@ -376,14 +377,43 @@ impl Stage {
     /// second, gave 0 of 750 on every run, and the frame wait is the cheaper of
     /// the two. [checked on the pilot scene; the reason is not understood]
     pub async fn frame_at(&self, ms: f64) -> Result<Vec<u8>, StageError> {
-        self.settle_at(ms).await?;
+        self.frame_at_timed(ms, None).await
+    }
+
+    /// `frame` that adds the time of each phase to `times` when given. Same awaits in the same
+    /// order either way; the clock is only read when `times` is `Some`.
+    pub async fn frame_timed(
+        &self,
+        i: u32,
+        fps: u32,
+        times: Option<&mut PhaseTimes>,
+    ) -> Result<Vec<u8>, StageError> {
+        self.frame_at_timed(i as f64 * 1000.0 / fps as f64, times)
+            .await
+    }
+
+    async fn frame_at_timed(
+        &self,
+        ms: f64,
+        mut times: Option<&mut PhaseTimes>,
+    ) -> Result<Vec<u8>, StageError> {
+        let mut lap = Lap::start(times.is_some());
+        let (seek, settle) = self.settle_timed(ms, &mut lap).await?;
         let r = self
             .page
             .execute(self.shot.clone())
             .await
             .map_err(browser_err)?;
+        let capture = lap.lap();
         let data: &[u8] = r.result.data.as_ref();
-        Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+        let png = base64::engine::general_purpose::STANDARD.decode(data)?;
+        if let Some(t) = times.as_mut() {
+            t.seek += seek;
+            t.settle += settle;
+            t.capture += capture;
+            t.decode += lap.lap();
+        }
+        Ok(png)
     }
 
     /// Seeks to `ms`, waits one animation frame, then evaluates `expr` and returns its string
@@ -400,15 +430,27 @@ impl Stage {
 
     /// Seeks to `ms` and waits for the page's next animation frame.
     async fn settle_at(&self, ms: f64) -> Result<(), StageError> {
+        self.settle_timed(ms, &mut Lap::start(false)).await?;
+        Ok(())
+    }
+
+    /// The one seek-and-frame-wait every capture path uses; returns the time of the seek and of
+    /// the wait (zero when `lap` is off).
+    async fn settle_timed(
+        &self,
+        ms: f64,
+        lap: &mut Lap,
+    ) -> Result<(Duration, Duration), StageError> {
         self.page
             .evaluate(format!("__seek({ms})"))
             .await
             .map_err(browser_err)?;
+        let seek = lap.lap();
         tokio::time::timeout(FRAME_TIMEOUT, self.page.evaluate(NEXT_FRAME))
             .await
             .map_err(|_| StageError::FrameTimeout(FRAME_TIMEOUT))?
             .map_err(browser_err)?;
-        Ok(())
+        Ok((seek, lap.lap()))
     }
 
     pub async fn close(mut self) -> Result<(), StageError> {

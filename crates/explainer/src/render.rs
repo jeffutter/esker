@@ -52,6 +52,7 @@
 //! shorter per transition. See `transition.rs` for the composite.
 
 use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
+use crate::profile::{Lap, PhaseTimes, Profile, SceneLabel};
 use crate::project::{DEFAULT_TRANSITION_MS, Video};
 use crate::stage::{Stage, StageError};
 use crate::transition::{self, Kind};
@@ -84,6 +85,9 @@ pub struct RenderOutput {
     /// What the audio mix measured; absent when the timing file has no `[audio]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<MixReport>,
+    /// The per-phase timing table; present only with `--profile`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// A render failure: `Invalid` for timing or scene input, `Unavailable` for a missing or
@@ -564,6 +568,8 @@ pub struct Options {
     pub chunk_frames: u32,
     /// An SRT file burned into the MP4 with ffmpeg's `subtitles` filter.
     pub captions: Option<PathBuf>,
+    /// Collect per-phase timing into `Summary::profile`. Off by default; frames are unchanged.
+    pub profile: bool,
 }
 
 #[derive(Debug)]
@@ -572,6 +578,8 @@ pub struct Summary {
     pub workers: usize,
     pub seconds: f64,
     pub audio: Option<MixReport>,
+    /// The per-phase table, when `Options::profile` was set.
+    pub profile: Option<String>,
 }
 
 type Frame = (usize, Vec<u8>);
@@ -597,20 +605,25 @@ async fn worker(
     timing: Arc<Timing>,
     queue: Arc<Mutex<VecDeque<Chunk>>>,
     tx: mpsc::Sender<Frame>,
+    profile: Option<Arc<Profile>>,
 ) -> Result<(), RenderError> {
+    let on = profile.is_some();
     let mut current: Option<(usize, Stage)> = None;
     loop {
         let Some(chunk) = queue.lock().expect("queue lock").pop_front() else {
             break;
         };
         let scene = &timing.scenes[chunk.scene];
+        let mut times = PhaseTimes::default();
         if current.as_ref().map(|c| c.0) != Some(chunk.scene) {
             if let Some((_, old)) = current.take() {
                 let _ = old.close().await;
             }
+            let mut lap = Lap::start(on);
             let stage = Stage::launch(&browser, &scene.dir, timing.size)
                 .await
                 .map_err(|e| stage_err(chunk.scene, &scene.dir, None, e))?;
+            times.load += lap.lap();
             current = Some((chunk.scene, stage));
         }
         let stage = &current.as_ref().expect("stage launched").1;
@@ -619,9 +632,11 @@ async fn worker(
             (Some(kind), true) => {
                 let prev = chunk.scene - 1;
                 let dir = &timing.scenes[prev].dir;
+                let mut lap = Lap::start(on);
                 let stage = Stage::launch(&browser, dir, timing.size)
                     .await
                     .map_err(|e| stage_err(prev, dir, None, e))?;
+                times.load += lap.lap();
                 Some((kind, prev, stage))
             }
             _ => None,
@@ -629,16 +644,17 @@ async fn worker(
         for k in 0..chunk.len {
             let local = chunk.local + k;
             let mut png = stage
-                .frame(local, timing.fps)
+                .frame_timed(local, timing.fps, profile.is_some().then_some(&mut times))
                 .await
                 .map_err(|e| stage_err(chunk.scene, &scene.dir, Some(local), e))?;
             if let Some((kind, prev, other)) = &outgoing {
                 let prev_scene = &timing.scenes[*prev];
                 let at = prev_scene.frames - scene.overlap_frames + local;
                 let under = other
-                    .frame(at, timing.fps)
+                    .frame_timed(at, timing.fps, profile.is_some().then_some(&mut times))
                     .await
                     .map_err(|e| stage_err(*prev, &prev_scene.dir, Some(at), e))?;
+                let mut lap = Lap::start(on);
                 png = transition::composite(*kind, &under, &png, local, scene.overlap_frames)
                     .map_err(|e| {
                         failure_err(format!(
@@ -646,11 +662,18 @@ async fn worker(
                             chunk.scene
                         ))
                     })?;
+                times.composite += lap.lap();
             }
+            let mut lap = Lap::start(on);
             if tx.send((chunk.start + k as usize, png)).await.is_err() {
                 // The writer is gone; it reports why.
                 return Ok(());
             }
+            times.send_wait += lap.lap();
+            times.frames += 1;
+        }
+        if let Some(p) = &profile {
+            p.add(chunk.scene, &times);
         }
         if let Some((_, _, other)) = outgoing {
             let _ = other.close().await;
@@ -819,12 +842,23 @@ async fn write_frames(
     total: usize,
     mut sink: Sink,
     progress: &dyn Progress,
+    profile: Option<(&Profile, &[usize])>,
 ) -> Result<(), RenderError> {
     let mut reorder = Reorder::new();
     progress.report(0, Some(total as u64), "frames");
     while let Some((i, png)) = rx.recv().await {
         for (j, data) in reorder.push(i, png) {
+            let mut lap = Lap::start(profile.is_some());
             sink.write(j, &data).await?;
+            if let Some((p, scene_of)) = profile {
+                p.add(
+                    scene_of[j],
+                    &PhaseTimes {
+                        write: lap.lap(),
+                        ..PhaseTimes::default()
+                    },
+                );
+            }
             progress.report(j as u64 + 1, Some(total as u64), "frames");
         }
     }
@@ -834,7 +868,12 @@ async fn write_frames(
             reorder.next
         )));
     }
-    sink.finish().await
+    let mut lap = Lap::start(profile.is_some());
+    let done = sink.finish().await;
+    if let Some((p, _)) = profile {
+        p.add_finish(lap.lap());
+    }
+    done
 }
 
 /// The MP4 sink encodes libx264 with yuv420p, which halves chroma and so needs even
@@ -865,6 +904,13 @@ pub async fn render(
     let workers = opts.workers.clamp(1, order.len().max(1));
     let queue = Arc::new(Mutex::new(VecDeque::from(order)));
     let timing = Arc::new(timing);
+    let profile = opts
+        .profile
+        .then(|| Arc::new(Profile::new(timing.scenes.len())));
+    // The scene each output frame is shown under, so the writer's time lands on a scene.
+    let scene_of: Vec<usize> = (0..timing.scenes.len())
+        .flat_map(|s| std::iter::repeat_n(s, scene_output_frames(&timing.scenes, s) as usize))
+        .collect();
 
     // Mix first so a bad audio file fails before any browser starts. The wav lives
     // until the ffmpeg encode has read it.
@@ -873,10 +919,14 @@ pub async fn render(
             let dir = tempfile::tempdir()
                 .map_err(|e| storage_err(format!("cannot create a temp dir: {e}")))?;
             let wav = dir.path().join("mix.wav");
+            let mut lap = Lap::start(profile.is_some());
             let report = mix::mix(plan, &opts.ffmpeg, &wav).map_err(|e| match e {
                 MixError::Input(m) => input_err(m),
                 MixError::Environment(m) => err(Category::Unavailable, m),
             })?;
+            if let Some(p) = &profile {
+                p.add_audio(lap.lap());
+            }
             Some((dir, wav, report))
         }
         _ => None,
@@ -890,11 +940,18 @@ pub async fn render(
             timing.clone(),
             queue.clone(),
             tx.clone(),
+            profile.clone(),
         ));
     }
     drop(tx);
 
-    let writer = write_frames(rx, total, sink, progress);
+    let writer = write_frames(
+        rx,
+        total,
+        sink,
+        progress,
+        profile.as_deref().map(|p| (p, scene_of.as_slice())),
+    );
     let supervisor = supervise(set);
     tokio::pin!(writer, supervisor);
     // A worker failure ends the render at once (dropping the writer kills
@@ -910,10 +967,23 @@ pub async fn render(
             supervisor.await?;
         }
     }
+    let wall = started.elapsed();
+    let labels: Vec<SceneLabel> = timing
+        .scenes
+        .iter()
+        .map(|s| SceneLabel {
+            name: s
+                .dir
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            transition: s.overlap_frames > 0,
+        })
+        .collect();
     Ok(Summary {
         frames: total,
         workers,
-        seconds: started.elapsed().as_secs_f64(),
+        seconds: wall.as_secs_f64(),
         audio: mixed.map(|m| m.2),
+        profile: profile.as_deref().map(|p| p.report(&labels, workers, wall)),
     })
 }

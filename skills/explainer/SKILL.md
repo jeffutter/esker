@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: a06bc4d133863473acf3ddb6de7eab4b7d1ea73d5758ed12353b41b504063983
+hash: f0b76eecc4c3efac0ee81c1b47b80929936f442cdc8cf5a93ac2b0e749103b46
 ---
 
 # Explainer
@@ -167,6 +167,7 @@ Render a project to an MP4 (or a PNG sequence with --frames)
 - `--workers <WORKERS>`: Browser processes rendering in parallel (default 4)
 - `--shuffle-seed <SHUFFLE_SEED>`: Permute the order chunks are handed to workers (the output must not change)
 - `--captions <CAPTIONS>`: Burn this SRT file into the MP4 (not with --frames)
+- `--profile`: Print per-phase, per-scene timing after the render (the `profile` field with --json) (or set EXPLAINER_PROFILE=1). Frames are unchanged
 
 ### `explainer preview [DIR] [OPTIONS]`
 
