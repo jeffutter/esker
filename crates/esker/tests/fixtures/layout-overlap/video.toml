@@ -17,3 +17,6 @@ id = "see-through"
 
 [[scene]]
 id = "partial"
+
+[[scene]]
+id = "text-over-text"

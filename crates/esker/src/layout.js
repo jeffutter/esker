@@ -123,9 +123,10 @@
 		if (m) return parseFloat(m[1]) / (m[2] ? 100 : 1);
 		return /^color\([^/]*\)$/.test(c) ? 1 : 0;
 	};
-	const FILLED = new Set(["rect", "circle", "ellipse", "path", "polygon", "polyline", "text", "tspan"]);
+	const FILLED = new Set(["rect", "circle", "ellipse", "path", "polygon", "polyline"]);
 	// Paints every pixel of its box at full strength: opacity 1 up the tree, an opaque background
-	// (HTML) or fill (SVG shape or text). Pictures, canvas and video never count.
+	// (HTML) or fill (SVG shape; never SVG text: it paints only its glyph ink, but hit-testing sees
+	// the whole glyph box). Pictures, canvas and video never count.
 	const opaque = (el) => {
 		const tag = el.localName;
 		if (MEDIA.has(tag)) return false;

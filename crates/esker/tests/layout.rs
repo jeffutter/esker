@@ -205,6 +205,20 @@ fn a_see_through_or_partial_cover_is_still_a_finding() {
 }
 
 #[test]
+fn svg_text_inside_larger_svg_text_is_a_finding_not_covered() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "text-over-text"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert!(v["covered"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap())[0],
+        "text-text svg > text#a | svg > text#b"
+    );
+}
+
+#[test]
 fn covered_output_is_byte_identical_across_runs() {
     if !has_browser() {
         return;
