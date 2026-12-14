@@ -2,7 +2,7 @@
 name: esker
 description: Make a narrated video from a project of scenes (video.toml, narration.xml, scene.ts) with the `esker` CLI. Use when asked to author, check, preview or render a narrated video.
 esker_version: 0.1.0
-hash: c188c6b6868d7c62f5fd06f4d6161559d414315914591ce1e2d2ac1cf74b7cd9
+hash: 36e2213513ab88184eac81e330cfd9924774e94bcf885bd4e914e117c3bef732
 ---
 
 # Esker
@@ -162,7 +162,7 @@ Write a minimal sample project into a directory, refusing to overwrite any file
 
 ### `esker doctor [OPTIONS]`
 
-Report whether ffmpeg, the browser and a TypeScript checker are available
+Report whether ffmpeg, a browser that launches and a TypeScript checker are available
 
 - `--install`: Download the pinned browser into the user cache if none is available
 

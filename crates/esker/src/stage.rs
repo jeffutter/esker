@@ -31,7 +31,7 @@ pub enum StageError {
     Server(#[from] std::io::Error),
     #[error("browser: {0}")]
     Browser(String),
-    #[error("cannot start the browser: {0}")]
+    #[error("cannot start the browser: {0} (run `esker doctor` to diagnose)")]
     Launch(String),
     #[error("scene did not define window.__seek within {0:?}")]
     NotReady(Duration),
@@ -404,6 +404,65 @@ pub struct Stage {
     _profile: tempfile::TempDir,
 }
 
+/// Start the browser on `profile`. `timeout` replaces chromiumoxide's launch default.
+async fn launch_browser(
+    browser_path: &Path,
+    profile: &Path,
+    (width, height): (u32, u32),
+    timeout: Option<Duration>,
+) -> Result<(Browser, chromiumoxide::Handler), StageError> {
+    // chromiumoxide prepends "--" to each arg itself.
+    let mut builder = BrowserConfig::builder()
+        .chrome_executable(browser_path)
+        .arg("disable-partial-raster")
+        .arg("hide-scrollbars")
+        .window_size(width, height)
+        .viewport(None)
+        .user_data_dir(profile);
+    if let Some(t) = timeout {
+        builder = builder.launch_timeout(t);
+    }
+    let config = builder.build().map_err(StageError::Launch)?;
+    Browser::launch(config)
+        .await
+        .map_err(|e| StageError::Launch(e.to_string()))
+}
+
+/// Start the browser, load `about:blank`, evaluate `1+1` and close it again: the smallest run
+/// that proves the browser can serve pages here. Bounded, so a hung browser cannot hang doctor.
+pub async fn smoke(browser_path: &Path) -> Result<(), StageError> {
+    const BUDGET: Duration = Duration::from_secs(10);
+    let profile = tempfile::tempdir()?;
+    let (mut browser, mut events) =
+        launch_browser(browser_path, profile.path(), (800, 600), Some(BUDGET)).await?;
+    let _handler = Task(tokio::spawn(async move {
+        while events.next().await.is_some() {}
+    }));
+    let probe = async {
+        let page = browser.new_page("about:blank").await.map_err(browser_err)?;
+        let v = page
+            .evaluate("1 + 1")
+            .await
+            .map_err(browser_err)?
+            .into_value::<i64>()
+            .map_err(browser_err)?;
+        if v == 2 {
+            Ok(())
+        } else {
+            Err(StageError::Browser(format!("1 + 1 evaluated to {v}")))
+        }
+    };
+    let result = match tokio::time::timeout(BUDGET, probe).await {
+        Ok(r) => r,
+        Err(_) => Err(StageError::Browser(format!(
+            "the browser started but did not answer within {BUDGET:?}"
+        ))),
+    };
+    let _ = browser.close().await;
+    let _ = browser.wait().await;
+    result
+}
+
 impl Stage {
     /// Serve `scene_dir`, launch the browser at `width` x `height` and wait
     /// until the scene's `__seek` exists.
@@ -420,19 +479,8 @@ impl Stage {
         }));
 
         let profile = tempfile::tempdir()?;
-        // chromiumoxide prepends "--" to each arg itself.
-        let config = BrowserConfig::builder()
-            .chrome_executable(browser_path)
-            .arg("disable-partial-raster")
-            .arg("hide-scrollbars")
-            .window_size(width, height)
-            .viewport(None)
-            .user_data_dir(profile.path())
-            .build()
-            .map_err(StageError::Launch)?;
-        let (browser, mut events) = Browser::launch(config)
-            .await
-            .map_err(|e| StageError::Launch(e.to_string()))?;
+        let (browser, mut events) =
+            launch_browser(browser_path, profile.path(), (width, height), None).await?;
         let handler = Task(tokio::spawn(async move {
             while events.next().await.is_some() {}
         }));

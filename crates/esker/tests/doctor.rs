@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "the real-browser test gates on ESKER_BROWSER and reports its skip on stderr; there is no adapter in test code"
+)]
 //! Integration tests run the real binary against fake tools written for the purpose.
 mod common;
 
@@ -11,6 +16,27 @@ fn fake(dir: &Path, name: &str, version: &str) -> PathBuf {
     std::fs::write(&p, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     p
+}
+
+/// A browser that answers `--version` but, like Chromium in a sandbox, dies when started.
+fn failing_browser(dir: &Path) -> PathBuf {
+    let p = dir.join("browser");
+    std::fs::write(
+        &p,
+        "#!/bin/sh\ncase \"$1\" in --version) echo 'Fake Browser 1.2'; exit 0;; esac\necho 'mach port denied' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+/// The real browser named by `ESKER_BROWSER`, or None with a note on stderr.
+fn real_browser() -> Option<PathBuf> {
+    let p = std::env::var_os("ESKER_BROWSER").filter(|v| !v.is_empty());
+    if p.is_none() {
+        eprintln!("ESKER_BROWSER missing: skipping real browser doctor test");
+    }
+    p.map(PathBuf::from)
 }
 
 struct Env {
@@ -45,11 +71,12 @@ impl Env {
 }
 
 #[test]
-fn all_found_exits_0_and_reports_versions() {
+fn reports_versions_and_paths_for_every_program() {
+    // A fake cannot speak DevTools, so its launch probe fails; the versions are still reported.
     let out = Env::new(true, true, true).run(&["doctor", "--json"]);
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(1));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(v.get("ok").is_none() && v.get("problems").is_none());
+    assert!(v["problems"][0].as_str().unwrap().contains("launch failed"));
     assert_eq!(v["ffmpeg"]["version"], "ffmpeg version 9.9");
     assert_eq!(v["browser"]["version"], "Fake Browser 1.2");
     assert_eq!(v["tsc"]["version"], "Version 7.7");
@@ -61,7 +88,7 @@ fn all_found_exits_0_and_reports_versions() {
 #[test]
 fn text_shows_each_program_and_the_paths() {
     let out = Env::new(true, true, true).run(&["doctor", "--text"]);
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(1));
     let t = String::from_utf8_lossy(&out.stdout);
     for prefix in [
         "format: text",
@@ -93,11 +120,52 @@ fn missing_ffmpeg_exits_1() {
 }
 
 #[test]
-fn missing_tsc_exits_0() {
+fn missing_tsc_is_not_a_problem() {
     let out = Env::new(true, true, false).run(&["doctor", "--json"]);
-    assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    // Only the fake browser's launch failure is a problem; tsc is optional.
+    assert_eq!(v["problems"].as_array().unwrap().len(), 1);
+    assert_eq!(out.status.code(), Some(1));
     assert_eq!(v["tsc"]["found"], false);
+}
+
+#[test]
+fn browser_that_cannot_launch_is_a_problem_with_its_stderr() {
+    let env = Env::new(true, false, true);
+    let browser = failing_browser(env.dir.path());
+    let env = Env {
+        browser: Some(browser),
+        ..env
+    };
+    let out = env.run(&["doctor", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["browser"]["found"], true);
+    let problem = v["problems"][0].as_str().unwrap();
+    assert!(problem.contains("launch failed"), "{problem}");
+    assert!(problem.contains("mach port denied"), "{problem}");
+}
+
+#[test]
+fn working_browser_launches_and_doctor_exits_0() {
+    let Some(browser) = real_browser() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    fake(dir.path(), "ffmpeg", "ffmpeg version 9.9");
+    let out = common::esker()
+        .args(["doctor", "--json"])
+        .env("PATH", dir.path())
+        .env("HOME", dir.path())
+        .env("ESKER_BROWSER", browser)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 #[test]
@@ -196,13 +264,11 @@ mod install {
         let sha = format!("{:x}", Sha256::digest(&zip));
         let (url, hits) = serve(zip);
 
+        // The installed fake cannot speak DevTools, so doctor exits 1 on its launch probe; what
+        // this test pins is that the install happened and found the browser.
         let out = run(home.path(), &url, &sha, &["doctor", "--install"]);
-        assert_eq!(
-            out.status.code(),
-            Some(0),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("installed"), "{err}");
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         let out = run(home.path(), &url, &sha, &["doctor", "--json"]);
@@ -210,7 +276,6 @@ mod install {
         assert_eq!(v["browser"]["version"], "Fake Chrome 156");
 
         let out = run(home.path(), &url, &sha, &["doctor", "--install"]);
-        assert_eq!(out.status.code(), Some(0));
         assert!(String::from_utf8_lossy(&out.stderr).contains("already installed"));
         assert_eq!(
             hits.load(std::sync::atomic::Ordering::SeqCst),

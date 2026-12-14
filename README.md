@@ -28,7 +28,7 @@ nix run . -- doctor      # or: nix build, then ./result/bin/esker
 
 Without Nix, build with `cargo build -p esker` (the binary is `target/debug/esker`), and install ffmpeg yourself. On macOS, `esker doctor --install` downloads a pinned chrome-headless-shell into the cache directory. On Linux there is no download: point `ESKER_BROWSER` at a chrome-headless-shell binary, or use `nix develop`.
 
-`esker doctor` reports what is found and what is missing. Check it first.
+`esker doctor` reports what is found and what is missing, and starts the browser once to prove it can run here (a sandbox can block that). Check it first.
 
 Tested: macOS on Apple Silicon (aarch64) with the Nix flake and with the downloaded browser. Linux x86_64 passed the test suite at an earlier commit (40bf8eb) and was not run again for this release. Intel macOS and Linux on ARM are built by the flake and were not run.
 
@@ -55,7 +55,7 @@ Edit and watch with `esker preview demo`, which prints a `http://127.0.0.1:<port
 skill        Print the agent skill, or check an installed copy
 completions  Print the completions of this tool for a shell
 init         Write a minimal sample project into a directory, refusing to overwrite any file
-doctor       Report whether ffmpeg, the browser and a TypeScript checker are available
+doctor       Report whether ffmpeg, a browser that launches and a TypeScript checker are available
 render       Render a project to an MP4 (or a PNG sequence with --frames)
 preview      Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change
 captions     Write captions (SRT or WebVTT) from the narration text and word times

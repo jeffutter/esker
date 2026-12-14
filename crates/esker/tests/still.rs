@@ -180,3 +180,25 @@ fn the_init_sample_shows_the_paper_background() {
         assert_eq!(pixel(&png, 1270, 710), [0xfa, 0xf6, 0xec], "{scene}");
     }
 }
+
+#[test]
+fn a_browser_that_cannot_start_is_unavailable_with_its_stderr_and_a_doctor_pointer() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let browser = tmp.path().join("browser");
+    std::fs::write(&browser, "#!/bin/sh\necho 'mach port denied' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = bin()
+        .args(["still", "intro", "--at", "0", "--dir"])
+        .arg(&dir)
+        .arg("--out")
+        .arg(tmp.path().join("x.png"))
+        .env("ESKER_BROWSER", &browser)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(6), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("mach port denied"), "{err}");
+    assert!(err.contains("esker doctor"), "{err}");
+}

@@ -160,7 +160,7 @@ enum Command {
         /// The directory to create.
         dir: PathBuf,
     },
-    /// Report whether ffmpeg, the browser and a TypeScript checker are available.
+    /// Report whether ffmpeg, a browser that launches and a TypeScript checker are available.
     #[belay(local)]
     Doctor {
         /// Download the pinned browser into the user cache if none is available.

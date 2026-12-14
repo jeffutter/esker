@@ -169,7 +169,30 @@ pub fn browser_path(explicit: Option<PathBuf>, cache: Option<&Path>) -> Option<P
     }
 }
 
+/// `--version` only proves the binary runs. Launch it for real, so a browser that executes but
+/// cannot start (a sandbox denying Chromium its mach ports) is reported with the reason.
+fn launch_checked(mut r: ToolReport) -> ToolReport {
+    if r.error.is_some() {
+        return r;
+    }
+    let Some(path) = r.path.as_deref().map(PathBuf::from) else {
+        return r;
+    };
+    let cause = match belay_cli::run_async(crate::stage::smoke(&path)) {
+        Ok(Ok(())) => return r,
+        Ok(Err(crate::stage::StageError::Launch(m))) => m,
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    r.error = Some(format!("launch failed: {cause}"));
+    r
+}
+
 fn browser(explicit: Option<PathBuf>, cache: Option<&Path>) -> ToolReport {
+    launch_checked(browser_version_probe(explicit, cache))
+}
+
+fn browser_version_probe(explicit: Option<PathBuf>, cache: Option<&Path>) -> ToolReport {
     match explicit {
         None => match cache.and_then(crate::install::installed_browser) {
             Some(p) => probe("browser", &p, "--version"),
