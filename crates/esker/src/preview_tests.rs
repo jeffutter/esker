@@ -339,3 +339,82 @@ fn shapes_js_includes_project_shapes_and_reports_malformed_ones() {
     assert_eq!(res.status(), 500);
     assert!(res.text().unwrap().contains("shapes/bad.svg"));
 }
+
+#[test]
+fn preview_serves_the_project_lib_and_refuses_to_climb_out_of_it() {
+    let s = server();
+    std::fs::create_dir_all(s.dir.join("lib")).unwrap();
+    std::fs::write(s.dir.join("lib/ui.ts"), "export const ui: number = 1;\n").unwrap();
+    std::fs::write(s.dir.join("lib/data.json"), "{}").unwrap();
+    let js = get(&format!("{}/scene/lib/ui.ts", s.url));
+    assert_eq!(js.status(), 200);
+    let text = js.text().unwrap();
+    assert!(text.contains("const ui"), "{text}");
+    assert!(!text.contains(": number"), "types stripped: {text}");
+    assert_eq!(get(&format!("{}/scene/lib/data.json", s.url)).status(), 200);
+    assert_eq!(get(&format!("{}/scene/lib/nope.ts", s.url)).status(), 404);
+    // Raw socket: reqwest would fold the dot segments away.
+    use std::io::{Read, Write};
+    let mut c = std::net::TcpStream::connect(s.url.trim_start_matches("http://")).unwrap();
+    write!(
+        c,
+        "GET /scene/lib/../video.toml HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut out = String::new();
+    c.read_to_string(&mut out).unwrap();
+    assert!(!out.starts_with("HTTP/1.1 200"), "{out}");
+}
+
+#[test]
+fn the_scene_server_serves_lib_for_a_project_scene_but_not_a_standalone_one() {
+    use tower::ServiceExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    init::run(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("lib/x.ts"), "export const x: string = \"a\";\n").unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let status_of = |scene: &Path, path: &str| {
+        let app = crate::stage::scene_server(scene);
+        let req = axum::http::Request::builder()
+            .uri(path)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        rt.block_on(async move {
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status.as_u16(), String::from_utf8_lossy(&body).to_string())
+        })
+    };
+    let (status, body) = status_of(&dir.join("scenes/intro"), "/lib/x.ts");
+    assert_eq!(status, 200);
+    assert!(
+        body.contains("const x") && !body.contains(": string"),
+        "{body}"
+    );
+    assert_eq!(
+        status_of(&dir.join("scenes/intro"), "/lib/../video.toml").0,
+        404
+    );
+    // A standalone scene directory has no project lib.
+    assert_eq!(status_of(&dir.join("scenes/intro/.."), "/lib/x.ts").0, 404);
+}
+
+#[test]
+fn a_scene_id_of_lib_is_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    init::run(&dir).unwrap();
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    std::fs::write(
+        dir.join("video.toml"),
+        toml.replacen("\"intro\"", "\"lib\"", 1),
+    )
+    .unwrap();
+    let err = crate::project::Video::load(&dir).err().unwrap().to_string();
+    assert!(err.contains("\"lib\" is reserved"), "{err}");
+}

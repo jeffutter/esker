@@ -160,9 +160,43 @@ function seekSvg(t) {
 	}
 }
 
+// The browser's error for a failed module import ("Failed to fetch dynamically imported
+// module") names no specifier. Walk the scene's relative imports and name the first one the
+// server cannot serve; fall back to the original error.
+async function diagnoseImport(original) {
+	const orig = String((original && original.stack) || original);
+	const re = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
+	const seen = new Set();
+	const queue = [[SCENE_URL, 0]];
+	try {
+		while (queue.length) {
+			const [url, depth] = queue.shift();
+			if (seen.has(url)) continue;
+			seen.add(url);
+			const res = await fetch(url);
+			if (!res.ok) continue;
+			const text = await res.text();
+			for (const m of text.matchAll(re)) {
+				const target = new URL(m[1], url).href;
+				const r = await fetch(target);
+				if (!r.ok) {
+					return `failed to import "${m[1]}" (${target}, HTTP ${r.status}) from ${url}: ${orig}`;
+				}
+				if (depth < 4) queue.push([target, depth + 1]);
+			}
+		}
+	} catch (_) {}
+	return orig;
+}
+
 async function boot() {
 	await loadCues();
-	const mod = await import(SCENE_URL);
+	let mod;
+	try {
+		mod = await import(SCENE_URL);
+	} catch (e) {
+		throw new Error(await diagnoseImport(e));
+	}
 	const def = mod.default ?? {};
 	const host = document.createElement("div");
 	host.id = "scene-root";

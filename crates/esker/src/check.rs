@@ -123,6 +123,11 @@ pub const RULES: &[Rule] = &[
         use_instead: "one of top, right, bottom, left, auto",
     },
     Rule {
+        code: "EX-IMPORT",
+        reason: "a relative import resolves to a file the scene server does not serve (it serves scenes/<id>/ and the project's lib/) or that does not exist",
+        use_instead: "move shared code to lib/ and import it as \"../lib/<file>.ts\", or copy it into the scene directory",
+    },
+    Rule {
         code: "EX-SVG-COLOR",
         reason: "a hard-coded colour in SVG ignores the style (checked only when video.toml sets a style). Opt out per element with a data-raw-color attribute, or per line with `// esker-allow EX-SVG-COLOR` on the source line above",
         use_instead: "a style colour token: var(--name)",
@@ -206,10 +211,38 @@ pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
             }
         };
         // Local asset references resolve against the scene directory, then the project.
-        let roots = [scene_dir, dir.to_path_buf()];
+        let roots = [scene_dir.clone(), dir.to_path_buf()];
         for hit in scan_source(&source, &roots, tokens, Some(&shapes)) {
             let (line, col) = line_col(&source, hit.offset);
             out.push(finding(&hit, line, col));
+        }
+        // Imports: scene.ts, then every local file it reaches that the server serves.
+        let mut queue = vec![(path.clone(), Vec::<String>::new(), source)];
+        let mut seen = vec![path.clone()];
+        while let Some((file_path, url_dir, src)) = queue.pop() {
+            let file_name = file_path.display().to_string();
+            for imp in scan_imports(&src, &url_dir, &scene_dir, dir) {
+                if let Some(h) = &imp.hit {
+                    let (line, col) = line_col(&src, h.offset);
+                    out.push(Finding {
+                        code: h.code,
+                        scene: scene.id.clone(),
+                        file: file_name.clone(),
+                        line,
+                        col,
+                        message: h.message.clone(),
+                        use_instead: rule(h.code).use_instead,
+                    });
+                } else if imp.target.extension().is_some_and(|e| e == "ts")
+                    && !seen.contains(&imp.target)
+                    && let Ok(text) = std::fs::read_to_string(&imp.target)
+                {
+                    seen.push(imp.target.clone());
+                    let mut url_dir = imp.url;
+                    url_dir.pop();
+                    queue.push((imp.target, url_dir, text));
+                }
+            }
         }
     }
     out
@@ -248,6 +281,153 @@ pub(crate) fn scan_source(
     let mut hits = scanner.hits;
     hits.sort_by_key(|h| h.offset);
     hits
+}
+
+/// One relative import of a source file: where it lands and, when the server cannot serve it,
+/// the EX-IMPORT hit.
+struct ImportRef {
+    target: PathBuf,
+    /// The URL path components below the scene root.
+    url: Vec<String>,
+    hit: Option<Hit>,
+}
+
+/// Collects the string specifier of every value import, re-export and dynamic `import("...")`.
+struct ImportCollector {
+    /// (specifier, byte offset of the specifier)
+    found: Vec<(String, u32)>,
+}
+
+impl<'a> Visit<'a> for ImportCollector {
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        let all_types = it.specifiers.as_ref().is_some_and(|s| {
+            !s.is_empty()
+                && s.iter().all(|s| match s {
+                    ImportDeclarationSpecifier::ImportSpecifier(i) => i.import_kind.is_type(),
+                    _ => false,
+                })
+        });
+        if !it.import_kind.is_type() && !all_types {
+            self.found
+                .push((it.source.value.display().to_string(), it.source.span.start));
+        }
+    }
+    fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        if !it.export_kind.is_type() {
+            self.found
+                .push((it.source.value.display().to_string(), it.source.span.start));
+        }
+    }
+    fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
+        if !it.export_kind.is_type() {
+            self.found
+                .push((it.source.value.display().to_string(), it.source.span.start));
+        }
+    }
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        if let Expression::StringLiteral(s) = it.source.get_inner_expression() {
+            self.found
+                .push((s.value.display().to_string(), s.span.start));
+        }
+        walk::walk_import_expression(self, it);
+    }
+}
+
+/// Where the scene server finds the URL path `url` (components below the scene root): the
+/// project's `lib/` for `lib/...` unless the scene has a `lib/` directory of its own, else the
+/// scene directory. Mirrors `stage::scene_server`.
+fn served_path(url: &[String], scene_dir: &Path, project: &Path) -> PathBuf {
+    match url.split_first() {
+        Some((first, rest)) if first == "lib" && !scene_dir.join("lib").exists() => {
+            rest.iter().fold(project.join("lib"), |p, c| p.join(c))
+        }
+        _ => url.iter().fold(scene_dir.to_path_buf(), |p, c| p.join(c)),
+    }
+}
+
+/// Resolves `spec` against the URL directory `url_dir` the way the browser does for a page at the
+/// scene root (render) or at `/scene/<id>/` (preview): `..` pops a component, and one `..` past
+/// the root followed by `lib` reaches the shared `lib/` in both modes. Anything else that climbs
+/// past the root lands somewhere only one of the modes serves, so it is `None`.
+fn resolve_import(url_dir: &[String], spec: &str) -> Option<Vec<String>> {
+    let mut stack: Vec<String> = url_dir.to_vec();
+    let mut underflow = 0;
+    for part in spec.split('/') {
+        match part {
+            "." | "" => {}
+            ".." => {
+                if stack.pop().is_none() {
+                    underflow += 1;
+                }
+            }
+            name => {
+                if underflow == 0 {
+                    stack.push(name.to_string());
+                } else if underflow == 1 && stack.is_empty() && name == "lib" {
+                    stack.push(name.to_string());
+                    underflow = 0;
+                } else {
+                    return None;
+                }
+            }
+        }
+    }
+    (underflow == 0).then_some(stack)
+}
+
+/// EX-IMPORT for the relative imports of `source`, a file at URL directory `url_dir` of the scene
+/// in `scene_dir` (project `project`). The scene server serves `scene_dir` and `<project>/lib/`;
+/// a relative import that resolves anywhere else, or to a missing file, fails at runtime with a
+/// generic browser error. Bare and remote specifiers are ignored (EX-NETWORK covers remote), as
+/// are type-only imports, which are erased before the page sees them. A file that does not parse
+/// yields nothing (EX-PARSE reports it).
+fn scan_imports(
+    source: &str,
+    url_dir: &[String],
+    scene_dir: &Path,
+    project: &Path,
+) -> Vec<ImportRef> {
+    let source_type = typescript_source_type("scene.ts").expect("scene.ts is TypeScript");
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Vec::new();
+    }
+    let mut collector = ImportCollector { found: Vec::new() };
+    collector.visit_program(&parsed.program);
+
+    collector
+        .found
+        .into_iter()
+        .filter(|(spec, _)| spec.starts_with("./") || spec.starts_with("../"))
+        .map(|(spec, offset)| {
+            let url = resolve_import(url_dir, &spec);
+            let target = url
+                .as_deref()
+                .map(|u| served_path(u, scene_dir, project))
+                .unwrap_or_default();
+            let message = if url.is_none() {
+                Some(format!(
+                    "import \"{spec}\" resolves outside scenes/<id>/ and lib/, so the scene server does not serve it"
+                ))
+            } else if !target.is_file() {
+                Some(format!(
+                    "import \"{spec}\" does not exist (imports need the full file name, such as \"./helper.ts\")"
+                ))
+            } else {
+                None
+            };
+            ImportRef {
+                target,
+                url: url.unwrap_or_default(),
+                hit: message.map(|message| Hit {
+                    code: "EX-IMPORT",
+                    offset,
+                    message,
+                }),
+            }
+        })
+        .collect()
 }
 
 const SVG_SHAPES: [&str; 8] = [

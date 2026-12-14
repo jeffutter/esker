@@ -112,21 +112,63 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
             if let Some(file) = rel.strip_prefix("__style/").filter(|_| safe) {
                 return style_file_response(&dir, file).await;
             }
+            // `lib/` is the project's shared code, so `import "../lib/x.ts"` from a scene works.
+            // A scene's own `lib/` directory, if it has one, wins.
+            if let Some(file) = rel.strip_prefix("lib/").filter(|_| safe)
+                && !dir.join("lib").exists()
+                && let Some(project) = project_of(&dir)
+            {
+                return lib_response(&project, file, req).await;
+            }
             if rel.ends_with(".ts") && safe {
-                let file = dir.join(rel);
-                return match tokio::fs::read_to_string(&file).await {
-                    Err(_) => StatusCode::NOT_FOUND.into_response(),
-                    Ok(src) => match crate::strip::strip_types(&src, rel) {
-                        Ok(js) => ([JS], js).into_response(),
-                        Err(e) => {
-                            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
-                        }
-                    },
-                };
+                return ts_response(&dir, rel).await;
             }
             files.oneshot(req).await.into_response()
         }
     })
+}
+
+/// A `.ts` file under `base` with its types stripped. `rel` has no `..` or empty segments.
+async fn ts_response(base: &Path, rel: &str) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+
+    match tokio::fs::read_to_string(base.join(rel)).await {
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+        Ok(src) => match crate::strip::strip_types(&src, rel) {
+            Ok(js) => ([(header::CONTENT_TYPE, "text/javascript")], js).into_response(),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        },
+    }
+}
+
+/// `file` (relative to `<project>/lib/`) served the way scene files are: `.ts` stripped, the
+/// rest unchanged. 404 for a path that climbs out of `lib/`.
+pub(crate) async fn lib_response(
+    project: &Path,
+    file: &str,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use tower::ServiceExt;
+
+    if file.split('/').any(|c| c == ".." || c.is_empty()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let lib = project.join("lib");
+    if file.ends_with(".ts") {
+        return ts_response(&lib, file).await;
+    }
+    let (mut parts, body) = req.into_parts();
+    let Ok(uri) = format!("/{file}").parse() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    parts.uri = uri;
+    tower_http::services::ServeDir::new(lib)
+        .oneshot(axum::extract::Request::from_parts(parts, body))
+        .await
+        .into_response()
 }
 
 /// The project directory for a scene directory laid out as `<project>/scenes/<id>`, or `None`
@@ -300,6 +342,10 @@ pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
     );
     tree(&mut h, "scene/", scene_dir, Path::new(""), 0)?;
     if let Some(project) = project_of(scene_dir) {
+        let lib = project.join("lib");
+        if lib.is_dir() {
+            tree(&mut h, "lib/", &lib, Path::new(""), 0)?;
+        }
         let id = scene_dir
             .file_name()
             .and_then(|n| n.to_str())

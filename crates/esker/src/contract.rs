@@ -229,6 +229,12 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
     seek(t, scene) {},
   };
 
+- Shared code lives in the project's lib/ directory (<project>/lib/*.ts) and a scene imports it
+  as `import { x } from "../lib/x.ts"` (full file name, with the .ts extension). The preview and
+  every render serve lib/ at that URL, and editing a lib/ file invalidates cached frames of every
+  scene. `lib` is therefore not a valid scene id. A relative import that leaves scenes/<id>/ any
+  other way, or names a file that does not exist, fails at runtime; `esker check` reports it as
+  EX-IMPORT, naming the import and the fix. A load failure names the import that failed.
 - Time inside a scene starts at 0 when the scene starts and is in milliseconds.
 - Each scene mounts in its own open shadow root, so styles cannot leak between scenes.
 - scene.animate(el, keyframes, { at, duration, easing }) makes a paused Web Animation.

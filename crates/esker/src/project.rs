@@ -346,6 +346,13 @@ fn read_video_toml(dir: &Path) -> Result<(RawVideo, String, PathBuf), ProjectErr
         {
             return Err(err(&toml_path, line, format!("invalid scene id \"{id}\"")));
         }
+        if id == "lib" {
+            return Err(err(
+                &toml_path,
+                line,
+                "scene id \"lib\" is reserved for the project's shared lib/ directory",
+            ));
+        }
         if seen.contains(&id) {
             return Err(err(
                 &toml_path,

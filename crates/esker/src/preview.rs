@@ -329,6 +329,11 @@ async fn scene_file(
     UrlPath((id, rest)): UrlPath<(String, String)>,
     req: Request,
 ) -> Response {
+    // `/scene/lib/...` is the project's shared `lib/`: a scene page at `/scene/<id>/` resolves
+    // `../lib/x.ts` to it. Scene ids cannot be `lib` (see `project::load`), so nothing is shadowed.
+    if id == "lib" {
+        return crate::stage::lib_response(&state.dir, &rest, req).await;
+    }
     let scene_dir = state.dir.join("scenes").join(&id);
     if id.contains(['/', '\\']) || id == ".." || id == "." || !scene_dir.is_dir() {
         return StatusCode::NOT_FOUND.into_response();
@@ -344,19 +349,29 @@ async fn scene_file(
         .into_response()
 }
 
-/// Starts a watcher on the scenes, the takes, the shapes and `video.toml`; each burst of changes sends one
+/// Starts a watcher on the scenes, the takes, the shapes, `lib/` and `video.toml`; each burst of changes sends one
 /// message on `reload`. The returned watcher must be kept alive.
 fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher, PreviewError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let scenes = dir.join("scenes");
     let takes = dir.join("takes");
     let shapes = dir.join("shapes");
+    let lib = dir.join("lib");
     let video = dir.join("video.toml");
     let relevant = {
-        let (scenes, takes, shapes, video) =
-            (scenes.clone(), takes.clone(), shapes.clone(), video.clone());
+        let (scenes, takes, shapes, lib, video) = (
+            scenes.clone(),
+            takes.clone(),
+            shapes.clone(),
+            lib.clone(),
+            video.clone(),
+        );
         move |p: &Path| {
-            p.starts_with(&scenes) || p.starts_with(&takes) || p.starts_with(&shapes) || p == video
+            p.starts_with(&scenes)
+                || p.starts_with(&takes)
+                || p.starts_with(&shapes)
+                || p.starts_with(&lib)
+                || p == video
         }
     };
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -378,6 +393,7 @@ fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher
         (scenes, RecursiveMode::Recursive),
         (takes, RecursiveMode::Recursive),
         (shapes, RecursiveMode::Recursive),
+        (lib, RecursiveMode::Recursive),
     ] {
         if !path.exists() {
             continue;

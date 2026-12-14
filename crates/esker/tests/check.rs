@@ -86,6 +86,7 @@ const CASES: &[(&str, &str, u64)] = &[
     ("check-ex-svg-color", "EX-SVG-COLOR", 3),
     ("check-ex-shape", "EX-SHAPE", 3),
     ("check-ex-connect", "EX-CONNECT", 3),
+    ("check-ex-import", "EX-IMPORT", 3),
     ("check-parse-error", "EX-PARSE", 1),
     ("check-no-scene", "EX-NO-SCENE", 1),
 ];
@@ -124,6 +125,57 @@ fn every_code_in_the_rules_table_has_a_fixture() {
     for c in codes {
         assert!(covered.contains(&c), "no fixture for {c}");
     }
+}
+
+#[test]
+fn import_finding_names_the_specifier_and_the_fix() {
+    let out = check(&fixture("check-ex-import"), true);
+    let f = findings(&out);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let msg = f[0]["message"].as_str().unwrap();
+    assert!(msg.contains("\"../other/helper.ts\""), "{msg}");
+    assert!(f[0]["use_instead"].as_str().unwrap().contains("../lib/"));
+}
+
+#[test]
+fn importing_from_the_project_lib_is_clean_and_type_imports_are_ignored() {
+    let out = check(&fixture("check-import-lib"), true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(findings(&out).is_empty());
+}
+
+#[test]
+fn a_missing_lib_file_and_an_escaping_import_inside_lib_are_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&fixture("check-import-lib"), tmp.path());
+    std::fs::write(
+        tmp.path().join("lib/ui.ts"),
+        "import { y } from \"../scenes/x/other.ts\";\nexport const ui = y;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("scenes/x/scene.ts"),
+        "import { ui } from \"../lib/ui.ts\";\nimport \"../lib/nope.ts\";\nexport default { mount() { return ui; } };\n",
+    )
+    .unwrap();
+    let out = check(tmp.path(), true);
+    let f = findings(&out);
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(
+        f[0]["file"].as_str().unwrap().ends_with("scene.ts"),
+        "{f:?}"
+    );
+    assert!(f[0]["message"].as_str().unwrap().contains("../lib/nope.ts"));
+    assert!(
+        f[1]["file"].as_str().unwrap().ends_with("lib/ui.ts"),
+        "{f:?}"
+    );
+    assert!(
+        f[1]["message"]
+            .as_str()
+            .unwrap()
+            .contains("../scenes/x/other.ts")
+    );
 }
 
 #[test]

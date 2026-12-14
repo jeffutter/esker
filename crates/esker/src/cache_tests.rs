@@ -88,6 +88,13 @@ fn fingerprint_covers_everything_the_server_serves() {
             Box::new(|p| std::fs::write(p.join("scenes/main/a.bin"), [1, 2, 3]).unwrap()),
         ),
         (
+            "a shared lib file",
+            Box::new(|p| {
+                std::fs::create_dir_all(p.join("lib")).unwrap();
+                std::fs::write(p.join("lib/ui.ts"), "export const x = 1;").unwrap();
+            }),
+        ),
+        (
             "a style token",
             Box::new(|p| {
                 let f = p.join("styles/fx/tokens.css");

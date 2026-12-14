@@ -285,3 +285,53 @@ async fn an_unknown_cue_in_scene_code_names_the_known_ones() {
         .to_string();
     assert!(err.contains("unknown cue \"nope\" (known: go)"), "{err}");
 }
+
+/// A project whose scene imports `../lib/<file>`; lib/ui.ts exists, lib/nope.ts does not.
+fn lib_project(root: &Path, import: &str) {
+    let page = std::fs::read_to_string(fixture("rt-waapi").join("index.html")).unwrap();
+    std::fs::write(
+        root.join("video.toml"),
+        "schema = 1\ntitle = \"Lib\"\nsize = [900, 300]\nfps = 10\n\n[[scene]]\nid = \"a\"\n",
+    )
+    .unwrap();
+    let scene = root.join("scenes/a");
+    std::fs::create_dir_all(&scene).unwrap();
+    std::fs::create_dir_all(root.join("lib")).unwrap();
+    std::fs::write(
+        root.join("lib/ui.ts"),
+        "export const label: string = \"hi\";\n",
+    )
+    .unwrap();
+    std::fs::write(scene.join("index.html"), page).unwrap();
+    std::fs::write(
+        scene.join("scene.ts"),
+        format!(
+            "import {{ label }} from \"{import}\";\nexport default {{ mount(root: ShadowRoot) {{ root.innerHTML = `<p>${{label}}</p>`; }} }};\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_scene_can_import_shared_code_from_the_project_lib() {
+    let Some(path) = browser() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    lib_project(tmp.path(), "../lib/ui.ts");
+    let stage = Stage::launch(&path, &tmp.path().join("scenes/a"), SIZE)
+        .await
+        .unwrap();
+    stage.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_scene_import_names_the_specifier() {
+    let Some(path) = browser() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    lib_project(tmp.path(), "../lib/nope.ts");
+    let err = Stage::launch(&path, &tmp.path().join("scenes/a"), SIZE)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("../lib/nope.ts"), "{err}");
+}
