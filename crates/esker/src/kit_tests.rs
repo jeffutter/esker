@@ -122,7 +122,7 @@ async fn shape_inserts_real_svg_that_draw_and_build_act_on() {
             "(() => { const r = document.getElementById('scene-root').shadowRoot; \
              const a = r.getElementById('a'); const t = r.querySelector('#b text'); \
              return [a.namespaceURI, a.querySelectorAll('rect').length, a.querySelectorAll('text').length, \
-             r.querySelectorAll('use').length, t.namespaceURI, t.textContent, a.getAttribute('transform'), \
+             r.querySelectorAll('use').length, t.namespaceURI, t.textContent, a.parentElement.getAttribute('transform'), \
              r.querySelectorAll('#c path').length].join('|') })()",
         )
         .await
@@ -148,6 +148,37 @@ async fn shape_inserts_real_svg_that_draw_and_build_act_on() {
 }
 
 #[tokio::test]
+async fn rise_and_pop_leave_a_placed_shape_where_x_and_y_put_it() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("shape-effects"), SIZE)
+        .await
+        .unwrap();
+    // Offsets of each group's rect from the <svg> origin, in the 1:1 viewBox.
+    let at = |ms: f64| {
+        let stage = &stage;
+        async move {
+            stage.seek(ms).await.unwrap();
+            stage
+                .eval_string(
+                    "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+                     const o = r.querySelector('svg').getBoundingClientRect(); \
+                     return ['a', 'b'].map((id) => { const b = r.querySelector('#' + id + ' rect').getBoundingClientRect(); \
+                     return Math.round(b.x - o.x) + ',' + Math.round(b.y - o.y); }).join('|') })()",
+                )
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(at(2000.0).await, "20,40|220,40");
+    // Half way through, rise is still below its resting place and nowhere near the origin.
+    let mid = at(550.0).await;
+    let (x, y) = mid.split('|').next().unwrap().split_once(',').unwrap();
+    assert_eq!(x, "20", "{mid}");
+    assert!((41..64).contains(&y.parse::<i32>().unwrap()), "{mid}");
+    stage.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn shape_presets_resolve_style_tokens_under_paper() {
     let Some(path) = browser() else { return };
     let scene = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -164,14 +195,15 @@ async fn shape_presets_resolve_style_tokens_under_paper() {
              getComputedStyle(r.querySelector('#cog polygon')).fill, \
              getComputedStyle(r.querySelector('#lock polygon, #lock rect')).fill, \
              getComputedStyle(r.querySelector('#card rect')).fill, \
-             getComputedStyle(r.querySelector('#cable path')).strokeWidth].join('|') })()",
+             getComputedStyle(r.querySelector('#cable path')).strokeWidth, \
+             r.querySelectorAll('#cells rect')[7].getBBox().x].join('|') })()",
         )
         .await
         .unwrap();
     // --fill-yellow is #fbe9a6 and --stroke is 4px in the paper style.
     assert_eq!(
         s,
-        "rgb(251, 233, 166)|4px|4px|rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px"
+        "rgb(251, 233, 166)|4px|4px|rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px|280"
     );
     stage.close().await.unwrap();
 }

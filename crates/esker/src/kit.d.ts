@@ -51,7 +51,7 @@ export interface ShapeParams {
 /**
  * Inserts a built-in shape as real SVG elements in a new <g> and returns it, ready for
  * draw/build/pop. Presets: "labelled-box" (w, h, fill, label), "arrow" (len, angle),
- * "node" (r, fill, label), "cells" (w, h, c1..c8 fills; 8 boxes 48 apart), "cog" (scale, fill),
+ * "node" (r, fill, label), "cells" (w, h, c1..c8 fills; 8 adjoining w by h boxes), "cog" (scale, fill),
  * "lock-key" (fill), "card" (w, h, fill, label) and "cable" (half, step: a line with one step).
  * All use style tokens only (var(--fill-*), var(--color-fg), var(--stroke)). Call it from mount.
  * A project can add its own shapes, or replace a preset of the same name, as

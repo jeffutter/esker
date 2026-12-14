@@ -172,7 +172,8 @@ function xmlEscape(v: string): string {
 
 /**
  * Inserts a named shape definition as real SVG elements in a new <g> and returns the group.
- * `x` and `y` translate the group; `into` picks the SVG element to insert in (default: the first
+ * `x` and `y` place it through a wrapper <g>, so rise/pop/swing, which animate the returned
+ * group's `transform`, do not move it back to the origin; `into` picks the SVG element to insert in (default: the first
  * <svg> in the scene). Other params fill the definition's {{slots}}. Call it from mount.
  */
 export function shape(
@@ -196,8 +197,14 @@ export function shape(
 	if (!target) throw new Error(`shape "${name}": no <svg> in the scene to insert into; pass \`into\``);
 	const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
 	g.innerHTML = markup;
-	if (x !== undefined || y !== undefined) g.setAttribute("transform", `translate(${Number(x ?? 0)} ${Number(y ?? 0)})`);
-	target.appendChild(g);
+	if (x === undefined && y === undefined) {
+		target.appendChild(g);
+	} else {
+		const place = document.createElementNS("http://www.w3.org/2000/svg", "g");
+		place.setAttribute("transform", `translate(${Number(x ?? 0)} ${Number(y ?? 0)})`);
+		place.appendChild(g);
+		target.appendChild(place);
+	}
 	return g;
 }
 
