@@ -65,6 +65,14 @@ mod runtime_tests;
 mod shapes;
 #[cfg(test)]
 mod skill_tests;
+mod speech;
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "tests gate on ESKER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code"
+)]
+mod speech_tests;
 mod stage;
 mod still;
 mod strip;
@@ -371,6 +379,9 @@ enum MainError {
     Comments(#[from] comments::CommentsError),
     #[error(transparent)]
     Layout(#[from] layout::LayoutError),
+    /// A take `check` cannot decode or measure.
+    #[error(transparent)]
+    Audio(#[from] mix::MixError),
     #[error(transparent)]
     Preview(#[from] preview::PreviewError),
     #[error(transparent)]
@@ -414,6 +425,7 @@ impl Categorize for MainError {
             Self::Still(e) => e.category(),
             Self::Comments(e) => e.category(),
             Self::Layout(e) => e.category(),
+            Self::Audio(e) => e.category(),
             Self::Preview(e) => e.category(),
             Self::Cli(e) => e.category(),
             Self::Paths(e) => e.category(),
@@ -499,16 +511,62 @@ fn check_command(cli: &Cli, dir: PathBuf) -> Result<Output<check::CheckOutput>, 
     if let Some(why) = &typecheck.skipped {
         warnings.push(Warning(format!("type check skipped ({why})")));
     }
+    let takes = take_levels(cli, &dir, &video, &mut text, &mut warnings)?;
     let found = !findings.is_empty();
     Ok(Output::done(
         check::CheckOutput {
             findings,
             typecheck,
+            takes,
         },
         text,
     )
     .status(found)
     .warnings(warnings))
+}
+
+/// The loudness report of `check`: a line per take, and a warning for each scene that starts
+/// noticeably louder or quieter than the one before ended. None of it is a finding.
+fn take_levels(
+    cli: &Cli,
+    dir: &Path,
+    video: &project::Video,
+    text: &mut String,
+    warnings: &mut Vec<Warning>,
+) -> Result<Vec<speech::TakeReport>, MainError> {
+    if !video
+        .scenes
+        .iter()
+        .any(|s| project::take_audio_path(dir, &s.id).is_file())
+    {
+        return Ok(Vec::new());
+    }
+    let Some(ffmpeg) = doctor::find_on_path("ffmpeg", cli.env()) else {
+        warnings.push(Warning(
+            "take loudness check skipped (no ffmpeg on PATH)".into(),
+        ));
+        return Ok(Vec::new());
+    };
+    let takes = speech::report(&ffmpeg, dir, video)?;
+    let db = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:+.1} dB"));
+    for t in &takes {
+        text.push_str(&format!(
+            "take {}: {:.1} LUFS, drift {} ({} in the mix), jump at start {}\n",
+            t.scene,
+            t.integrated_lufs,
+            db(t.source_drift_db),
+            db(t.drift_db),
+            db(t.jump_db)
+        ));
+        if let Some(jump) = t.jump_db.filter(|j| j.abs() > speech::JUMP_WARN_DB) {
+            warnings.push(Warning(format!(
+                "scene {}: speech level jumps {jump:+.1} dB at its start (more than {} dB)",
+                t.scene,
+                speech::JUMP_WARN_DB
+            )));
+        }
+    }
+    Ok(takes)
 }
 
 fn voice_command(
@@ -659,9 +717,13 @@ fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOu
     );
     if let Some(a) = &s.audio {
         text.push_str(&format!(
-            "audio: {:.1} LUFS integrated, {:.1} dBTP true peak ({})\n",
-            a.integrated_lufs, a.true_peak_dbtp, a.mode
+            "audio: {:.1} LUFS integrated, {:.1} dBTP true peak (linear gain {:+.1} dB",
+            a.integrated_lufs, a.true_peak_dbtp, a.gain_db
         ));
+        if a.peak_limited_db > 0.0 {
+            text.push_str(&format!(", peaks limited by {:.1} dB", a.peak_limited_db));
+        }
+        text.push_str(")\n");
     }
     if let Some(c) = &s.cache {
         text.push_str(&format!(

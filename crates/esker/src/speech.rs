@@ -1,0 +1,201 @@
+//! Speech loudness of narration takes.
+//!
+//! `level` writes a copy of one take that plays at the common speech loudness, and measures it.
+//! `report` does that for every take of a project and says where the level jumps between
+//! scenes. The take files are only read, and a copy has as many samples as its take decodes to
+//! at 48 kHz, so word times hold.
+//!
+//! ffmpeg does the levelling (`dynaudnorm`) and the loudness measurement (`ebur128`). Drift and
+//! jumps are about what a listener hears change, so they compare the RMS level of the first and
+//! last seconds of speech, which is computed here.
+
+use crate::mix::{
+    BITEXACT, MixError, SAMPLE_RATE, SILENCE_LUFS, input_format, loudness_summary, run,
+};
+use crate::project::{Video, take_audio_path};
+use std::path::Path;
+
+/// Integrated loudness every take is brought to (LUFS). Music and effect gains are relative to
+/// this.
+const TAKE_LUFS: f64 = -20.0;
+/// A scene-start jump above this (dB, either way) is worth a warning.
+pub const JUMP_WARN_DB: f64 = 3.0;
+/// Evens out drift over a window of about 2 s (9 frames of 200 ms).
+const LEVELLER: &str = "dynaudnorm=f=200:g=9:p=0.9:m=20:b=1";
+
+/// Interleaved stereo samples in one 50 ms level frame.
+const FRAME_SAMPLES: usize = SAMPLE_RATE as usize / 20 * 2;
+/// Level frames quieter than this (dBFS) are pauses, not speech.
+const SPEECH_FLOOR_DB: f64 = -45.0;
+/// Speech frames at each end of a take that drift and jumps compare: 4 s.
+const END_FRAMES: usize = 80;
+
+/// What `level` measured on one take.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TakeLevel {
+    /// Integrated loudness of the take as it is on disk.
+    pub source_lufs: f64,
+    /// Last speech level minus first, on disk. `None` when there is too little speech.
+    pub source_drift_db: Option<f64>,
+    /// The same on the levelled copy.
+    pub drift_db: Option<f64>,
+    /// Speech level (dBFS) of the first seconds of the levelled copy.
+    pub first_db: Option<f64>,
+    /// Speech level (dBFS) of the last seconds of the levelled copy.
+    pub last_db: Option<f64>,
+}
+
+/// One take's line in the `check` report.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
+pub struct TakeReport {
+    pub scene: String,
+    /// Integrated loudness of the take file; -70 when it is silent or too short to measure.
+    pub integrated_lufs: f64,
+    /// How much louder (positive) or quieter the take file ends than it starts.
+    pub source_drift_db: Option<f64>,
+    /// The same as it plays in the mix.
+    pub drift_db: Option<f64>,
+    /// Level change in the mix from the end of the previous scene's speech to the start of this
+    /// one's. Null for the first scene and next to a scene with no take.
+    pub jump_db: Option<f64>,
+}
+
+/// Write `out` as `take` at the common speech loudness (48 kHz stereo float WAV, so a peak over
+/// full scale survives until the mix limits it), evening out its drift first when `leveller`.
+/// A take too quiet or short to measure keeps its level. Scratch files go beside `out`.
+pub fn level(
+    ffmpeg: &Path,
+    take: &Path,
+    leveller: bool,
+    out: &Path,
+) -> Result<TakeLevel, MixError> {
+    let raw = out.with_extension("f32");
+    let source = decode(ffmpeg, take, &input_format(), &raw)?;
+    let shaped = if leveller {
+        // dynaudnorm caps the gain it will add, so a very quiet take would keep much of its
+        // drift. Bring it to the common loudness first.
+        let filters = format!(
+            "{},volume={}dB,{LEVELLER}",
+            input_format(),
+            gain_to_common(source.lufs)
+        );
+        decode(ffmpeg, take, &filters, &raw)?
+    } else {
+        source.clone()
+    };
+    let gain_db = gain_to_common(shaped.lufs);
+
+    let mut args: Vec<String> = ["-f", "f32le", "-ar"].map(String::from).to_vec();
+    args.extend([SAMPLE_RATE.to_string(), "-ac".into(), "2".into()]);
+    // `raw` holds the last decode, which is the one `shaped` measured.
+    args.extend(["-i".into(), raw.display().to_string()]);
+    args.extend(["-af".into(), format!("volume={gain_db}dB")]);
+    args.extend(BITEXACT.map(String::from));
+    args.extend(["-c:a".into(), "pcm_f32le".into(), out.display().to_string()]);
+    run(ffmpeg, &args)?;
+    let _ = std::fs::remove_file(&raw);
+
+    let ends = end_levels(&shaped.frames_db, gain_db);
+    Ok(TakeLevel {
+        source_lufs: source.lufs,
+        source_drift_db: end_levels(&source.frames_db, 0.0).map(|(first, last)| last - first),
+        drift_db: ends.map(|(first, last)| last - first),
+        first_db: ends.map(|e| e.0),
+        last_db: ends.map(|e| e.1),
+    })
+}
+
+/// The gain that brings audio measuring `lufs` to `TAKE_LUFS`; 0 when there is nothing to
+/// measure.
+fn gain_to_common(lufs: f64) -> f64 {
+    if lufs > SILENCE_LUFS {
+        TAKE_LUFS - lufs
+    } else {
+        0.0
+    }
+}
+
+/// Level every take of `video` under project directory `dir`, with the project's leveller
+/// setting, and report each one. Nothing is written to the project.
+pub fn report(ffmpeg: &Path, dir: &Path, video: &Video) -> Result<Vec<TakeReport>, MixError> {
+    let tmp = tempfile::tempdir()
+        .map_err(|e| MixError::Environment(format!("cannot create a temp dir: {e}")))?;
+    let out = tmp.path().join("take.wav");
+    let mut reports = Vec::new();
+    let mut previous_end = None;
+    for scene in &video.scenes {
+        let take = take_audio_path(dir, &scene.id);
+        if !take.is_file() {
+            previous_end = None;
+            continue;
+        }
+        let l = level(ffmpeg, &take, video.speech_leveller, &out)?;
+        reports.push(TakeReport {
+            scene: scene.id.clone(),
+            integrated_lufs: l.source_lufs,
+            source_drift_db: l.source_drift_db,
+            drift_db: l.drift_db,
+            jump_db: l
+                .first_db
+                .zip(previous_end)
+                .map(|(first, last)| first - last),
+        });
+        previous_end = l.last_db;
+    }
+    Ok(reports)
+}
+
+#[derive(Clone)]
+struct Decoded {
+    lufs: f64,
+    /// RMS of each 50 ms frame, dBFS.
+    frames_db: Vec<f64>,
+}
+
+/// Run `take` through `filters` into the raw stereo f32 file `raw` and measure the result.
+fn decode(ffmpeg: &Path, take: &Path, filters: &str, raw: &Path) -> Result<Decoded, MixError> {
+    let log = run(
+        ffmpeg,
+        &[
+            "-i".into(),
+            take.display().to_string(),
+            "-af".into(),
+            format!("{filters},ebur128=peak=true"),
+            "-f".into(),
+            "f32le".into(),
+            raw.display().to_string(),
+        ],
+    )?;
+    let (lufs, _) = loudness_summary(&log)?;
+    let bytes = std::fs::read(raw)
+        .map_err(|e| MixError::Environment(format!("cannot read {}: {e}", raw.display())))?;
+    let frames_db = bytes
+        .as_chunks::<4>()
+        .0
+        .chunks(FRAME_SAMPLES)
+        .map(|frame| {
+            let power: f64 = frame
+                .iter()
+                .map(|b| f64::from(f32::from_le_bytes(*b)).powi(2))
+                .sum();
+            10.0 * (power / frame.len() as f64).log10()
+        })
+        .collect();
+    Ok(Decoded { lufs, frames_db })
+}
+
+/// Mean level of the first and of the last 4 s of speech once `gain_db` is applied (the two
+/// halves when there is less than 8 s). `None` with fewer than 2 speech frames.
+fn end_levels(frames_db: &[f64], gain_db: f64) -> Option<(f64, f64)> {
+    let speech: Vec<f64> = frames_db
+        .iter()
+        .map(|db| db + gain_db)
+        .filter(|db| *db > SPEECH_FLOOR_DB)
+        .collect();
+    let n = END_FRAMES.min(speech.len() / 2);
+    if n == 0 {
+        return None;
+    }
+    let mean = |part: &[f64]| part.iter().sum::<f64>() / part.len() as f64;
+    Some((mean(&speech[..n]), mean(&speech[speech.len() - n..])))
+}

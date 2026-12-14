@@ -11,7 +11,7 @@ It is for people and for AI coding agents. Every command prints text on a termin
 - Styles and an effect kit: a style is a directory of CSS tokens plus a `STYLE.md`, and the kit and shape presets cover the common animations.
 - `check`, `layout` and `verify` catch problems before a render: banned scene code, overlapping, clipped or off-canvas boxes, and frames that differ between two rendering paths.
 - `still` writes one frame as a PNG. `preview` plays the scenes in your browser and lets you pin review comments to a scene and time.
-- `render` caches finished frames and renders in parallel workers. It also mixes music with ducking under the narration and normalises loudness.
+- `render` caches finished frames and renders in parallel workers. It also brings each narration take to one speech loudness, evens out drift inside a take (`speech_leveller = false` turns that off for recorded takes), mixes music with ducking under the narration and normalises loudness with one linear gain. `check` reports take loudness and jumps between scenes. Music and effect `gain_db` are relative to narration at -20 LUFS, so the balance of a project made with an earlier version can shift.
 - Frames are identical on one machine and browser build. They are not promised to match across machines.
 
 ## Install

@@ -36,6 +36,7 @@ fn video(scenes: Vec<Scene>) -> Video {
         voice: None,
         style: None,
         loudness_lufs: None,
+        speech_leveller: true,
         scenes,
         music: vec![],
         effects: vec![],

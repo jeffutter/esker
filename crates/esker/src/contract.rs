@@ -344,8 +344,15 @@ and work out the timing themselves; you do not write a timing file.
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
   cue times of `[[effect]]` entries move with it; you never add the overlap yourself.
-- `music` and `effect` entries in video.toml are mixed in; the sound is normalised to
-  `loudness_lufs` (default -16).
+- Each take is brought to one speech loudness (-20 LUFS) inside the mix, so scenes do not jump
+  in level; the take files are not changed, so word times and cues hold. A speech leveller also
+  evens out loudness drift inside a take. It is meant for generated speech: set
+  `speech_leveller = false` in video.toml for recorded takes.
+- `music` and `effect` entries in video.toml are mixed in; their `gain_db` is relative to that
+  narration level. The whole mix then gets one linear gain to reach `loudness_lufs` (default
+  -16), and a limiter holds the peaks; render says what it applied.
+- `check` reports each take's loudness and its drift from first to last words, and warns when a
+  scene starts more than 3 dB louder or quieter than the previous one ended.
 - The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
 - A transition needs the scene to be at least as long as the overlap into it plus the overlap out
   of it; render says so and names `tail_ms` when it is not.
@@ -380,6 +387,7 @@ never needs it.
 
   [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)
   target_lufs = -16           # the default
+  speech_leveller = true      # the default; false for recorded takes
   [[audio.narration]]
   file = "takes/intro.wav"
   at_ms = 0

@@ -41,6 +41,7 @@ fn video(effects: Vec<crate::project::Effect>) -> Video {
         voice: None,
         style: None,
         loudness_lufs: None,
+        speech_leveller: true,
         scenes: vec![scene("a"), scene("b")],
         music: vec![crate::project::Music {
             file: "audio/bed.wav".into(),
@@ -137,6 +138,7 @@ fn small_plan() -> AudioPlan {
             at_ms: 6500,
         }],
         target_lufs: -16.0,
+        level_speech: true,
     }
 }
 
@@ -219,6 +221,7 @@ fn plan(dir: &Path, music_gain_db: f64) -> AudioPlan {
             at_ms: 7500,
         }],
         target_lufs: -16.0,
+        level_speech: true,
     }
 }
 
@@ -267,7 +270,7 @@ fn loudness_lands_on_target_whatever_the_input_level() {
         assert!(
             (i + 16.0).abs() <= 0.5,
             "music at {gain} dB: integrated {i} LUFS, target -16 ({}, peak {tp})",
-            report.mode
+            report.gain_db
         );
         assert!(tp <= TRUE_PEAK_DBTP + 0.2, "true peak {tp} dBTP");
     }
@@ -308,7 +311,8 @@ fn ducking_and_cues_line_up() {
     let bed = decode(&ff, &out, "bandpass=f=220:width_type=h:w=20");
     let outside = rms_db(&bed, 0.6, 0.8);
     let inside = rms_db(&bed, 2.0, 2.2);
-    let releasing = rms_db(&bed, 3.0, 3.2);
+    // The compressor's envelope has to fall under the threshold before the bed starts back.
+    let releasing = rms_db(&bed, 3.2, 3.4);
     let recovered = rms_db(&bed, 4.6, 4.8);
     assert!(
         outside - inside >= 6.0,

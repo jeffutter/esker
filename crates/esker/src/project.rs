@@ -93,6 +93,7 @@ pub struct Video {
     pub browser: Option<String>,
     pub voice: Option<String>,
     pub loudness_lufs: Option<f64>,
+    pub speech_leveller: bool,
     /// The style named by `style` in video.toml, validated at load.
     #[allow(
         dead_code,
@@ -258,6 +259,9 @@ pub(crate) struct RawVideo {
     voice: Option<String>,
     /// Integrated loudness target in LUFS; the mix defaults to -16.
     loudness_lufs: Option<f64>,
+    /// Even out loudness drift inside each narration take (default true). Turn it off for
+    /// recorded takes. Every take is brought to one speech loudness either way.
+    speech_leveller: Option<bool>,
     /// Name of a style: a directory `styles/<name>/` in the project or a built-in one.
     #[schemars(with = "Option<String>")]
     style: Option<Spanned<String>>,
@@ -511,6 +515,7 @@ impl Video {
             fps: raw.fps,
             browser: raw.browser,
             loudness_lufs: raw.loudness_lufs,
+            speech_leveller: raw.speech_leveller.unwrap_or(true),
             voice: raw.voice,
             style,
             scenes,

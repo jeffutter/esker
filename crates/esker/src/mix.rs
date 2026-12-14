@@ -1,21 +1,23 @@
 //! Audio mix: narration, music beds and effect sounds to one loudness-normalised WAV.
 //!
 //! Callers see `AudioPlan` (what plays when, in absolute milliseconds) and `mix`. The
-//! filtergraph, the two-pass loudness measurement and the final check all stay inside
-//! ffmpeg and this module. The output is always 48 kHz stereo 16-bit PCM written with
+//! filtergraph, the per-take levelling (`speech`), the loudness measurement and the final
+//! check all stay behind `mix`. The output is always 48 kHz stereo 16-bit PCM written with
 //! bit-exact flags, so the same plan and inputs give the same bytes.
 //!
 //! Behaviour the plan promises:
-//! - Narration clips are delayed to their start and summed.
+//! - Each narration clip is brought to one speech loudness on a temporary copy (with
+//!   `level_speech`, its in-take drift is evened out first), then delayed to its start and
+//!   summed. Sample counts do not change, and the take files are only read.
 //! - Each music bed loops to the length of the video, gets its gain and a fade at both
 //!   ends, and is ducked while narration plays (sidechain compression keyed by the
 //!   narration bus).
 //! - Effects are delayed to their cue time.
-//! - The sum is normalised to `target_lufs` integrated loudness with a true-peak ceiling of
-//!   `TRUE_PEAK_DBTP`.
+//! - The sum is normalised to `target_lufs` integrated loudness by one gain for the whole
+//!   mix, and a peak limiter holds the true-peak ceiling of `TRUE_PEAK_DBTP`.
 
 use crate::project::{Ms, Video, take_audio_path};
-use serde::Deserialize;
+use crate::speech;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,8 +25,27 @@ use std::process::Command;
 pub const DEFAULT_TARGET_LUFS: f64 = -16.0;
 /// True-peak ceiling (dBTP) the normalised mix stays under.
 pub const TRUE_PEAK_DBTP: f64 = -1.5;
+/// The integrated loudness ebur128 reports when it has nothing to measure: silence, or less
+/// than 400 ms of audio.
+pub(crate) const SILENCE_LUFS: f64 = -70.0;
 
-const SAMPLE_RATE: u32 = 48_000;
+pub(crate) const SAMPLE_RATE: u32 = 48_000;
+
+/// Output options that keep a written file the same bytes on every run.
+pub(crate) const BITEXACT: [&str; 6] = [
+    "-map_metadata",
+    "-1",
+    "-fflags",
+    "+bitexact",
+    "-flags:a",
+    "+bitexact",
+];
+
+/// The filters every input goes through first. `speech` measures takes behind the same chain,
+/// so a mono take reads as loud there as it plays in the mix.
+pub(crate) fn input_format() -> String {
+    format!("aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo")
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Narration {
@@ -51,6 +72,9 @@ pub struct AudioPlan {
     pub music: Vec<Bed>,
     pub effects: Vec<Cue>,
     pub target_lufs: f64,
+    /// Whether the speech leveller evens out each narration clip. The common-loudness gain
+    /// applies either way.
+    pub level_speech: bool,
 }
 
 /// What the mix measured on its own output.
@@ -58,9 +82,11 @@ pub struct AudioPlan {
 pub struct MixReport {
     pub integrated_lufs: f64,
     pub true_peak_dbtp: f64,
-    /// `linear` when loudnorm scaled the whole mix by one gain, `dynamic` when it had to
-    /// fall back to adaptive gain (the mix has a large loudness range).
-    pub mode: String,
+    /// The one gain applied to the whole mix to reach the target.
+    pub gain_db: f64,
+    /// How far the loudest peak would have passed the true-peak ceiling after `gain_db`; the
+    /// limiter took that much off. 0 when nothing was limited.
+    pub peak_limited_db: f64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -240,6 +266,7 @@ impl AudioPlan {
             music,
             effects,
             target_lufs: target_lufs.unwrap_or(DEFAULT_TARGET_LUFS),
+            level_speech: video.speech_leveller,
         })
     }
 }
@@ -263,7 +290,7 @@ fn secs(ms: Ms) -> String {
 /// normalisation. Inputs are numbered narration, then music, then effects, matching
 /// `input_args`. The final pad `[mix]` is exactly `total_ms` long.
 fn mix_graph(plan: &AudioPlan) -> String {
-    let fmt = format!("aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo");
+    let fmt = input_format();
     let total = secs(plan.total_ms);
     let mut parts: Vec<String> = Vec::new();
     let mut buses: Vec<&str> = Vec::new();
@@ -364,7 +391,7 @@ fn input_args(plan: &AudioPlan) -> Vec<String> {
     a
 }
 
-fn run(ffmpeg: &Path, args: &[String]) -> Result<String, MixError> {
+pub(crate) fn run(ffmpeg: &Path, args: &[String]) -> Result<String, MixError> {
     let out = Command::new(ffmpeg)
         .args(["-hide_banner", "-nostdin", "-nostats", "-y"])
         .args(args)
@@ -378,34 +405,10 @@ fn run(ffmpeg: &Path, args: &[String]) -> Result<String, MixError> {
     let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
     if log.contains("No such filter") {
         Err(MixError::Environment(format!(
-            "ffmpeg lacks a filter the mix needs (loudnorm, sidechaincompress, ebur128): {tail}"
+            "ffmpeg lacks a filter the mix needs (dynaudnorm, alimiter, sidechaincompress, ebur128): {tail}"
         )))
     } else {
         Err(MixError::Input(format!("ffmpeg mix failed: {tail}")))
-    }
-}
-
-#[derive(Deserialize)]
-struct LoudnormStats {
-    input_i: String,
-    input_tp: String,
-    input_lra: String,
-    input_thresh: String,
-    target_offset: String,
-    #[serde(default)]
-    normalization_type: String,
-}
-
-/// The JSON object loudnorm prints at the end of its stderr.
-fn loudnorm_json(log: &str) -> Result<LoudnormStats, MixError> {
-    let end = log.rfind('}');
-    let start = end.and_then(|e| log[..e].rfind('{'));
-    match (start, end) {
-        (Some(s), Some(e)) => serde_json::from_str(&log[s..=e])
-            .map_err(|e| MixError::Environment(format!("cannot read loudnorm output: {e}"))),
-        _ => Err(MixError::Environment(
-            "loudnorm printed no measurement".into(),
-        )),
     }
 }
 
@@ -423,6 +426,11 @@ pub fn measure(ffmpeg: &Path, wav: &Path) -> Result<(f64, f64), MixError> {
             "-".into(),
         ],
     )?;
+    loudness_summary(&log)
+}
+
+/// Integrated loudness (LUFS) and true peak (dBTP) from the summary `ebur128=peak=true` prints.
+pub(crate) fn loudness_summary(log: &str) -> Result<(f64, f64), MixError> {
     let summary = log
         .rfind("Summary:")
         .map(|i| &log[i..])
@@ -449,72 +457,58 @@ pub fn measure(ffmpeg: &Path, wav: &Path) -> Result<(f64, f64), MixError> {
 
 /// Write the mix of `plan` to `out_wav` and report what it measures.
 pub fn mix(plan: &AudioPlan, ffmpeg: &Path, out_wav: &Path) -> Result<MixReport, MixError> {
-    // Stage 1: mix down to float PCM. Stage 2 and 3 read that file, so loudness work sees one
-    // input with steady frame sizes and gives the same bytes on every run (a live
-    // multi-input graph into loudnorm did not).
-    let pre = out_wav.with_extension("premix.wav");
-    let mut args = input_args(plan);
+    // Level each take into a temp copy and mix those.
+    let takes = tempfile::tempdir()
+        .map_err(|e| MixError::Environment(format!("cannot create a temp dir: {e}")))?;
+    let mut levelled = plan.clone();
+    for (i, n) in levelled.narration.iter_mut().enumerate() {
+        let out = takes.path().join(format!("take{i}.wav"));
+        speech::level(ffmpeg, &n.path, plan.level_speech, &out)?;
+        n.path = out;
+    }
+
+    // Mix down to float PCM first. Loudness work then reads one input with steady frame sizes
+    // and gives the same bytes on every run.
+    let pre = takes.path().join("premix.wav");
+    let mut args = input_args(&levelled);
     args.extend([
         "-filter_complex".into(),
-        format!("{};[mix]aresample={SAMPLE_RATE}[out]", mix_graph(plan)),
+        format!("{};[mix]aresample={SAMPLE_RATE}[out]", mix_graph(&levelled)),
         "-map".into(),
         "[out]".into(),
-        "-map_metadata".into(),
-        "-1".into(),
-        "-fflags".into(),
-        "+bitexact".into(),
-        "-flags:a".into(),
-        "+bitexact".into(),
-        "-c:a".into(),
-        "pcm_f32le".into(),
-        pre.display().to_string(),
     ]);
+    args.extend(BITEXACT.map(String::from));
+    args.extend(["-c:a".into(), "pcm_f32le".into(), pre.display().to_string()]);
     run(ffmpeg, &args)?;
-    let result = normalise(plan, ffmpeg, &pre, out_wav);
-    let _ = std::fs::remove_file(&pre);
-    result
+    normalise(plan.target_lufs, ffmpeg, &pre, out_wav)
 }
 
+/// Scale the premix to `target` by one static gain, with a limiter for the peaks that gain
+/// pushes over the ceiling. loudnorm is not used: it silently switches to adaptive gain on
+/// steady or peaky input, which moves levels within the video.
 fn normalise(
-    plan: &AudioPlan,
+    target: f64,
     ffmpeg: &Path,
     pre: &Path,
     out_wav: &Path,
 ) -> Result<MixReport, MixError> {
-    let target = plan.target_lufs;
-    let norm_base = format!("loudnorm=I={target}:TP={TRUE_PEAK_DBTP}:LRA=20");
-    let measure_args = [
-        "-i".to_string(),
-        pre.display().to_string(),
-        "-af".into(),
-        format!("{norm_base}:print_format=json"),
-        "-f".into(),
-        "null".into(),
-        "-".into(),
-    ];
-    let stats = loudnorm_json(&run(ffmpeg, &measure_args)?)?;
-
-    // loudnorm upsamples to 192 kHz internally; bring it back before the limiter. Its linear
-    // mode can land a few tenths of a LU off the target (it estimates gain from its own
-    // measurement), so the result is re-measured with ebur128 and, if it is off, the pass
-    // runs once more aimed at the compensating target.
-    let render_pass = |aim: f64| -> Result<(LoudnormStats, f64, f64), MixError> {
-        let norm = format!(
-            "loudnorm=I={aim}:TP={TRUE_PEAK_DBTP}:LRA=20:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true:print_format=json",
-            stats.input_i, stats.input_tp, stats.input_lra, stats.input_thresh, stats.target_offset
+    let (premix_lufs, premix_peak) = measure(ffmpeg, pre)?;
+    // ebur128 reads -70 for silence: there is nothing to scale.
+    let audible = premix_lufs > SILENCE_LUFS;
+    let render_pass = |gain: f64| -> Result<(f64, f64), MixError> {
+        // Limiting at 192 kHz catches the peaks between samples. `latency=1` makes the limiter
+        // give back the delay of its lookahead.
+        let filters = format!(
+            "volume={gain}dB,aresample=192000,alimiter=limit=0.84:level=false:latency=1,aresample={SAMPLE_RATE}"
         );
-        let limit = format!("aresample={SAMPLE_RATE},alimiter=limit=0.84:level=false");
-        let args = [
+        let mut args = vec![
             "-i".to_string(),
             pre.display().to_string(),
             "-af".into(),
-            format!("{norm},{limit}"),
-            "-map_metadata".into(),
-            "-1".into(),
-            "-fflags".into(),
-            "+bitexact".into(),
-            "-flags:a".into(),
-            "+bitexact".into(),
+            filters,
+        ];
+        args.extend(BITEXACT.map(String::from));
+        args.extend([
             "-c:a".into(),
             "pcm_s16le".into(),
             "-ar".into(),
@@ -522,21 +516,23 @@ fn normalise(
             "-ac".into(),
             "2".into(),
             out_wav.display().to_string(),
-        ];
-        let applied = loudnorm_json(&run(ffmpeg, &args)?)?;
-        let (i, tp) = measure(ffmpeg, out_wav)?;
-        Ok((applied, i, tp))
+        ]);
+        run(ffmpeg, &args)?;
+        measure(ffmpeg, out_wav)
     };
-    let (mut applied, mut integrated_lufs, mut true_peak_dbtp) = render_pass(target)?;
+    let mut gain_db = if audible { target - premix_lufs } else { 0.0 };
+    let (mut integrated_lufs, mut true_peak_dbtp) = render_pass(gain_db)?;
+    // Limiting takes some loudness away, so aim once more if it took enough to matter.
     let err = target - integrated_lufs;
-    if err.abs() > 0.2 {
-        let aim = (target + err).clamp(-70.0, -5.0);
-        (applied, integrated_lufs, true_peak_dbtp) = render_pass(aim)?;
+    if audible && err.abs() > 0.2 {
+        gain_db += err;
+        (integrated_lufs, true_peak_dbtp) = render_pass(gain_db)?;
     }
     Ok(MixReport {
         integrated_lufs,
         true_peak_dbtp,
-        mode: applied.normalization_type,
+        gain_db,
+        peak_limited_db: (premix_peak + gain_db - TRUE_PEAK_DBTP).max(0.0),
     })
 }
 

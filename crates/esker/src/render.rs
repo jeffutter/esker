@@ -145,6 +145,8 @@ pub struct RawTiming {
 #[serde(deny_unknown_fields)]
 pub struct RawAudio {
     target_lufs: Option<f64>,
+    /// Even out loudness drift inside each narration clip (default true).
+    speech_leveller: Option<bool>,
     #[serde(default)]
     narration: Vec<RawClip>,
     #[serde(default)]
@@ -316,6 +318,7 @@ impl Timing {
                     music: Vec::new(),
                     effects: Vec::new(),
                     target_lufs: a.target_lufs.unwrap_or(mix::DEFAULT_TARGET_LUFS),
+                    level_speech: a.speech_leveller.unwrap_or(true),
                 };
                 for c in &a.narration {
                     plan.narration.push(Narration {

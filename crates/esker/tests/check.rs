@@ -466,3 +466,89 @@ fn leftover_take_with_no_scene_warns_without_failing() {
         "{o:?}"
     );
 }
+
+/// Two scenes with take WAVs: `a` fades by 1 dB a second, `b` holds steady at the level `a`
+/// started at.
+#[test]
+fn check_reports_take_loudness_and_warns_about_a_jump() {
+    let path = std::env::var_os("PATH").unwrap();
+    let Some(ffmpeg) = std::env::split_paths(&path)
+        .map(|d| d.join("ffmpeg"))
+        .find(|p| p.is_file())
+    else {
+        eprintln!("ffmpeg missing: skipping take loudness test");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir(dir.join("takes")).unwrap();
+    let mut toml =
+        "schema = 1\ntitle = \"t\"\nsize = [320, 180]\nfps = 30\nspeech_leveller = false\n"
+            .to_string();
+    for (id, source) in [
+        (
+            "a",
+            "anoisesrc=d=10:c=pink:a=0.3:seed=1,volume='pow(10,-t/20)':eval=frame",
+        ),
+        ("b", "anoisesrc=d=10:c=pink:a=0.3:seed=2"),
+    ] {
+        toml.push_str(&format!("[[scene]]\nid = \"{id}\"\n"));
+        let scene = dir.join("scenes").join(id);
+        std::fs::create_dir_all(&scene).unwrap();
+        std::fs::write(scene.join("narration.xml"), "<speak>hi</speak>").unwrap();
+        std::fs::write(scene.join("index.html"), "<p>x</p>").unwrap();
+        std::fs::write(
+            scene.join("scene.ts"),
+            include_str!("fixtures/check-clean/scenes/x/scene.ts"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("takes/{id}.words.json")),
+            r#"{"text_hash":"t","voice_hash":"v","words":[{"word":"hi","start_ms":0,"end_ms":500}]}"#,
+        )
+        .unwrap();
+        let ok = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", source])
+            .args(["-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le"])
+            .arg(dir.join(format!("takes/{id}.wav")))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+    std::fs::write(dir.join("video.toml"), toml).unwrap();
+
+    let out = check_with_path(dir, true, ffmpeg.parent().unwrap());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let takes = v["takes"].as_array().unwrap();
+    assert_eq!(takes.len(), 2, "{v}");
+    for (take, scene) in takes.iter().zip(["a", "b"]) {
+        assert_eq!(take["scene"], scene, "{v}");
+        let lufs = take["integrated_lufs"].as_f64().unwrap();
+        assert!((-40.0..0.0).contains(&lufs), "{v}");
+    }
+    assert!(takes[0]["source_drift_db"].as_f64().unwrap() < -4.0, "{v}");
+    assert!(
+        takes[1]["source_drift_db"].as_f64().unwrap().abs() < 1.0,
+        "{v}"
+    );
+    assert!(takes[0]["jump_db"].is_null(), "{v}");
+    assert!(takes[1]["jump_db"].as_f64().unwrap() > 3.0, "{v}");
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(all.contains("scene b: speech level jumps"), "{all}");
+
+    let text = check_with_path(dir, false, ffmpeg.parent().unwrap());
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("take b: "), "{text}");
+
+    // Takes but no ffmpeg: said, and not a failure.
+    let out = check(dir, true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["takes"].as_array().unwrap().is_empty(), "{v}");
+}

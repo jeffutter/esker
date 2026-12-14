@@ -157,6 +157,8 @@ pub struct Finding {
 pub struct CheckOutput {
     pub findings: Vec<Finding>,
     pub typecheck: TypeCheck,
+    /// Loudness of each scene's take, in scene order; scenes with no take WAV are left out.
+    pub takes: Vec<crate::speech::TakeReport>,
 }
 
 /// Whether the TypeScript check ran. `skipped` is the reason when it did not.
