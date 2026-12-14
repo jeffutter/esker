@@ -30,14 +30,19 @@ export function pop(scene: SceneLike, el: Element, o?: EffectOptions): void;
  */
 export function swing(scene: SceneLike, el: Element, o?: EffectOptions & { angle?: number }): void;
 /**
- * Draws the outline of an SVG shape or of every shape in a group. Fill is untouched, except on a
- * connect() arrow (given directly or inside `el`): its shaft draws from start to tip over the first
- * 80% of the duration, then its head and label fade in. Nothing of the arrow shows before `at`.
+ * Draws the outline of an SVG shape or of every shape in a group. Nothing in `el` shows before `at`:
+ * no outline, fill, text, image or marker. Outlines draw over the whole duration, markers appear at
+ * `at`, and fills, text, images, `<use>` and `<foreignObject>` fade in over the last 20%, each ending
+ * at its own fill-opacity or opacity. So an element in a group cannot be shown earlier by its own
+ * fade(); put content that must be visible before `at` outside the group. A connect() arrow (given
+ * directly or inside `el`) is revealed as one: its shaft draws from start to tip over the first 80%
+ * of the duration, then its head and label fade in.
  */
 export function draw(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /**
- * Draws the outline over the first 60% of the duration, then fades the fill in. A connect() arrow
- * is revealed as draw() does it instead.
+ * Like draw(), but outlines draw over the first 60% of the duration and then fills, text and images
+ * fade in over the rest. Nothing in `el` shows before `at`. A connect() arrow is revealed as draw()
+ * does it.
  */
 export function build(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Highlighter sweep behind text. `color` is any CSS color, default yellow. */

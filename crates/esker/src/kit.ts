@@ -23,15 +23,13 @@ export interface SceneLike {
 import shapes from "/__shapes.js";
 
 const SHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
+/** Everything draw() and build() hide and reveal: the shapes, and what has no outline to draw. */
+const LEAVES = `${SHAPES},text,image,use,foreignObject`;
+/** Their content is a definition, painted only where something refers to it. */
+const DEFINITIONS = "defs,clipPath,mask,marker,pattern,symbol";
 
 function opts(scene: SceneLike, o: EffectOptions, fallbackDuration: number) {
 	return { at: o.at === undefined ? 0 : scene.at(o.at), duration: o.duration ?? fallbackDuration, easing: o.easing ?? "linear" };
-}
-
-/** The shapes an outline effect acts on: the element itself, or a group's shapes in document order. */
-function shapesOf(el: Element): SVGGeometryElement[] {
-	if (el.matches(SHAPES)) return [el as SVGGeometryElement];
-	return [...el.querySelectorAll<SVGGeometryElement>(SHAPES)];
 }
 
 /** Hides the outline of `shape` and animates it into view over [at, at + duration]. */
@@ -43,24 +41,66 @@ function strokeReveal(scene: SceneLike, shape: SVGGeometryElement, at: number, d
 }
 
 /**
+ * Keeps `el` unpainted until the effect has started: no fill, outline, marker or round-cap dot, and
+ * `esker layout` skips it. The end keyframe is the element's own value, and visibility switches to it
+ * as soon as progress is above 0. Always linear, so an overshooting easing cannot hide it again.
+ */
+function hideUntil(scene: SceneLike, el: Element, at: number, duration: number) {
+	scene.animate(el, [{ visibility: "hidden", offset: 0 }], { at, duration, easing: "linear" });
+}
+
+/**
  * Animates every connect() arrow at or inside `el` as one arrow: the shaft is revealed from start
  * to tip over the first 80% of the duration, then the head and the label fade in over the rest.
- * Returns the shapes of `el` that belong to no arrow, for the caller's own outline effect.
+ * Returns the arrows.
  */
-function revealArrows(scene: SceneLike, el: Element, at: number, duration: number, easing: string): SVGGeometryElement[] {
+function revealArrows(scene: SceneLike, el: Element, at: number, duration: number, easing: string): Element[] {
 	const arrows = [...el.querySelectorAll("[data-arrow]")];
 	if (el.matches("[data-arrow]")) arrows.push(el);
 	const shaftMs = duration * 0.8;
 	for (const arrow of arrows) {
 		// connect() appends the shaft first.
 		const [shaft, ...tip] = arrow.children;
+		hideUntil(scene, shaft, at, duration);
 		strokeReveal(scene, shaft as SVGGeometryElement, at, shaftMs, easing);
 		// Opacity, not the outline: it hides the head's fill too, and the label has no outline.
 		for (const part of tip) {
 			scene.animate(part, [{ opacity: 0 }, { opacity: 1 }], { at: at + shaftMs, duration: duration - shaftMs, easing });
 		}
 	}
-	return shapesOf(el).filter((s) => !arrows.some((arrow) => arrow.contains(s)));
+	return arrows;
+}
+
+/**
+ * The reveal behind draw() and build(), over everything painted at or inside `el`. Nothing shows
+ * before `at`. Outlines are drawn over [at, at + strokeMs]; fills, text and images fade in from
+ * at + fillFromMs to the end of the effect. Each fade is a single from-keyframe, so it ends at the
+ * element's own value.
+ */
+function reveal(
+	scene: SceneLike,
+	el: Element,
+	{ at, duration, easing }: { at: number; duration: number; easing: string },
+	strokeMs: number,
+	fillFromMs: number,
+) {
+	const arrows = revealArrows(scene, el, at, duration, easing);
+	const leaves = el.matches(LEAVES) ? [el] : [...el.querySelectorAll(LEAVES)];
+	const fillIn = { at: at + fillFromMs, duration: duration - fillFromMs, easing };
+	for (const leaf of leaves) {
+		if (leaf.closest(DEFINITIONS) || arrows.some((arrow) => arrow.contains(leaf))) continue;
+		hideUntil(scene, leaf, at, duration);
+		if (leaf.matches(SHAPES)) {
+			strokeReveal(scene, leaf as SVGGeometryElement, at, strokeMs, easing);
+			scene.animate(leaf, [{ fillOpacity: 0, offset: 0 }], fillIn);
+		} else if (leaf.matches("text")) {
+			// Not opacity, which belongs to the scene's own fade() and dim() on the text.
+			scene.animate(leaf, [{ fillOpacity: 0, strokeOpacity: 0, offset: 0 }], fillIn);
+		} else {
+			// fill-opacity does not apply to images, <use> content of its own colour or foreign content.
+			scene.animate(leaf, [{ opacity: 0, offset: 0 }], fillIn);
+		}
+	}
 }
 
 export function fade(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
@@ -154,29 +194,22 @@ export function swing(scene: SceneLike, el: Element, o: EffectOptions & { angle?
 }
 
 /**
- * Draws the outline of an SVG shape (or of every shape in a group). Fill is not touched, except
- * that a connect() arrow draws its shaft first and shows its head and label when the shaft is there.
+ * Draws the outline of an SVG shape (or of every shape in a group), and fades the fills, text and
+ * images in over the last 20% of the duration, as the outlines close. Nothing shows before `at`.
+ * A connect() arrow draws its shaft first and shows its head and label when the shaft is there.
  */
 export function draw(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
-	const { at, duration, easing } = opts(scene, o, 800);
-	for (const s of revealArrows(scene, el, at, duration, easing)) strokeReveal(scene, s, at, duration, easing);
+	const t = opts(scene, o, 800);
+	reveal(scene, el, t, t.duration, t.duration * 0.8);
 }
 
 /**
- * Draws the outline over the first 60% of the duration, then fades the fill in over
- * the rest. Before the fill starts its opacity is 0. A connect() arrow is revealed as draw() does it.
+ * Draws the outline over the first 60% of the duration, then fades the fills, text and images in
+ * over the rest. Nothing shows before `at`. A connect() arrow is revealed as draw() does it.
  */
 export function build(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
-	const { at, duration, easing } = opts(scene, o, 1000);
-	const strokeMs = duration * 0.6;
-	for (const s of revealArrows(scene, el, at, duration, easing)) {
-		strokeReveal(scene, s, at, strokeMs, easing);
-		scene.animate(s, [{ fillOpacity: 0 }, { fillOpacity: 1 }], {
-			at: at + strokeMs,
-			duration: duration - strokeMs,
-			easing,
-		});
-	}
+	const t = opts(scene, o, 1000);
+	reveal(scene, el, t, t.duration * 0.6, t.duration * 0.6);
 }
 
 /** Highlighter sweep behind text, left to right. */

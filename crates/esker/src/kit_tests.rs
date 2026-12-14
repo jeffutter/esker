@@ -19,6 +19,7 @@ macro_rules! row {
 row!(kit_build, "kit-build", 4);
 row!(kit_draw, "kit-draw", 4);
 row!(kit_draw_arrow, "kit-draw-arrow", 4);
+row!(kit_reveal_content, "kit-reveal-content", 4);
 row!(kit_swing, "kit-swing", 4);
 row!(kit_rise, "kit-rise", 4);
 row!(kit_pop, "kit-pop", 4);
@@ -126,6 +127,81 @@ async fn draw_and_build_reveal_a_connect_arrow_shaft_first() {
     stage.close().await.unwrap();
 }
 
+/// "visibility,fill-opacity,opacity" of the element `selector` at time `ms`.
+async fn paint_state(stage: &Stage, selector: &str, ms: f64) -> (String, f64, f64) {
+    stage.seek(ms).await.unwrap();
+    let s = stage
+        .eval_string(&format!(
+            "(() => {{ const s = getComputedStyle(document.getElementById('scene-root').shadowRoot.querySelector('{selector}')); \
+             return [s.visibility, s.fillOpacity, s.opacity].join(',') }})()"
+        ))
+        .await
+        .unwrap();
+    let v: Vec<&str> = s.split(',').collect();
+    (
+        v[0].to_string(),
+        v[1].parse().unwrap(),
+        v[2].parse().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn draw_and_build_show_nothing_before_at_and_keep_own_opacities() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-reveal-content"), SIZE)
+        .await
+        .unwrap();
+    // Fills, text, images, markers and round-cap dots: the frame is that of an empty page.
+    let before = stage.frame_at(0.0).await.unwrap();
+    stage
+        .eval_string(
+            "(() => { for (const g of document.getElementById('scene-root').shadowRoot.querySelectorAll('svg > g')) \
+             g.style.display = 'none'; return '' })()",
+        )
+        .await
+        .unwrap();
+    assert!(
+        before == stage.frame_at(0.0).await.unwrap(),
+        "something of the groups shows before at"
+    );
+    stage
+        .eval_string(
+            "(() => { for (const g of document.getElementById('scene-root').shadowRoot.querySelectorAll('svg > g')) \
+             g.style.display = ''; return '' })()",
+        )
+        .await
+        .unwrap();
+
+    // at=250, duration=1000: draw() fades content in from 1050, build() from 850.
+    for (group, waiting, partial) in [("drawn", 1040.0, 1150.0), ("built", 750.0, 1050.0)] {
+        let text = format!("#{group} .label");
+        let (visibility, fill, _) = paint_state(&stage, &text, waiting).await;
+        assert_eq!((visibility.as_str(), fill), ("visible", 0.0), "{group}");
+        let (_, fill, _) = paint_state(&stage, &text, partial).await;
+        assert!(fill > 0.0 && fill < 1.0, "{group}: text partly in, {fill}");
+
+        // Past the end every element is back at its own values.
+        for (selector, fill_opacity, opacity) in [
+            (".box", 0.5, 1.0),
+            (".label", 1.0, 1.0),
+            (".faint", 1.0, 0.7),
+            ("image", 1.0, 1.0),
+        ] {
+            let state = paint_state(&stage, &format!("#{group} {selector}"), 1500.0).await;
+            assert_eq!(
+                state,
+                ("visible".to_string(), fill_opacity, opacity),
+                "{group} {selector}"
+            );
+        }
+        for selector in [".box", ".label", ".faint", "image", "line"] {
+            let (visibility, ..) = paint_state(&stage, &format!("#{group} {selector}"), 0.0).await;
+            assert_eq!(visibility, "hidden", "{group} {selector}: seeking back");
+        }
+    }
+    stage.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn count_is_written_from_t_alone() {
     let Some(path) = browser() else { return };
@@ -183,10 +259,10 @@ async fn shape_inserts_real_svg_that_draw_and_build_act_on() {
         info,
         "http://www.w3.org/2000/svg|1|1|0|http://www.w3.org/2000/svg|A & B|translate(20 40)|2"
     );
-    // draw on group a: outline offset changes across seek times; fill untouched.
-    assert_eq!(shape_rect_state(&stage, "a", 0.0).await, (1.0, 1.0));
+    // draw on group a: outline offset changes across seek times; fill waits for it to close.
+    assert_eq!(shape_rect_state(&stage, "a", 0.0).await, (1.0, 0.0));
     let (off, fill) = shape_rect_state(&stage, "a", 750.0).await;
-    assert!(off > 0.0 && off < 1.0 && fill == 1.0, "{off} {fill}");
+    assert!(off > 0.0 && off < 1.0 && fill == 0.0, "{off} {fill}");
     assert_eq!(shape_rect_state(&stage, "a", 1500.0).await, (0.0, 1.0));
     // build on group b: outline then fill.
     assert_eq!(shape_rect_state(&stage, "b", 0.0).await, (1.0, 0.0));
