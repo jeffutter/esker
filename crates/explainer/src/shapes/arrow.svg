@@ -1,0 +1,6 @@
+<!-- params: len=200 angle=0 -->
+<g transform="rotate({{angle}})">
+  <path d="M 0 0 L {{len}} 0" style="fill: none; stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round"/>
+  <path d="M -18 -12 L 0 0 L -18 12" transform="translate({{len}} 0)"
+        style="fill: none; stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+</g>

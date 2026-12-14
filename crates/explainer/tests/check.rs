@@ -141,6 +141,13 @@ fn svg_color_finding_names_the_token_to_use() {
 }
 
 #[test]
+fn a_scene_using_the_shape_presets_under_paper_has_no_findings() {
+    let out = check(&fixture("style-paper-shapes"), true);
+    let f = findings(&out);
+    assert!(f.is_empty(), "{f:?}");
+}
+
+#[test]
 fn svg_color_is_found_in_an_svg_split_by_interpolation() {
     let out = check(&fixture("check-ex-svg-color-split"), true);
     let f = findings(&out);

@@ -39,3 +39,18 @@ export function count(
 	el: Element,
 	o: EffectOptions & { from?: number; to: number; decimals?: number; prefix?: string; suffix?: string },
 ): void;
+
+/** Params of `shape()`: `x`/`y` place the group, `into` is the SVG element to insert in, the rest fill the definition's slots. */
+export interface ShapeParams {
+	x?: number;
+	y?: number;
+	/** The SVG element to insert into. Default: the first <svg> in the scene. */
+	into?: Element;
+	[param: string]: string | number | Element | undefined;
+}
+/**
+ * Inserts a built-in shape as real SVG elements in a new <g> and returns it, ready for
+ * draw/build/pop. Presets: "labelled-box" (w, h, fill, label) and "arrow" (len, angle).
+ * Both use style tokens only (var(--fill-*), var(--color-fg), var(--stroke)). Call it from mount.
+ */
+export function shape(scene: SceneLike, name: string, params?: ShapeParams): SVGGElement;

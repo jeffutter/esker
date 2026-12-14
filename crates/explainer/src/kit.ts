@@ -20,6 +20,8 @@ export interface SceneLike {
 	onSeek(fn: (t: number) => void | Promise<void>): void;
 }
 
+import shapes from "/__shapes.js";
+
 const SHAPES = "path,rect,circle,ellipse,polygon,polyline,line";
 
 function opts(scene: SceneLike, o: EffectOptions, fallbackDuration: number) {
@@ -150,4 +152,51 @@ export function count(
 	scene.onSeek((t) => {
 		el.textContent = text(t);
 	});
+}
+
+/** Parses the `<!-- params: a=1 b= -->` header of a shape definition into defaults and body. */
+function parseShape(name: string, src: string): { defaults: Record<string, string>; body: string } {
+	const m = /^\s*<!--\s*params:([^]*?)-->/.exec(src);
+	const defaults: Record<string, string> = {};
+	for (const pair of (m?.[1] ?? "").trim().split(/\s+/).filter(Boolean)) {
+		const eq = pair.indexOf("=");
+		if (eq < 0) throw new Error(`shape "${name}": bad params header entry "${pair}"`);
+		defaults[pair.slice(0, eq)] = pair.slice(eq + 1);
+	}
+	return { defaults, body: m ? src.slice(m[0].length) : src };
+}
+
+function xmlEscape(v: string): string {
+	return v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Inserts a named shape definition as real SVG elements in a new <g> and returns the group.
+ * `x` and `y` translate the group; `into` picks the SVG element to insert in (default: the first
+ * <svg> in the scene). Other params fill the definition's {{slots}}. Call it from mount.
+ */
+export function shape(
+	scene: SceneLike,
+	name: string,
+	params: Record<string, string | number | Element | undefined> = {},
+): SVGGElement {
+	const defs = shapes as Record<string, string>;
+	if (!Object.hasOwn(defs, name)) throw new Error(`unknown shape "${name}"; valid shapes: ${Object.keys(defs).join(", ")}`);
+	const { defaults, body } = parseShape(name, defs[name]);
+	const { x, y, into, ...slots } = params;
+	for (const k of Object.keys(slots)) {
+		if (!Object.hasOwn(defaults, k)) {
+			throw new Error(`shape "${name}" has no param "${k}"; valid params: x, y, into, ${Object.keys(defaults).join(", ")}`);
+		}
+	}
+	const values: Record<string, string> = { ...defaults };
+	for (const [k, v] of Object.entries(slots)) if (v !== undefined) values[k] = String(v);
+	const markup = body.replace(/\{\{(\w+)\}\}/g, (_, k: string) => xmlEscape(values[k] ?? ""));
+	const target = (into as Element | undefined) ?? scene.root.querySelector("svg");
+	if (!target) throw new Error(`shape "${name}": no <svg> in the scene to insert into; pass \`into\``);
+	const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+	g.innerHTML = markup;
+	if (x !== undefined || y !== undefined) g.setAttribute("transform", `translate(${Number(x ?? 0)} ${Number(y ?? 0)})`);
+	target.appendChild(g);
+	return g;
 }

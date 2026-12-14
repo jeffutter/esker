@@ -95,6 +95,9 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
                     Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
                 };
             }
+            if path == "/__shapes.js" {
+                return ([JS], crate::shapes::shapes_module()).into_response();
+            }
             if path == "/__cues.json" {
                 return cues_response(&dir).await;
             }
@@ -239,7 +242,7 @@ async fn style_file_response(scene_dir: &Path, file: &str) -> axum::response::Re
 }
 
 /// A hash of everything the scene server can serve for `scene_dir`: every file under it, the
-/// runtime and kit, and for a project scene its cues and its style (tokens, page CSS and the
+/// runtime, kit and built-in shape definitions, and for a project scene its cues and its style (tokens, page CSS and the
 /// style directory or built-in files). Two scenes with equal fingerprints render equal frames
 /// at equal (size, fps, time). `Err` when the project cannot be loaded; callers then skip
 /// caching rather than guess. `fingerprint_covers_everything_the_server_serves` guards new routes.
@@ -285,6 +288,8 @@ pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
     let mut h = Sha256::new();
     part(&mut h, "runtime", RUNTIME_JS.as_bytes());
     part(&mut h, "kit", KIT_TS.as_bytes());
+    // The built-in shape definitions `shape()` reads; a change to one must invalidate renders.
+    part(&mut h, "shapes", crate::shapes::shapes_module().as_bytes());
     tree(&mut h, "scene/", scene_dir, Path::new(""), 0)?;
     if let Some(project) = project_of(scene_dir) {
         let id = scene_dir

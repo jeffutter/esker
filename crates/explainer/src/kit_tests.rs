@@ -25,6 +25,7 @@ row!(kit_fade, "kit-fade", 4);
 row!(kit_mark, "kit-mark", 4);
 row!(kit_count, "kit-count", 4);
 row!(kit_dim, "kit-dim", 4);
+row!(shape_basic, "shape-basic", 4);
 // kit-fadeout passes at: "250ms", so this also covers a string `at` resolved through scene.at.
 row!(kit_fadeout, "kit-fadeout", 4);
 
@@ -89,6 +90,77 @@ async fn count_is_written_from_t_alone() {
     stage.close().await.unwrap();
 }
 
+/// Reads "dashoffset,fillopacity" of the first rect inside group `id` at time `ms`.
+async fn shape_rect_state(stage: &Stage, id: &str, ms: f64) -> (f64, f64) {
+    stage.seek(ms).await.unwrap();
+    let s = stage
+        .eval_string(&format!(
+            "(() => {{ const c = document.getElementById('scene-root').shadowRoot.querySelector('#{id} rect'); \
+             const s = getComputedStyle(c); return parseFloat(s.strokeDashoffset) + ',' + parseFloat(s.fillOpacity); }})()"
+        ))
+        .await
+        .unwrap();
+    let (a, b) = s.split_once(',').unwrap();
+    (a.parse().unwrap(), b.parse().unwrap())
+}
+
+#[tokio::test]
+async fn shape_inserts_real_svg_that_draw_and_build_act_on() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("shape-basic"), SIZE)
+        .await
+        .unwrap();
+    // Real SVG elements in the SVG namespace, no <use>, label escaped and present.
+    let info = stage
+        .eval_string(
+            "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+             const a = r.getElementById('a'); const t = r.querySelector('#b text'); \
+             return [a.namespaceURI, a.querySelectorAll('rect').length, a.querySelectorAll('text').length, \
+             r.querySelectorAll('use').length, t.namespaceURI, t.textContent, a.getAttribute('transform'), \
+             r.querySelectorAll('#c path').length].join('|') })()",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        info,
+        "http://www.w3.org/2000/svg|1|1|0|http://www.w3.org/2000/svg|A & B|translate(20 40)|2"
+    );
+    // draw on group a: outline offset changes across seek times; fill untouched.
+    assert_eq!(shape_rect_state(&stage, "a", 0.0).await, (1.0, 1.0));
+    let (off, fill) = shape_rect_state(&stage, "a", 750.0).await;
+    assert!(off > 0.0 && off < 1.0 && fill == 1.0, "{off} {fill}");
+    assert_eq!(shape_rect_state(&stage, "a", 1500.0).await, (0.0, 1.0));
+    // build on group b: outline then fill.
+    assert_eq!(shape_rect_state(&stage, "b", 0.0).await, (1.0, 0.0));
+    let (off, fill) = shape_rect_state(&stage, "b", 550.0).await;
+    assert!(off > 0.0 && off < 1.0 && fill == 0.0, "{off} {fill}");
+    assert_eq!(shape_rect_state(&stage, "b", 1500.0).await, (0.0, 1.0));
+    // Seeking back restores the earlier state.
+    let (off, _) = shape_rect_state(&stage, "a", 750.0).await;
+    assert!(off > 0.0 && off < 1.0);
+    stage.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn shape_presets_resolve_style_tokens_under_paper() {
+    let Some(path) = browser() else { return };
+    let scene = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/style-paper-shapes/scenes/main");
+    let stage = Stage::launch(&path, &scene, (640, 360)).await.unwrap();
+    let s = stage
+        .eval_string(
+            "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+             const rect = getComputedStyle(r.querySelector('#box rect')); \
+             const p = getComputedStyle(r.querySelector('#arrow path')); \
+             return [rect.fill, rect.strokeWidth, p.strokeWidth].join('|') })()",
+        )
+        .await
+        .unwrap();
+    // --fill-yellow is #fbe9a6 and --stroke is 4px in the paper style.
+    assert_eq!(s, "rgb(251, 233, 166)|4px|4px");
+    stage.close().await.unwrap();
+}
+
 #[test]
 fn kit_d_ts_declares_every_kit_export() {
     let ts = include_str!("kit.ts");
@@ -105,5 +177,5 @@ fn kit_d_ts_declares_every_kit_export() {
         );
         found += 1;
     }
-    assert_eq!(found, 10, "kit.ts should export the ten effects");
+    assert_eq!(found, 11, "kit.ts should export the ten effects and shape");
 }

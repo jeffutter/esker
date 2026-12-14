@@ -6,7 +6,7 @@
 //!
 //! The page drives each scene by calling its `window.__seek(ms)` inside an iframe; scene pages
 //! are the interim `scenes/<id>/index.html` layout (the same one `still` and `render` use).
-//! The scene server in `stage` serves each scene directory; `/__runtime.js` and `/__kit.js` are
+//! The scene server in `stage` serves each scene directory; `/__runtime.js`, `/__kit.js` and `/__shapes.js` are
 //! also served at the root because the interim `index.html` loads the runtime by absolute path.
 //!
 //! Review comments (`comments.json`, see `comments`) are served under `/api/comments`: list, add,
@@ -109,6 +109,7 @@ pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
         .route("/scene/{id}/{*rest}", get(scene_file))
         .route_service("/__runtime.js", crate::stage::scene_server(&scenes))
         .route_service("/__kit.js", crate::stage::scene_server(&scenes))
+        .route_service("/__shapes.js", crate::stage::scene_server(&scenes))
         .nest_service(
             "/takes",
             tower_http::services::ServeDir::new(state.dir.join("takes")),

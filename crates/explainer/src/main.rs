@@ -61,6 +61,7 @@ mod results;
     reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code"
 )]
 mod runtime_tests;
+mod shapes;
 #[cfg(test)]
 mod skill_tests;
 mod stage;

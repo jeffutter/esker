@@ -1,0 +1,8 @@
+schema = 1
+title = "Paper fixture"
+size = [640, 360]
+fps = 30
+style = "paper"
+
+[[scene]]
+id = "main"
