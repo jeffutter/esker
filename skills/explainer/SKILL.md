@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: 479655afcdef30d0a5f82d3c7bd44fb6f4c196c47c2a218ca1ddf10c5983e4fd
+hash: bd0e63b94f49ce2c6bac06b4445775f43c21f8662f15d09d27bd31384a13bb27
 ---
 
 # Explainer
@@ -42,7 +42,13 @@ explainer render my-video
 The steps:
 
 1. `explainer init <dir>` writes a three-scene sample that passes `check` and renders. Edit it.
-   - `video.toml`: title, size, fps, and one `[[scene]] id = "..."` per scene.
+   - `video.toml`: title, size, fps, `voice = "<name>"` and one `[[scene]] id = "..."` per scene.
+     `<name>` is the table key in your voice config (`[voice.kokoro.speech]` is named `kokoro`),
+     not a label you choose; `docs voice` shows an example.
+   - The sample scenes are `intro`, `kit` and `outro`. To replace them, add your scene directories
+     (copy one of theirs), list them in `video.toml`, then delete the sample directories and their
+     `takes/` files; or start from `init` and rewrite the three in place, renaming the id in
+     `video.toml`, the directory and the take files together.
    - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
      or `scene.at("x")` for a kit effect's number).
@@ -62,7 +68,8 @@ The steps:
    `data-overlap-ok` on the element; raise `--min-area` (default 100 square pixels) to ignore
    slivers. Elements animating in can show up at time 0 or mid-animation; judge by the times.
 4. `explainer still <scene> --at <time> --dir <dir>` writes a PNG to `<dir>/out/<scene>-<ms>ms.png` (`--dir` defaults to `.`, so from inside the project omit it); open it and look at it. `--at`
-   is a cue, `cue+0.3s`, `1.5s` or milliseconds. Check the first, middle and last moment of a scene.
+   is a cue, `cue+0.3s`, `1.5s` or milliseconds; a cue plus an offset resolves to a time in the
+   scene (the command prints it), which can land past the cue or near the scene's end. Check the first, middle and last moment of a scene.
 5. `explainer voice <dir>` makes `takes/<id>.wav` and `.words.json` through the voice named in
    `video.toml`. `--dry-run` only reports missing or stale takes.
    - The config is found through `EXPLAINER_CONFIG`, `XDG_CONFIG_HOME` (absolute only) or

@@ -282,7 +282,8 @@ never needs it.
 "#;
 
 const VOICE_DOC: &str = r#"A voice turns narration.xml into takes/<id>.wav and takes/<id>.words.json. video.toml names it
-(`voice = "narrator"`); the providers live in your user config, outside the project.
+(`voice = "narrator"`, where `narrator` is the table key `[voice.narrator]` in the config, here and
+in the example below); the providers live in your user config, outside the project.
 
 Config file, first that applies:
   1. $EXPLAINER_CONFIG
