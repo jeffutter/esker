@@ -120,3 +120,16 @@ fn names_are_directory_safe() {
     }
     assert!(check_name("paper-2").is_ok());
 }
+
+#[test]
+fn page_css_moves_root_to_host_and_splits_font_faces() {
+    let css = "/* c */ @font-face { font-family: A; src: url(\"a.woff2\") format(\"woff2\"), url('./b.woff'), url(https://x/y.woff), url(data:font/woff;base64,AA); }\n:root { --k: 1; }\n@font-face { font-family: B; src: url( c.ttf ); }";
+    let (host, fonts) = page_css(css);
+    assert_eq!(host.replace("/* c */ ", "").trim(), ":host { --k: 1; }");
+    assert!(fonts.contains("url(\"__style/a.woff2\")"), "{fonts}");
+    assert!(fonts.contains("url('__style/b.woff')"), "{fonts}");
+    assert!(fonts.contains("url(https://x/y.woff)"), "{fonts}");
+    assert!(fonts.contains("url(data:font/woff;base64,AA)"), "{fonts}");
+    assert!(fonts.contains("url(__style/c.ttf)"), "{fonts}");
+    assert_eq!(fonts.matches("@font-face").count(), 2);
+}

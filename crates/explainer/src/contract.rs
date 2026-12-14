@@ -149,6 +149,11 @@ Token naming. Declare tokens on :root with these prefixes:
   --stroke    the line width of diagram strokes (a single token)
   --space-*   gaps and padding:              --space-1, --space-2, --space-3
 
+Tokens are written on :root in the file; scenes live in a shadow root, so explainer applies them
+to the scene's :host (every element in the scene inherits them). Write plain `:root { ... }`, not
+html or body rules. @font-face blocks in tokens.css work too: explainer moves them to the page
+and serves url(file) from the style directory, so keep font files beside tokens.css.
+
 Using tokens in scenes. Scene code and inline SVG refer to tokens with var(), never a literal
 value:
 

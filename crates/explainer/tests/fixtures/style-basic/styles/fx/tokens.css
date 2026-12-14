@@ -1,0 +1,5 @@
+:root {
+  --color-bg: rgb(255, 0, 0);
+  --fill-blue: rgb(0, 0, 255);
+  --stroke: 20px;
+}

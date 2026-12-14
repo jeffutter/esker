@@ -428,6 +428,19 @@ impl Script {
 }
 
 impl Video {
+    /// The style named in `video.toml`, resolved and validated, without loading scenes or takes.
+    /// Scene pages use this so styling does not depend on narration being ready.
+    pub fn load_style(dir: &Path) -> Result<Option<crate::style::Style>, ProjectError> {
+        let (raw, src, toml_path) = read_video_toml(dir)?;
+        let Some(name) = &raw.style else {
+            return Ok(None);
+        };
+        let line = line_at(&src, name.span().start);
+        crate::style::Style::resolve(dir, name.get_ref())
+            .map(Some)
+            .map_err(|e| err(&toml_path, line, e.message))
+    }
+
     pub fn load(dir: &Path) -> Result<Video, ProjectError> {
         let (raw, src, toml_path) = read_video_toml(dir)?;
 

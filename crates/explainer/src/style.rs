@@ -150,6 +150,80 @@ impl Style {
     }
 }
 
+/// The style's CSS as a scene page needs it: `(host, fonts)`.
+///
+/// Scenes mount into an open shadow root, which has no `:root`, so `host` is the tokens with
+/// `:root` rewritten to `:host` (custom properties set there inherit to everything inside).
+/// Chrome ignores `@font-face` inside a shadow tree, so those blocks are split into `fonts`,
+/// which the page adds to the document head, where shadow content can use them. A relative
+/// `url(...)` in a font block names a file in the style directory; it is rewritten to
+/// `__style/<file>` (relative, so it also works under preview's `/scene/<id>/` prefix).
+pub fn page_css(tokens_css: &str) -> (String, String) {
+    let mut host = String::new();
+    let mut fonts = String::new();
+    let mut rest = tokens_css;
+    while let Some(start) = rest.find("@font-face") {
+        host.push_str(&rest[..start]);
+        let after = &rest[start..];
+        let Some(open) = after.find('{') else {
+            host.push_str(after);
+            rest = "";
+            break;
+        };
+        let mut depth = 0usize;
+        let mut end = after.len();
+        for (i, c) in after[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        fonts.push_str(&rewrite_font_urls(&after[..end]));
+        fonts.push('\n');
+        rest = &after[end..];
+    }
+    host.push_str(rest);
+    (host.replace(":root", ":host"), fonts)
+}
+
+/// Points each relative `url(...)` at `__style/<file>`; absolute, root-relative and `data:` URLs
+/// are left alone.
+fn rewrite_font_urls(block: &str) -> String {
+    let mut out = String::new();
+    let mut rest = block;
+    while let Some(i) = rest.find("url(") {
+        out.push_str(&rest[..i + 4]);
+        let after = &rest[i + 4..];
+        let Some(close) = after.find(')') else {
+            rest = after;
+            break;
+        };
+        let inner = after[..close].trim();
+        let (quote, bare) = match inner.chars().next() {
+            Some(q @ ('"' | '\'')) => (q.to_string(), inner.trim_matches(q)),
+            _ => (String::new(), inner),
+        };
+        if bare.contains(':') || bare.starts_with('/') || bare.starts_with('#') {
+            out.push_str(&after[..close]);
+        } else {
+            out.push_str(&format!(
+                "{quote}__style/{}{quote}",
+                bare.trim_start_matches("./")
+            ));
+        }
+        rest = &after[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A style name is a directory name: lowercase letters, digits and `-`, nothing else.
 pub fn check_name(name: &str) -> Result<(), StyleError> {
     if name.is_empty()

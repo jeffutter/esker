@@ -1,0 +1,9 @@
+schema = 1
+title = "Style fixture"
+size = [400, 300]
+fps = 30
+voice = "narrator"
+style = "fx"
+
+[[scene]]
+id = "main"

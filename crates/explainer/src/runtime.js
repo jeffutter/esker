@@ -87,6 +87,31 @@ async function loadCues() {
 	else if (res.status !== 404) cuesError = await res.text();
 }
 
+// The project's style, if video.toml names one: tokens as :host rules are adopted by the shadow
+// root (it has no :root), @font-face blocks go in the document head (Chrome ignores them in a
+// shadow tree). Both are rewritten by the server. 404 means no style; any other failure is
+// reported, because the scene would silently render without its tokens.
+async function loadStyle(root) {
+	const get = async (name) => {
+		const res = await fetch(new URL(name, location.href));
+		if (res.status === 404) return null;
+		if (!res.ok) throw new Error(await res.text());
+		return res.text();
+	};
+	const tokens = await get("__style.css");
+	if (tokens === null) return;
+	const fonts = await get("__style-fonts.css");
+	if (fonts) {
+		const el = document.createElement("style");
+		el.textContent = fonts;
+		document.head.append(el);
+	}
+	// Adopted, not a <style> child: scenes commonly set root.innerHTML, which would remove one.
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(tokens);
+	root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+}
+
 // Every open shadow root under `start`, found by walking the DOM.
 function openShadowRoots(start, out = []) {
 	for (const el of start.querySelectorAll("*")) {
@@ -167,6 +192,7 @@ async function boot() {
 			return a;
 		},
 	};
+	await loadStyle(root);
 	await def.mount?.(root, scene);
 	// Stop every animation at 0 before the first frame is drawn. One that runs in
 	// real time for even a frame hands the compositor a start time that a later

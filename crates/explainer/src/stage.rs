@@ -97,8 +97,14 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
             if path == "/__cues.json" {
                 return cues_response(&dir).await;
             }
+            if path == "/__style.css" || path == "/__style-fonts.css" {
+                return style_css_response(&dir, path == "/__style-fonts.css").await;
+            }
             let rel = path.trim_start_matches('/');
             let safe = !rel.split('/').any(|c| c == ".." || c.is_empty());
+            if let Some(file) = rel.strip_prefix("__style/").filter(|_| safe) {
+                return style_file_response(&dir, file).await;
+            }
             if rel.ends_with(".ts") && safe {
                 let file = dir.join(rel);
                 return match tokio::fs::read_to_string(&file).await {
@@ -116,6 +122,17 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
     })
 }
 
+/// The project directory for a scene directory laid out as `<project>/scenes/<id>`, or `None`
+/// for a standalone scene.
+fn project_of(scene_dir: &Path) -> Option<std::path::PathBuf> {
+    scene_dir
+        .parent()
+        .filter(|scenes| scenes.file_name().is_some_and(|n| n == "scenes"))
+        .and_then(Path::parent)
+        .filter(|p| p.join("video.toml").is_file())
+        .map(Path::to_path_buf)
+}
+
 /// `/__cues.json` for a scene directory laid out as `<project>/scenes/<id>`: the scene's cue
 /// names and their scene-local times, from `Video::load` (the one place cues are resolved).
 /// 404 when the directory is not part of a project, so standalone scene fixtures see no cues; a
@@ -125,14 +142,10 @@ async fn cues_response(scene_dir: &Path) -> axum::response::Response {
     use axum::http::{StatusCode, header};
     use axum::response::IntoResponse;
 
-    let project = scene_dir
-        .parent()
-        .filter(|scenes| scenes.file_name().is_some_and(|n| n == "scenes"))
-        .and_then(Path::parent)
-        .filter(|p| p.join("video.toml").is_file())
-        .map(Path::to_path_buf);
-    let (Some(project), Some(id)) = (project, scene_dir.file_name().and_then(|n| n.to_str()))
-    else {
+    let (Some(project), Some(id)) = (
+        project_of(scene_dir),
+        scene_dir.file_name().and_then(|n| n.to_str()),
+    ) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let id = id.to_string();
@@ -150,6 +163,69 @@ async fn cues_response(scene_dir: &Path) -> axum::response::Response {
         Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/// The project's style name, resolved through `Video::load` so a bad style is reported the
+/// same way everywhere. `Ok(None)` for a standalone scene or a project with no `style` key.
+async fn project_style(
+    scene_dir: &Path,
+) -> Result<Option<(std::path::PathBuf, crate::style::Style)>, String> {
+    let Some(project) = project_of(scene_dir) else {
+        return Ok(None);
+    };
+    let loaded = tokio::task::spawn_blocking(move || {
+        crate::project::Video::load_style(&project).map(|style| style.map(|s| (project, s)))
+    })
+    .await;
+    match loaded {
+        Ok(Ok(style)) => Ok(style),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// `/__style.css` (the tokens as `:host` rules) or, with `fonts`, `/__style-fonts.css` (the
+/// style's `@font-face` blocks, which only work in the document head). 404 when the project
+/// names no style; see `style::page_css`.
+async fn style_css_response(scene_dir: &Path, fonts: bool) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+
+    match project_style(scene_dir).await {
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Ok(Some((_, style))) => {
+            let (host, font_css) = crate::style::page_css(style.tokens_css());
+            (
+                [(header::CONTENT_TYPE, "text/css")],
+                if fonts { font_css } else { host },
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// `/__style/<file>`: a file from the project's `styles/<name>/` directory (a font, say).
+async fn style_file_response(scene_dir: &Path, file: &str) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use tower::ServiceExt;
+
+    match project_style(scene_dir).await {
+        Ok(Some((project, style))) => {
+            let dir = project.join("styles").join(&style.name);
+            let req = axum::extract::Request::builder()
+                .uri(format!("/{file}"))
+                .body(axum::body::Body::empty())
+                .expect("static request");
+            tower_http::services::ServeDir::new(dir)
+                .oneshot(req)
+                .await
+                .into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
 
@@ -402,6 +478,134 @@ mod tests {
             );
         }
         s.close().await.unwrap();
+    }
+
+    fn style_scene(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+            .join("scenes/main")
+    }
+
+    /// RGB of the pixel at (x, y) in a PNG.
+    fn pixel(png_bytes: &[u8], x: usize, y: usize) -> [u8; 3] {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let n = info.color_type.samples();
+        let at = (y * info.width as usize + x) * n;
+        [buf[at], buf[at + 1], buf[at + 2]]
+    }
+
+    #[tokio::test]
+    async fn a_projects_style_tokens_reach_html_and_svg_in_the_shadow_root() {
+        let Some(path) = browser() else { return };
+        let s = Stage::launch(&path, &style_scene("style-basic"), (400, 300))
+            .await
+            .unwrap();
+        let png = s.frame_at(0.0).await.unwrap();
+        assert_eq!(
+            pixel(&png, 380, 280),
+            [255, 0, 0],
+            "var(--color-bg) on HTML"
+        );
+        assert_eq!(pixel(&png, 70, 70), [0, 0, 255], "var(--fill-blue) on HTML");
+        assert_eq!(
+            pixel(&png, 250, 100),
+            [0, 0, 255],
+            "var(--fill-blue) on SVG fill"
+        );
+        // The stroke is 20px wide and centred on x=200, so x=192 is stroke, x=180 is not.
+        assert_eq!(
+            pixel(&png, 192, 100),
+            [0, 255, 0],
+            "var(--stroke) on stroke-width"
+        );
+        assert_eq!(pixel(&png, 180, 100), [255, 0, 0]);
+        let computed = s
+            .eval_string(
+                "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+                 const c = (id, p) => getComputedStyle(r.getElementById(id))[p]; \
+                 return [c('bg','backgroundColor'), c('r','fill'), c('r','strokeWidth')].join('|') })()",
+            )
+            .await
+            .unwrap();
+        assert_eq!(computed, "rgb(255, 0, 0)|rgb(0, 0, 255)|20px");
+        s.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_project_without_a_style_renders_with_var_unresolved() {
+        let Some(path) = browser() else { return };
+        let s = Stage::launch(&path, &style_scene("style-none"), (400, 300))
+            .await
+            .unwrap();
+        let png = s.frame_at(0.0).await.unwrap();
+        // The page background (#12263a) shows through: var(--color-bg) resolved to nothing.
+        assert_eq!(pixel(&png, 380, 280), [0x12, 0x26, 0x3a]);
+        s.close().await.unwrap();
+    }
+
+    async fn get(app: axum::Router, uri: &str) -> (axum::http::StatusCode, String) {
+        use tower::ServiceExt;
+        let req = axum::extract::Request::builder()
+            .uri(uri)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn the_scene_server_serves_style_css_fonts_and_style_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path();
+        let write = |rel: &str, text: &str| {
+            let p = proj.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        write(
+            "video.toml",
+            "schema = 1\ntitle = \"t\"\nsize = [100, 100]\nfps = 30\nvoice = \"narrator\"\nstyle = \"fx\"\n[[scene]]\nid = \"main\"\n",
+        );
+        write(
+            "styles/fx/tokens.css",
+            "@font-face { font-family: F; src: url(f.woff2); }\n:root { --a: 1; }",
+        );
+        write("styles/fx/STYLE.md", "x");
+        write("styles/fx/f.woff2", "FONT");
+        write("scenes/main/scene.ts", "export default {}");
+        let app = || scene_server(&proj.join("scenes/main"));
+
+        let (st, css) = get(app(), "/__style.css").await;
+        assert!(st.is_success());
+        assert!(
+            css.contains(":host { --a: 1; }") && !css.contains("@font-face"),
+            "{css}"
+        );
+        let (_, fonts) = get(app(), "/__style-fonts.css").await;
+        assert!(fonts.contains("url(__style/f.woff2)"), "{fonts}");
+        assert_eq!(get(app(), "/__style/f.woff2").await.1, "FONT");
+        assert_eq!(
+            get(app(), "/__style/..%2Fx").await.0,
+            axum::http::StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn the_scene_server_has_no_style_css_without_a_style_key() {
+        let dir = style_scene("style-none");
+        assert_eq!(
+            get(scene_server(&dir), "/__style.css").await.0,
+            axum::http::StatusCode::NOT_FOUND
+        );
     }
 
     /// Per-phase timing for the 1-process speed gap. Run with
