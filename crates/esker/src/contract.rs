@@ -623,6 +623,8 @@ mod tests {
             "schema timing",
             "XDG_CONFIG_HOME",
             "run `esker voice`",
+            "not visually confirmed",
+            "A mark before new words fails",
         ] {
             assert!(skill.contains(w), "{w}");
         }

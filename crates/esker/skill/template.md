@@ -53,8 +53,14 @@ The steps:
      (they are identical). Render fails without it.
 2. `esker check <dir>` after every edit. Exit 0 clean, 1 findings (each line has file:line:col,
    a code and `use:` the replacement), 4 the project cannot load, e.g. a `<mark>` word missing from
-   `takes/<id>.words.json`: run `esker voice` after changing any narration text or mark, then
-   `check` again. Add `--json` for machine output (a pipe or an agent session gets JSON by default; `--text` forces text). A leftover take with no scene is a warning on stderr.
+   `takes/<id>.words.json`. Add `--json` for machine output (a pipe or an agent session gets JSON by default, and `--text` forces text). A leftover take with no scene is a warning on stderr.
+   - After changing narration text, run `esker voice`, then `check` again. `check` does not report a
+     take that is out of date.
+   - A new or moved mark passes without new narration only if the word after it is already in the
+     take at that place. A mark before new words fails (exit 4) until you run `esker voice`.
+   - With no voice configured (`esker voice` exits 2) the take cannot be regenerated: put marks only
+     before words already in the take, do not add or reword narration that needs a mark, and never
+     hand-edit `words.json`.
 3. `esker layout <dir>` after `check` and before `render`. It needs a browser. It draws each scene at
    its start, every narration mark, its midpoint and its end, and lists text over text, text over
    an image, canvas, video or svg shape, elements outside the canvas text clipped by overflow and svg shapes cut by a clipping svg
@@ -110,6 +116,9 @@ The steps:
   1. `esker still <scene> --at <time_ms> --dir .` to see the moment the reviewer meant.
   2. Change the project, run `esker check`, then `still` again to confirm the fix.
   3. `esker comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
+- `still` needs a browser and exits 6 without one. Try `esker doctor --install` first. When no still
+  is possible or the PNG cannot be viewed, make the change and run `esker check`. Then resolve with a
+  `--note` that says what you changed and that the change was not visually confirmed.
 - Comments never affect `render` or `verify`, and `resolve` keeps them (`--all` lists them).
 
 ## Layout
@@ -154,4 +163,4 @@ Worked example (the init sample's `kit` scene):
 - A frame must be a pure function of time. No timers, `Date.now`, `Math.random` (use
   `scene.random()`), autoplay, or requestAnimationFrame loops. `check` rejects them.
 - Start animations in `mount` with `scene.animate` or the kit, with `at` in milliseconds or a cue name.
-- Done means `check` exits 0, `layout` exits 0 (or each remaining finding is marked `data-overlap-ok` on purpose), `verify` exits 0, and you looked at stills of every scene.
+- Done means `check` exits 0, `layout` exits 0 (or each remaining finding is marked `data-overlap-ok` on purpose), `verify` exits 0, and you looked at stills of every scene. Without a browser `layout`, `verify`, `still` and `render` cannot run: report which did not run instead of claiming done.
