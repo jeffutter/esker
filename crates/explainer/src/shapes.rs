@@ -8,6 +8,12 @@
 const BUILT_IN: &[(&str, &str)] = &[
     ("labelled-box", include_str!("shapes/labelled-box.svg")),
     ("arrow", include_str!("shapes/arrow.svg")),
+    ("node", include_str!("shapes/node.svg")),
+    ("cells", include_str!("shapes/cells.svg")),
+    ("cog", include_str!("shapes/cog.svg")),
+    ("lock-key", include_str!("shapes/lock-key.svg")),
+    ("card", include_str!("shapes/card.svg")),
+    ("cable", include_str!("shapes/cable.svg")),
 ];
 
 /// The JS module served as `/__shapes.js`. Also hashed into the render fingerprint
@@ -31,14 +37,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn module_exports_both_presets_as_json_strings() {
+    fn module_exports_all_presets_as_json_strings() {
         let m = shapes_module();
         let json = m
             .strip_prefix("export default ")
             .and_then(|s| s.strip_suffix(";\n"))
             .expect("module shape");
         let v: serde_json::Value = serde_json::from_str(json).expect("object literal is JSON");
-        for name in ["labelled-box", "arrow"] {
+        for name in [
+            "labelled-box",
+            "arrow",
+            "node",
+            "cells",
+            "cog",
+            "lock-key",
+            "card",
+            "cable",
+        ] {
             let src = v[name].as_str().unwrap_or_else(|| panic!("{name} missing"));
             assert!(
                 src.starts_with("<!-- params:"),

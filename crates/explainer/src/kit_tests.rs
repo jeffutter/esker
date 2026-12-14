@@ -26,6 +26,12 @@ row!(kit_mark, "kit-mark", 4);
 row!(kit_count, "kit-count", 4);
 row!(kit_dim, "kit-dim", 4);
 row!(shape_basic, "shape-basic", 4);
+row!(shape_node, "shape-node", 4);
+row!(shape_cells, "shape-cells", 4);
+row!(shape_cog, "shape-cog", 4);
+row!(shape_lock_key, "shape-lock-key", 4);
+row!(shape_card, "shape-card", 4);
+row!(shape_cable, "shape-cable", 4);
 // kit-fadeout passes at: "250ms", so this also covers a string `at` resolved through scene.at.
 row!(kit_fadeout, "kit-fadeout", 4);
 
@@ -152,12 +158,21 @@ async fn shape_presets_resolve_style_tokens_under_paper() {
             "(() => { const r = document.getElementById('scene-root').shadowRoot; \
              const rect = getComputedStyle(r.querySelector('#box rect')); \
              const p = getComputedStyle(r.querySelector('#arrow path')); \
-             return [rect.fill, rect.strokeWidth, p.strokeWidth].join('|') })()",
+             return [rect.fill, rect.strokeWidth, p.strokeWidth, \
+             getComputedStyle(r.querySelector('#node circle')).fill, \
+             getComputedStyle(r.querySelector('#cells rect')).strokeWidth, \
+             getComputedStyle(r.querySelector('#cog polygon')).fill, \
+             getComputedStyle(r.querySelector('#lock polygon, #lock rect')).fill, \
+             getComputedStyle(r.querySelector('#card rect')).fill, \
+             getComputedStyle(r.querySelector('#cable path')).strokeWidth].join('|') })()",
         )
         .await
         .unwrap();
     // --fill-yellow is #fbe9a6 and --stroke is 4px in the paper style.
-    assert_eq!(s, "rgb(251, 233, 166)|4px|4px");
+    assert_eq!(
+        s,
+        "rgb(251, 233, 166)|4px|4px|rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px"
+    );
     stage.close().await.unwrap();
 }
 

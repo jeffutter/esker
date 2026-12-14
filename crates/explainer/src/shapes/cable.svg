@@ -1,0 +1,4 @@
+<!-- params: half=150 step=40 -->
+<g>
+  <path d="M 0 0 L {{half}} 0 L {{half}} {{step}} l {{half}} 0" style="fill: none; stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+</g>

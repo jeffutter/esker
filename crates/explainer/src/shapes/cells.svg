@@ -1,0 +1,11 @@
+<!-- params: w=48 h=48 c1=yellow c2=yellow c3=yellow c4=yellow c5=yellow c6=yellow c7=yellow c8=yellow -->
+<svg width="1" height="1" overflow="visible">
+  <rect x="0" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c1}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="48" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c2}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="96" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c3}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="144" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c4}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="192" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c5}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="240" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c6}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="288" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c7}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+  <rect x="336" y="0" width="{{w}}" height="{{h}}" style="fill: var(--fill-{{c8}}); stroke: var(--color-fg); stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round"/>
+</svg>

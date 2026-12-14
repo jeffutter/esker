@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: 3da09cb71c7c3ad095ad0059a897da1cb3de1577673df2d8395871fe1ba56a5d
+hash: 43f45b2c91afe95fd6f7b8f4af20808c1ae19e4e1aa9134a4bd0ab1935baa0a3
 ---
 
 # Explainer
@@ -52,6 +52,7 @@ The steps:
    - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
      or `rise(scene, el, { at: "x+0.3s" })` for a kit effect).
+     For drawn parts, `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key, card, cable); `explainer docs kit` lists the params.
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.
