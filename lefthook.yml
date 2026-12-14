@@ -1,0 +1,35 @@
+# Git hooks, run by lefthook. Run `lefthook install` once after cloning (it
+# writes .git/hooks in this repository only); the development shell
+# (`nix develop`, or direnv via .envrc) puts lefthook and cargo-nextest on PATH.
+# Each command is a plain cargo command run from the repository root.
+#
+# `nix flake check` stays the full gate: it builds in the sandbox, where a
+# dependency cannot be missing, and it skips the browser-driven integration
+# tests. The pre-push test run here uses the dev shell's ESKER_BROWSER, so those
+# tests run too.
+
+pre-commit:
+  parallel: true
+  commands:
+    fmt:
+      run: cargo fmt -- {staged_files}
+      glob: "crates/**/*.rs"
+      stage_fixed: true
+    clippy:
+      run: cargo clippy --all-targets -- -D warnings
+      glob: "crates/**/*.rs"
+
+pre-push:
+  commands:
+    fmt:
+      run: cargo fmt --all --check
+    clippy:
+      run: cargo clippy --all-targets -- -D warnings
+    test:
+      run: cargo nextest run --workspace  # esker is binary-only, so there are no doctests
+    docs:
+      env:
+        RUSTDOCFLAGS: "-D warnings"
+      run: cargo doc --no-deps --workspace
+    skill:
+      run: cargo run -q -p esker -- skill --check skills/esker/SKILL.md

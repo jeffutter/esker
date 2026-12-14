@@ -3,3 +3,4 @@ target/
 probes/mac/deny/
 out/
 result
+.direnv

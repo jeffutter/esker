@@ -74,7 +74,7 @@
 
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
-            rustc cargo clippy rustfmt rust-analyzer
+            rustc cargo clippy rustfmt rust-analyzer lefthook cargo-nextest
             ffmpeg-headless
             # tsc 7 (the native compiler); `esker check` runs it when found, to type-check scenes
             typescript
