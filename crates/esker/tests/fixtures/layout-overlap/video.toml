@@ -32,3 +32,6 @@ id = "shape-over-text"
 
 [[scene]]
 id = "label-on-box"
+
+[[scene]]
+id = "gradient-over-text"

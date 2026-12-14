@@ -255,6 +255,20 @@ fn a_shape_painted_over_text_in_one_svg_is_found_and_the_other_arrangements_are_
 }
 
 #[test]
+fn a_gradient_filled_shape_painted_over_text_is_found() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "gradient-over-text"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert!(v["covered"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        ["text-media svg > text#label | svg > rect#x"]
+    );
+}
+
+#[test]
 fn covered_output_is_byte_identical_across_runs() {
     if !has_browser() {
         return;

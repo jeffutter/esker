@@ -168,12 +168,15 @@
 		return tested > 0;
 	};
 
+	// Whether an svg fill or stroke shows anything. A paint server (gradient, pattern) counts as
+	// showing, the opposite of alpha()'s default: here the doubt must report, not stay silent.
+	const paints = (c) => c.startsWith("url(") || alpha(c) > 0;
 	// Whether the svg shape m is painted above the text of a at some sampled point.
 	const paintedOver = (a, m) => {
 		if (!(a.el.compareDocumentPosition(m.el) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
 		const cs = getComputedStyle(m.el);
-		const fills = cs.fill !== "none" && alpha(cs.fill) > 0 && parseFloat(cs.fillOpacity) > 0;
-		const strokes = cs.stroke !== "none" && alpha(cs.stroke) > 0 && parseFloat(cs.strokeOpacity) > 0 &&
+		const fills = paints(cs.fill) && parseFloat(cs.fillOpacity) > 0;
+		const strokes = paints(cs.stroke) && parseFloat(cs.strokeOpacity) > 0 &&
 			parseFloat(cs.strokeWidth) > 0;
 		if (!fills && !strokes) return false;
 		const root = a.el.getRootNode();
