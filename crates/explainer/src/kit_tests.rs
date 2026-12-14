@@ -25,6 +25,8 @@ row!(kit_fade, "kit-fade", 4);
 row!(kit_mark, "kit-mark", 4);
 row!(kit_count, "kit-count", 4);
 row!(kit_dim, "kit-dim", 4);
+// kit-fadeout passes at: "250ms", so this also covers a string `at` resolved through scene.at.
+row!(kit_fadeout, "kit-fadeout", 4);
 
 /// Reads "dashoffset,fillopacity" of the first shape (the circle) at time `ms`.
 async fn circle_state(stage: &Stage, ms: f64) -> (f64, f64) {
@@ -103,5 +105,5 @@ fn kit_d_ts_declares_every_kit_export() {
         );
         found += 1;
     }
-    assert_eq!(found, 9, "kit.ts should export the nine effects");
+    assert_eq!(found, 10, "kit.ts should export the ten effects");
 }

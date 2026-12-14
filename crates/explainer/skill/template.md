@@ -44,7 +44,7 @@ The steps:
      `video.toml`, the directory and the take files together.
    - `scenes/<id>/narration.xml`: a `<speak>` element; `<mark name="x"/>` names a cue
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
-     or `scene.at("x")` for a kit effect's number).
+     or `rise(scene, el, { at: "x+0.3s" })` for a kit effect).
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.

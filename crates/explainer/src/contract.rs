@@ -222,8 +222,8 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
   the mark, from the take's word times. They work in scene code (`scene.animate(el, kf,
   { at: "x+0.3s" })`), in `explainer still --at x` and in the preview. An unknown name is an
   error that lists the known ones.
-- scene.cues is the name-to-milliseconds map. scene.at("x+0.3s") resolves a time to a number,
-  for kit effects, whose `at` option is a number: `rise(scene, el, { at: scene.at("x") })`.
+- scene.cues is the name-to-milliseconds map. scene.at("x+0.3s") resolves a time to a number.
+  Kit effects take a cue directly: `rise(scene, el, { at: "x+0.3s" })`.
 - A new scene needs scenes/<id>/index.html as well as scene.ts. Copy it from any scene that
   `explainer init` wrote (they are identical); render fails without it.
 - scene.random() is a seeded generator: the same sequence on every run.

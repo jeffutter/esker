@@ -4,8 +4,8 @@
 import type { SceneContext } from "./scene";
 
 export interface EffectOptions {
-	/** Start time in milliseconds from scene start. */
-	at?: number;
+	/** Start time: milliseconds from scene start, or a cue name such as "intro" or "intro+0.3s". */
+	at?: number | string;
 	/** Length in milliseconds. */
 	duration?: number;
 	/** CSS easing, default "linear". */
@@ -29,6 +29,8 @@ export function draw(scene: SceneLike, el: Element, o?: EffectOptions): void;
 export function build(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Highlighter sweep behind text. `color` is any CSS color, default yellow. */
 export function mark(scene: SceneLike, el: Element, o?: EffectOptions & { color?: string }): void;
+/** Fades from 1 to 0 and stays hidden. The element is visible before `at`. */
+export function fadeOut(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Fades to `to` (default 0.3) and stays there. */
 export function dim(scene: SceneLike, el: Element, o?: EffectOptions & { to?: number }): void;
 /** Counts the text from `from` (default 0) to `to`, written from the seek time alone. */
