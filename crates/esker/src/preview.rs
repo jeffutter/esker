@@ -382,7 +382,8 @@ struct Watching {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WatchBackend {
     Auto,
-    /// Treats the OS watcher as failed, as it is in a sandbox that forbids it.
+    /// Treats the OS watcher as failed, as it is in a sandbox that forbids it. Tests that do
+    /// not watch for reloads also use it, to avoid registering with the OS watcher.
     ForceFallback,
 }
 

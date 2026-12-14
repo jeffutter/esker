@@ -13,7 +13,14 @@ struct Server {
     _tmp: tempfile::TempDir,
 }
 
+/// A server for tests that never wait for a reload. It polls instead of using the OS watcher,
+/// because registering one (FSEvents) takes tens of seconds when `fseventsd` is busy.
 fn server() -> Server {
+    server_with(preview::WatchBackend::ForceFallback).0
+}
+
+/// A server on the OS watcher, for tests of which file changes reload.
+fn watched_server() -> Server {
     server_with(preview::WatchBackend::Auto).0
 }
 
@@ -34,7 +41,9 @@ fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
             let _ = p.serve().await;
         });
     });
-    let (url, fell_back) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    // A guard against a hung start, not a performance assertion: OS watcher registration has
+    // been measured at 43s on a loaded machine. A failed start drops `tx` and fails at once.
+    let (url, fell_back) = rx.recv_timeout(Duration::from_secs(60)).unwrap();
     let s = Server {
         url: url.trim_end_matches('/').to_string(),
         dir,
@@ -186,7 +195,7 @@ fn preview_refuses_path_traversal() {
 
 #[test]
 fn preview_editing_a_scene_sends_exactly_one_reload() {
-    let s = server();
+    let s = watched_server();
     let rx = subscribe(&s);
     touch(&s.dir.join("scenes/intro/scene.ts"));
     assert_eq!(reloads(&rx, Duration::from_secs(3)), 1);
@@ -196,7 +205,7 @@ fn preview_editing_a_scene_sends_exactly_one_reload() {
 #[test]
 fn preview_a_metadata_only_change_sends_no_reload() {
     use std::os::unix::fs::PermissionsExt;
-    let s = server();
+    let s = watched_server();
     let rx = subscribe(&s);
     let scene = s.dir.join("scenes/intro/scene.ts");
     std::fs::set_permissions(&scene, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -215,7 +224,7 @@ fn preview_falls_back_to_polling_and_still_reloads_on_edit() {
 
 #[test]
 fn preview_a_burst_of_edits_is_one_reload() {
-    let s = server();
+    let s = watched_server();
     let rx = subscribe(&s);
     for _ in 0..5 {
         touch(&s.dir.join("scenes/kit/scene.ts"));
@@ -225,7 +234,7 @@ fn preview_a_burst_of_edits_is_one_reload() {
 
 #[test]
 fn preview_video_toml_and_takes_reload_but_out_does_not() {
-    let s = server();
+    let s = watched_server();
     let rx = subscribe(&s);
     std::fs::create_dir_all(s.dir.join("out")).unwrap();
     touch(&s.dir.join("out/intro-0ms.png"));
@@ -339,7 +348,7 @@ fn preview_comment_resolves_with_a_note_and_reopens() {
 
 #[test]
 fn preview_writing_comments_sends_no_reload() {
-    let s = server();
+    let s = watched_server();
     let rx = subscribe(&s);
     #[expect(clippy::disallowed_macros, reason = "diagnostics for a failing test")]
     {
