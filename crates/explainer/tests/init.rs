@@ -55,6 +55,15 @@ fn init_then_check_passes_without_a_type_checker() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    // The sample uses the paper style and passes its raw-colour check with no findings.
+    let json = bin()
+        .args(["--json", "check"])
+        .arg(&dir)
+        .env("PATH", empty.path())
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(v["findings"].as_array().unwrap().len(), 0, "{v}");
 }
 
 #[test]
@@ -86,7 +95,7 @@ fn init_json_lists_the_files_and_refuses_a_second_run() {
     let out = bin().arg("--json").arg("init").arg(&dir).output().unwrap();
     assert_eq!(out.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["files"].as_array().unwrap().len(), 13);
+    assert_eq!(v["files"].as_array().unwrap().len(), 17);
     let again = bin().arg("init").arg(&dir).output().unwrap();
     // The sample's files already exist, and init refuses to overwrite them.
     assert_eq!(again.status.code(), Some(4));

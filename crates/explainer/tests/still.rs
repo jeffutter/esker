@@ -150,3 +150,33 @@ fn dir_defaults_to_the_current_directory() {
     assert_eq!(o.status.code(), Some(0), "{o:?}");
     assert!(dir.join("out/intro-500ms.png").is_file());
 }
+
+/// RGB of the pixel at (x, y) in a PNG.
+fn pixel(png_bytes: &[u8], x: usize, y: usize) -> [u8; 3] {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    let n = info.color_type.samples();
+    let at = (y * info.width as usize + x) * n;
+    [buf[at], buf[at + 1], buf[at + 2]]
+}
+
+#[test]
+fn the_init_sample_shows_the_paper_background() {
+    if !has_browser() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    for scene in ["intro", "kit", "outro"] {
+        let png = render_ok(
+            &dir,
+            scene,
+            "1.5s",
+            &tmp.path().join(format!("{scene}.png")),
+        );
+        assert_eq!(pixel(&png, 1270, 710), [0xfa, 0xf6, 0xec], "{scene}");
+    }
+}

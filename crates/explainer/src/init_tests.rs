@@ -29,6 +29,10 @@ fn writes_the_expected_file_set() {
             "scenes/outro/index.html",
             "scenes/outro/narration.xml",
             "scenes/outro/scene.ts",
+            "styles/paper/STYLE.md",
+            "styles/paper/fonts/caveat-700.woff2",
+            "styles/paper/fonts/nunito-400.woff2",
+            "styles/paper/tokens.css",
             "takes/intro.words.json",
             "takes/kit.words.json",
             "takes/outro.words.json",
@@ -182,4 +186,30 @@ fn kit_scene_follows_the_layout_guidance() {
     }
     // Only the root frame is absolutely positioned.
     assert_eq!(ts.matches("position: absolute").count(), 1);
+}
+
+#[test]
+fn the_project_names_the_paper_style_and_carries_an_editable_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_into(tmp.path());
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    assert!(toml.contains("style = \"paper\""), "{toml}");
+    let video = Video::load(&dir).unwrap();
+    assert_eq!(video.style.as_ref().unwrap().name, "paper");
+    assert!(dir.join("styles/paper/tokens.css").is_file());
+    assert!(dir.join("styles/paper/STYLE.md").is_file());
+}
+
+#[test]
+fn sample_scenes_take_colours_from_tokens_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_into(tmp.path());
+    for id in ["intro", "kit", "outro"] {
+        let ts = std::fs::read_to_string(dir.join("scenes").join(id).join("scene.ts")).unwrap();
+        assert!(ts.contains("var(--color-bg)"), "{id}");
+        assert!(
+            !ts.replace("#verbs", "").contains('#'),
+            "{id}: a raw colour"
+        );
+    }
 }

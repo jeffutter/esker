@@ -13,7 +13,7 @@ guessing, because the rules change with the binary.
 
 ## Read first, before writing a scene
 
-1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `voice`, `layout`.
+1. `explainer docs` lists topics: `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `voice`, `layout`, `style`.
 2. `explainer docs scene` is the scene contract. `explainer docs rules` lists every code `check`
    can report and what to use instead. `explainer docs kit` lists the effects (build, rise and others).
 3. `explainer schema video` is the shape of `video.toml`, `explainer schema timing` of `timing.toml`.
@@ -82,6 +82,16 @@ The steps:
 7. `explainer render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
    directories). With placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
+
+## Style
+
+- `video.toml` names the look: `style = "paper"`; `init` writes it and copies it to `styles/paper/`.
+- Read `explainer docs style <name>` for the chosen style only. It is short; do not read others.
+- Write `var(--color-fg)`, `var(--fill-blue)`, `var(--font-display)`, `var(--stroke)` in HTML and SVG,
+  never raw colours or fonts. `check` reports a raw colour in SVG as EX-SVG-COLOR.
+- Start a scene by copying one of the style's sample scenes. Styles are listed by a wrong name:
+  `style = "x"` fails with the available names.
+- To change the look, edit `styles/<name>/tokens.css`, not each scene.
 
 ## Layout
 

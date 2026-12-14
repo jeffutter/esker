@@ -135,6 +135,8 @@ Select it in video.toml with `style = "<name>"`. The name is lowercase letters, 
 The project's styles/<name>/ is used first, then the styles built into explainer. A project
 directory that is broken is an error; it does not fall back to a built-in of the same name.
 `explainer docs style <name>` prints that style's STYLE.md and nothing else.
+The built-in style is `paper`. `explainer init` names it in video.toml and writes a copy to
+styles/paper/, which you may edit; the sample scenes use its tokens, not raw colours.
 
 Validation, each failure naming the file and the fix:
 - tokens.css exists, is not empty, declares at least one custom property (`--name: value`) and

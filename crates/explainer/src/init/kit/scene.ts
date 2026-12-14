@@ -9,12 +9,12 @@ const scene: SceneModule = {
       <style>
         .frame { position: absolute; inset: 0; padding: 64px; box-sizing: border-box;
                  display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center;
-                 background: #1b4965; color: #f4f1de; font-family: system-ui, sans-serif }
-        h2 { margin: 0 0 16px; font-size: 56px }
-        p { margin: 0; max-width: 480px; font-size: 28px }
+                 background: var(--color-bg); color: var(--color-fg) }
+        h2 { margin: 0 0 var(--space-2); font: 700 var(--size-heading) var(--font-display) }
+        p { margin: 0; max-width: 480px; font: 400 var(--size-body) var(--font-body) }
         figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 16px }
         svg { max-width: 100%; height: auto }
-        figcaption { font-size: 24px }
+        figcaption { font: 400 var(--size-label) var(--font-body); color: var(--color-muted) }
       </style>
       <div class="frame">
         <div>
@@ -22,9 +22,9 @@ const scene: SceneModule = {
           <p>Text beside media sits in one grid.</p>
         </div>
         <figure>
-          <svg width="360" height="160" viewBox="0 0 360 160" fill="none" stroke="#f2c14e" stroke-width="8">
-            <rect x="10" y="10" width="140" height="140" rx="12"/>
-            <circle cx="260" cy="80" r="70"/>
+          <svg width="360" height="160" viewBox="0 0 360 160" style="fill: none; stroke: var(--color-fg); stroke-width: var(--stroke)">
+            <rect x="10" y="10" width="140" height="140" rx="12" style="fill: var(--fill-yellow)"/>
+            <circle cx="260" cy="80" r="70" style="fill: var(--fill-blue); stroke: var(--color-accent)"/>
           </svg>
           <figcaption>The caption reserves its own space</figcaption>
         </figure>

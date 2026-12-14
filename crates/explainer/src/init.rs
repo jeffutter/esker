@@ -9,6 +9,10 @@
 //! - `scenes/<id>/index.html`: `render` loads a page per scene, not a project. Whoever builds
 //!   page assembly deletes it from here.
 //!
+//! The sample names the built-in `paper` style in `video.toml` and carries a copy of it in
+//! `styles/paper/` (tokens, STYLE.md, fonts), so the project is self-contained and the style is
+//! editable. The sample scenes use its tokens, not raw colours.
+//!
 //! The sample goes in through `belay_cli::write_tree`, which checks every path and everything
 //! on disk before the first write, never follows a symlink below the directory, and replaces
 //! each file atomically. `init` accepts an existing directory and refuses only to overwrite:
@@ -19,6 +23,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::project::{Script, Take, TakeWord};
+use crate::style::built_in_tree;
 use belay_cli::{TreeError, TreeFile, write_tree};
 use belay_core::{Categorize, Category};
 
@@ -42,6 +47,9 @@ const SCENES: &[(&str, &str, &str)] = &[
 ];
 const VIDEO_TOML: &str = include_str!("init/video.toml");
 const INDEX_HTML: &str = include_str!("init/index.html");
+
+/// The built-in style the sample uses; `video.toml` names the same one.
+const STYLE: &str = "paper";
 
 const PLACEHOLDER_HASH: &str = "init-placeholder";
 /// Length given to each placeholder word.
@@ -104,11 +112,24 @@ pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
         Err(e) => return Err(env(dir, e)),
     }
 
-    let mut sources: Vec<(String, String)> = vec![("video.toml".into(), VIDEO_TOML.into())];
+    let mut sources: Vec<(String, Vec<u8>)> =
+        vec![("video.toml".into(), VIDEO_TOML.as_bytes().to_vec())];
     for (id, scene_ts, narration) in SCENES {
-        sources.push((format!("scenes/{id}/scene.ts"), (*scene_ts).into()));
-        sources.push((format!("scenes/{id}/narration.xml"), (*narration).into()));
-        sources.push((format!("scenes/{id}/index.html"), INDEX_HTML.into()));
+        sources.push((
+            format!("scenes/{id}/scene.ts"),
+            scene_ts.as_bytes().to_vec(),
+        ));
+        sources.push((
+            format!("scenes/{id}/narration.xml"),
+            narration.as_bytes().to_vec(),
+        ));
+        sources.push((
+            format!("scenes/{id}/index.html"),
+            INDEX_HTML.as_bytes().to_vec(),
+        ));
+    }
+    for (rel, bytes) in built_in_tree(STYLE).expect("the init style is built in") {
+        sources.push((format!("styles/{STYLE}/{rel}"), bytes));
     }
 
     // The spoken text comes from the sources just assembled, so the takes follow the narration.
@@ -116,10 +137,7 @@ pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
     let scratch = tempfile::tempdir().map_err(|e| env(Path::new("temporary directory"), e))?;
     write_tree(
         scratch.path(),
-        sources.iter().map(|(p, t)| TreeFile {
-            path: p,
-            bytes: t.as_bytes(),
-        }),
+        sources.iter().map(|(p, t)| TreeFile { path: p, bytes: t }),
     )
     .map_err(tree)?;
     let script = Script::load(scratch.path()).map_err(|e| InitError {
@@ -146,7 +164,10 @@ pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
             words,
         };
         let json = serde_json::to_string_pretty(&take).expect("a take serializes");
-        sources.push((format!("takes/{}.words.json", scene.id), json + "\n"));
+        sources.push((
+            format!("takes/{}.words.json", scene.id),
+            (json + "\n").into_bytes(),
+        ));
     }
     sources.sort();
 
@@ -169,10 +190,7 @@ pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
 
     write_tree(
         dir,
-        sources.iter().map(|(p, t)| TreeFile {
-            path: p,
-            bytes: t.as_bytes(),
-        }),
+        sources.iter().map(|(p, t)| TreeFile { path: p, bytes: t }),
     )
     .map_err(tree)?;
     Ok(sources.into_iter().map(|(p, _)| PathBuf::from(p)).collect())

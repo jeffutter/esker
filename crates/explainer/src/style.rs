@@ -76,6 +76,23 @@ pub fn built_in_file(style: &str, path: &str) -> Option<&'static [u8]> {
         .map(|(_, bytes)| *bytes)
 }
 
+/// The files of a built-in style as a project would hold them under `styles/<name>/`:
+/// `tokens.css`, `STYLE.md` and every font, as `(relative path, bytes)`. The sample scenes are
+/// reference material and are not included. `None` for any other name.
+pub fn built_in_tree(style: &str) -> Option<Vec<(String, Vec<u8>)>> {
+    let b = BUILT_IN.iter().find(|b| b.name == style)?;
+    let mut out = vec![
+        ("tokens.css".to_string(), b.tokens_css.as_bytes().to_vec()),
+        ("STYLE.md".to_string(), b.style_md.as_bytes().to_vec()),
+    ];
+    out.extend(
+        b.files
+            .iter()
+            .map(|(p, bytes)| ((*p).to_string(), bytes.to_vec())),
+    );
+    Some(out)
+}
+
 /// Sample scenes of a built-in style as `(id, scene.ts)`; empty for any other name.
 #[allow(
     dead_code,
