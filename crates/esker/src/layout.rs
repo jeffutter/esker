@@ -33,7 +33,7 @@ pub struct LayoutRect {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
 pub struct LayoutFinding {
     pub scene: String,
-    /// `text-text`, `text-media`, `off-canvas` or `clipped-text`.
+    /// `text-text`, `text-media`, `off-canvas`, `clipped-text` or `clipped-shape`.
     pub kind: String,
     /// Scene-local times at which it was seen, ascending.
     pub times_ms: Vec<Ms>,

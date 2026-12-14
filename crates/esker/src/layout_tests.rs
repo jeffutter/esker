@@ -197,7 +197,9 @@ fn plan_uses_the_marks_of_each_scene_and_can_pick_one_scene() {
             ("covered", &[0, 600, 1167][..]),
             ("see-through", &[0, 600, 1167][..]),
             ("partial", &[0, 600, 1167][..]),
-            ("text-over-text", &[0, 600, 1167][..])
+            ("text-over-text", &[0, 600, 1167][..]),
+            ("clipped-shape", &[0, 600, 1167][..]),
+            ("shape-edge", &[0, 600, 1167][..])
         ]
     );
     let one = plan(&video, &dir, Some("clean"), DEFAULT_MIN_AREA).unwrap();

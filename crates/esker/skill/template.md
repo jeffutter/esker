@@ -55,7 +55,7 @@ The steps:
    `check` again. Add `--json` for machine output (a pipe or an agent session gets JSON by default; `--text` forces text). A leftover take with no scene is a warning on stderr.
 3. `esker layout <dir>` after `check` and before `render`. It needs a browser. It draws each scene at
    its start, every narration mark, its midpoint and its end, and lists text over text, text over
-   an image, canvas, video or svg shape, elements outside the canvas and text clipped by overflow
+   an image, canvas, video or svg shape, elements outside the canvas text clipped by overflow and svg shapes cut by a clipping svg
    (`docs layout`). Exit 0 clean, 1 findings: each line has the scene, the times, the selectors,
    their boxes and the area in square pixels. Look at a `still` at that time, then fix real
    overlaps. Silence an intended one (a label on a picture, stacked layers) by putting
@@ -121,6 +121,8 @@ elements at sampled times; `esker docs layout` lists the findings, the `covered`
   reserve space. Never float them over the media's box.
 - Size media with width, max-width and `object-fit`, not fixed pixel offsets. Give text a `max-width` and
   let it wrap; a fixed height clips it.
+- svg draws outside its box by default (esker sets `overflow: visible`), so a stroke at an svg edge is
+  not clipped. Do not set `overflow: hidden` on an svg unless you want the cut; `layout` reports it as `clipped-shape`.
 - Animate with transform and opacity (`rise`, `fade`, `build`) so animation does not reflow neighbours.
 - Run `esker layout`, then `still` at several times (Loop step 4), before `render`.
 

@@ -20,3 +20,9 @@ id = "partial"
 
 [[scene]]
 id = "text-over-text"
+
+[[scene]]
+id = "clipped-shape"
+
+[[scene]]
+id = "shape-edge"

@@ -443,6 +443,15 @@ shadow roots, and reports:
                 not compared. Only the element's box is measured, not what a canvas draws.
   off-canvas    an element is partly or wholly outside the video size (the outermost one only)
   clipped-text  text is cut off by its own or an ancestor's overflow: hidden or clip
+  clipped-shape an svg shape (rect, circle, ellipse, path, polygon, polyline, image, use) reaches
+                outside the outermost <svg> that holds it, stroke included, and that svg clips
+
+esker sets `overflow: visible` on every svg, so strokes at an svg edge are drawn whole (the browser
+default is hidden, which halves a box stroke at x=0). clipped-shape therefore fires only when a
+scene turns clipping back on (`svg { overflow: hidden }`). The stroke is estimated as half the
+stroke width, scaled by the svg's transform, on every side of the shape's box; miter spikes,
+markers and vector-effect non-scaling-stroke are not modelled, and nested svg elements are not
+checked. A thin stroke cut off a small shape can fall below --min-area.
 
 Covered: a text-text or text-media overlap where one text is hidden completely behind an opaque
 element is not a finding. It goes in a separate `covered` list (same fields, a `covered  ` prefix in
@@ -459,7 +468,7 @@ skipped, so an element that has not faded in yet is not reported until it shows.
 
 Each finding has the scene, the times it was seen at (scene-local ms), CSS selectors (`>>>`
 crosses a shadow root), one rect {x,y,w,h} per selector and `overlap_area` in square pixels
-(for off-canvas the part outside, for clipped-text the part cut off). Text output is one line
+(for off-canvas the part outside, for clipped-text and clipped-shape the part cut off). Text output is one line
 per finding:  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
 
 Reading and silencing findings:
@@ -623,10 +632,24 @@ mod tests {
     fn layout_doc_and_skill_name_the_opt_out_and_threshold() {
         let t = docs("layout").unwrap();
         let skill = include_str!("../../../skills/esker/SKILL.md");
-        for w in ["data-overlap-ok", "--min-area", "100", "covered"] {
+        for w in [
+            "data-overlap-ok",
+            "--min-area",
+            "100",
+            "covered",
+            "clipped-shape",
+            "overflow: visible",
+        ] {
             assert!(t.contains(w), "doc {w}");
         }
-        for w in ["esker layout", "data-overlap-ok", "--min-area", "covered"] {
+        for w in [
+            "esker layout",
+            "data-overlap-ok",
+            "--min-area",
+            "covered",
+            "clipped-shape",
+            "overflow",
+        ] {
             assert!(skill.contains(w), "skill {w}");
         }
     }

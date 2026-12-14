@@ -5,6 +5,7 @@
 // in `covered` instead of `findings`: every point of a 3x3 grid over each of its text rects has an
 // opaque, non-media element painted above it (root.elementsFromPoint, so pointer-events: none
 // elements are never covers).
+// A `clipped-shape` finding is an svg shape (stroke included) cut by the svg that holds it.
 // Only DOM geometry is used. Elements in the page and in open shadow roots are visited; an
 // element with a `data-overlap-ok` attribute, and everything inside it, is never reported.
 (({ minArea, w, h }) => {
@@ -227,6 +228,44 @@
 			if (best.e !== t.el) parts.push({ sel: selector(best.e), rect: best.r });
 			push("clipped-text", parts, best.lost);
 		}
+	}
+
+	// 5: an svg shape whose geometry, stroke included, falls outside an outermost svg that clips
+	// (esker sets overflow visible, so this needs a scene to turn clipping back on). The stroke is
+	// estimated as half the stroke width times the CTM scale on every side; miter spikes, markers
+	// and vector-effect non-scaling-stroke are not modelled. Nested svg elements are not checked.
+	for (const s of items) {
+		if (!(s.el instanceof SVGElement) || !SHAPES.has(s.el.localName)) continue;
+		const root = svgRoot(s.el);
+		if (!root) continue;
+		const rcs = getComputedStyle(root);
+		const clipX = rcs.overflowX !== "visible";
+		const clipY = rcs.overflowY !== "visible";
+		if (!clipX && !clipY) continue;
+		const cs = getComputedStyle(s.el);
+		let half = 0;
+		if (cs.stroke !== "none") {
+			const sw = parseFloat(cs.strokeWidth);
+			const m = s.el.getScreenCTM();
+			const scale = m ? Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 1;
+			if (sw > 0) half = (sw * scale) / 2;
+		}
+		const p = {
+			left: s.rect.left - half,
+			top: s.rect.top - half,
+			right: s.rect.right + half,
+			bottom: s.rect.bottom + half,
+		};
+		const rr = root.getBoundingClientRect();
+		const clip = {
+			left: clipX ? rr.left : -1e9,
+			right: clipX ? rr.right : 1e9,
+			top: clipY ? rr.top : -1e9,
+			bottom: clipY ? rr.bottom : 1e9,
+		};
+		const lost = area(p) - inter(p, clip);
+		if (tiny(lost)) continue;
+		push("clipped-shape", [s, { sel: selector(root), rect: rr }], lost);
 	}
 
 	const order = (a, b) =>

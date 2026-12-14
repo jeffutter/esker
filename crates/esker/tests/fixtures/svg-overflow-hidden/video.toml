@@ -1,0 +1,8 @@
+schema = 1
+title = "Svg overflow fixture"
+size = [400, 300]
+fps = 30
+voice = "narrator"
+
+[[scene]]
+id = "main"

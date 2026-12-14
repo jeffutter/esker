@@ -192,6 +192,13 @@ async function boot() {
 			return a;
 		},
 	};
+	// Base sheet for every scene, with or without a style. The UA default is
+	// svg:not(:root) { overflow: hidden }, which cuts a stroke centred on the svg edge in half;
+	// this also overrides an overflow="hidden" presentation attribute. :where keeps specificity
+	// at 0 so a scene's own `svg { overflow: hidden }` or inline style still wins.
+	const base = new CSSStyleSheet();
+	base.replaceSync(":where(svg) { overflow: visible }");
+	root.adoptedStyleSheets = [...root.adoptedStyleSheets, base];
 	await loadStyle(root);
 	await def.mount?.(root, scene);
 	// Stop every animation at 0 before the first frame is drawn. One that runs in

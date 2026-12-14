@@ -83,6 +83,21 @@ fn the_known_problems_are_found_and_the_rest_is_not() {
 }
 
 #[test]
+fn a_shape_cut_by_a_clipping_svg_is_found_and_the_default_overflow_is_clean() {
+    if !has_browser() {
+        return;
+    }
+    let (code, f) = findings(&["--scene", "clipped-shape"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(kinds_and_ids(&f), ["clipped-shape svg > rect#edge | svg"]);
+    // 8px stroke, half outside on the left: 4 x (150 + 8) of the painted box is lost.
+    assert_eq!(f[0]["overlap_area"], 632.0);
+    let (code, f) = findings(&["--scene", "shape-edge"]);
+    assert_eq!(code, Some(0));
+    assert!(f.is_empty(), "{f:?}");
+}
+
+#[test]
 fn a_clean_scene_exits_zero_with_the_ok_line() {
     if !has_browser() {
         return;

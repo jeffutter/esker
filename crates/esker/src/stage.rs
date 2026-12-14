@@ -687,6 +687,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_svg_box_at_the_svg_edge_keeps_its_whole_stroke_unless_the_scene_clips() {
+        let Some(path) = browser() else { return };
+        // The rect sits at x=0 of an svg placed at left:100px; its 20px stroke covers x 90..110,
+        // so x=95 is outside the svg's own box.
+        let s = Stage::launch(&path, &style_scene("svg-overflow"), (400, 300))
+            .await
+            .unwrap();
+        let png = s.frame_at(0.0).await.unwrap();
+        assert_eq!(pixel(&png, 95, 150), [0, 255, 0], "stroke outside the svg");
+        assert_eq!(pixel(&png, 105, 150), [0, 255, 0], "stroke inside the svg");
+        s.close().await.unwrap();
+
+        let s = Stage::launch(&path, &style_scene("svg-overflow-hidden"), (400, 300))
+            .await
+            .unwrap();
+        let png = s.frame_at(0.0).await.unwrap();
+        assert_eq!(
+            pixel(&png, 95, 150),
+            [0x12, 0x26, 0x3a],
+            "a scene's own svg overflow: hidden still clips"
+        );
+        assert_eq!(pixel(&png, 105, 150), [0, 255, 0]);
+        s.close().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn the_built_in_paper_style_renders_its_bundled_fonts_identically_twice() {
         let Some(path) = browser() else { return };
         let s = Stage::launch(&path, &style_scene("style-paper"), (640, 360))
