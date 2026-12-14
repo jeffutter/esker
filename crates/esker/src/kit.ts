@@ -200,3 +200,96 @@ export function shape(
 	target.appendChild(g);
 	return g;
 }
+
+const CONNECT_SIDES = ["top", "right", "bottom", "left", "auto"];
+
+/** The element's bounding box in its SVG's user space (viewBox units), robust to transforms. */
+function boxInSvg(el: SVGGraphicsElement, svg: SVGSVGElement): { x0: number; y0: number; x1: number; y1: number } {
+	const m = svg.getScreenCTM()!.inverse().multiply(el.getScreenCTM()!);
+	const b = el.getBBox();
+	const pts = [
+		[b.x, b.y],
+		[b.x + b.width, b.y],
+		[b.x, b.y + b.height],
+		[b.x + b.width, b.y + b.height],
+	].map(([x, y]) => new DOMPoint(x, y).matrixTransform(m));
+	const xs = pts.map((p) => p.x);
+	const ys = pts.map((p) => p.y);
+	return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/**
+ * Draws an arrow from `fromEl` to `toEl` (SVG elements in the same <svg>) whose visible tip
+ * lies on the border of `toEl`, whatever the stroke width. The head is a closed path drawn here
+ * (no <marker>), so no refX or markerUnits is involved. `side` is the side of `toEl` the tip lands
+ * on (default "auto": the side facing `fromEl`). Borders are the geometric bounding boxes (getBBox,
+ * stroke excluded), measured at mount from the elements' resting geometry. Returns the new <g>;
+ * its head path carries data-tip="x,y", the visible tip in the SVG's user space.
+ */
+export function connect(
+	scene: SceneLike,
+	fromEl: Element,
+	toEl: Element,
+	o: { side?: string; label?: string; stroke?: string; strokeWidth?: number; headSize?: number } = {},
+): SVGGElement {
+	void scene;
+	for (const [n, el] of [["fromEl", fromEl], ["toEl", toEl]] as const) {
+		if (!(el instanceof SVGGraphicsElement) || !el.ownerSVGElement) {
+			throw new Error(`connect: ${n} must be an SVG graphics element inside an <svg>`);
+		}
+	}
+	const svg = (toEl as SVGGraphicsElement).ownerSVGElement!;
+	if ((fromEl as SVGGraphicsElement).ownerSVGElement !== svg) throw new Error("connect: fromEl and toEl must be in the same <svg>");
+	const side = o.side ?? "auto";
+	if (!CONNECT_SIDES.includes(side)) throw new Error(`connect: unknown side "${side}"; valid sides: ${CONNECT_SIDES.join(", ")}`);
+	const a = boxInSvg(fromEl as SVGGraphicsElement, svg);
+	const b = boxInSvg(toEl as SVGGraphicsElement, svg);
+	const ac = { x: (a.x0 + a.x1) / 2, y: (a.y0 + a.y1) / 2 };
+	const bc = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 };
+	let s = side;
+	if (s === "auto") {
+		const dx = ac.x - bc.x;
+		const dy = ac.y - bc.y;
+		s = Math.abs(dx) / (b.x1 - b.x0 || 1) > Math.abs(dy) / (b.y1 - b.y0 || 1) ? (dx < 0 ? "left" : "right") : dy < 0 ? "top" : "bottom";
+	}
+	const end = { left: { x: b.x0, y: bc.y }, right: { x: b.x1, y: bc.y }, top: { x: bc.x, y: b.y0 }, bottom: { x: bc.x, y: b.y1 } }[s]!;
+	const start = { left: { x: a.x1, y: ac.y }, right: { x: a.x0, y: ac.y }, top: { x: ac.x, y: a.y1 }, bottom: { x: ac.x, y: a.y0 } }[s]!;
+	const sw = o.strokeWidth ?? 3;
+	const size = o.headSize ?? 10 + 2 * sw;
+	const stroke = o.stroke ?? "var(--color-fg)";
+	const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
+	const d = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
+	// The head's round-joined outline extends sw/2 past its geometric tip, so pull the tip back.
+	const tip = { x: end.x - (d.x * sw) / 2, y: end.y - (d.y * sw) / 2 };
+	const base = { x: tip.x - d.x * size, y: tip.y - d.y * size };
+	const hw = size * 0.45;
+	const NS = "http://www.w3.org/2000/svg";
+	const g = document.createElementNS(NS, "g");
+	const line = document.createElementNS(NS, "line");
+	line.setAttribute("x1", String(start.x));
+	line.setAttribute("y1", String(start.y));
+	line.setAttribute("x2", String(base.x));
+	line.setAttribute("y2", String(base.y));
+	line.setAttribute("stroke", stroke);
+	line.setAttribute("stroke-width", String(sw));
+	const head = document.createElementNS(NS, "path");
+	head.setAttribute("d", `M${tip.x} ${tip.y}L${base.x - d.y * hw} ${base.y + d.x * hw}L${base.x + d.y * hw} ${base.y - d.x * hw}Z`);
+	head.setAttribute("fill", stroke);
+	head.setAttribute("stroke", stroke);
+	head.setAttribute("stroke-width", String(sw));
+	head.setAttribute("stroke-linejoin", "round");
+	head.setAttribute("data-tip", `${end.x},${end.y}`);
+	g.append(line, head);
+	if (o.label !== undefined) {
+		const t = document.createElementNS(NS, "text");
+		t.setAttribute("x", String((start.x + base.x) / 2));
+		t.setAttribute("y", String((start.y + base.y) / 2 - sw - 4));
+		t.setAttribute("text-anchor", "middle");
+		t.setAttribute("fill", "var(--color-fg)");
+		t.setAttribute("style", "font-family:var(--font-body);font-size:var(--size-label)");
+		t.textContent = o.label;
+		g.appendChild(t);
+	}
+	svg.appendChild(g);
+	return g;
+}

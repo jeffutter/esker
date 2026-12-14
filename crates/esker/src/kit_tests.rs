@@ -192,5 +192,69 @@ fn kit_d_ts_declares_every_kit_export() {
         );
         found += 1;
     }
-    assert_eq!(found, 11, "kit.ts should export the ten effects and shape");
+    assert_eq!(
+        found, 12,
+        "kit.ts should export the ten effects, shape and connect"
+    );
+}
+
+/// Every connect() head's visible tip lies on the target's border within 0.5px, at stroke widths
+/// 2 and 8. Checked two ways: the data-tip the kit reports, and the head's own geometry (its
+/// getBBox extreme in the travel direction plus half the stroke width), which does not trust it.
+#[tokio::test]
+async fn connect_tip_lies_on_target_border() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-connect"), SIZE)
+        .await
+        .unwrap();
+    let out = stage
+        .eval_string(
+            "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+             const cases = [['c-r2','r','left'],['c-r8','r','left'],['c-l2','l','right'],['c-l8','l','right'], \
+             ['c-b2','b','top'],['c-b8','b','top'],['c-t2','t','bottom'],['c-t8','t','bottom']]; \
+             return cases.map(([g, t, side]) => { \
+               const gr = r.getElementById(g); const head = gr.querySelector('path'); \
+               const sw = Number(head.getAttribute('stroke-width')); \
+               const tb = r.getElementById(t).getBBox(); const hb = head.getBBox(); \
+               const [tx, ty] = head.getAttribute('data-tip').split(',').map(Number); \
+               const border = { left: tb.x, right: tb.x + tb.width, top: tb.y, bottom: tb.y + tb.height }[side]; \
+               const rep = side === 'left' || side === 'right' ? tx : ty; \
+               const geo = { left: hb.x + hb.width, right: hb.x, top: hb.y + hb.height, bottom: hb.y }[side]; \
+               const sign = side === 'left' || side === 'top' ? 1 : -1; \
+               return [g, Math.abs(rep - border), Math.abs(geo + sign * sw / 2 - border)].join(':'); \
+             }).join(' ') })()",
+        )
+        .await
+        .unwrap();
+    for item in out.split(' ') {
+        let parts: Vec<&str> = item.split(':').collect();
+        let (reported, geometric): (f64, f64) =
+            (parts[1].parse().unwrap(), parts[2].parse().unwrap());
+        assert!(reported <= 0.5, "{item}: reported tip off the border");
+        assert!(geometric <= 0.5, "{item}: head geometry off the border");
+    }
+    assert_eq!(out.split(' ').count(), 8, "{out}");
+}
+
+#[tokio::test]
+async fn connect_rejects_a_bad_side_and_mixed_svgs() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-connect"), SIZE)
+        .await
+        .unwrap();
+    let msg = stage
+        .eval_string(
+            "(async () => { const k = await import('/__kit.js'); const r = document.getElementById('scene-root').shadowRoot; \
+             const a = r.getElementById('a'); const out = []; \
+             try { k.connect({}, a, r.getElementById('r'), { side: 'middle' }) } catch (e) { out.push(e.message) } \
+             try { k.connect({}, a, r.host) } catch (e) { out.push(e.message) } \
+             return out.join(' | ') })()",
+        )
+        .await
+        .unwrap();
+    assert!(
+        msg.contains("unknown side \"middle\"; valid sides: top, right, bottom, left, auto"),
+        "{msg}"
+    );
+    assert!(msg.contains("must be an SVG graphics element"), "{msg}");
 }

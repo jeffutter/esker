@@ -408,3 +408,27 @@ mod shape_rule {
         assert!(bad[0].message.contains("nearest: size"), "{bad:?}");
     }
 }
+
+mod connect_rule {
+    use crate::check::scan_source;
+
+    fn messages(src: &str) -> Vec<String> {
+        scan_source(src, &[], None, None)
+            .into_iter()
+            .inspect(|h| assert_eq!(h.code, "EX-CONNECT", "{src}"))
+            .map(|h| h.message)
+            .collect()
+    }
+
+    #[test]
+    fn unknown_literal_side_names_the_nearest() {
+        let m = messages("connect(scene, a, b, { side: \"botom\" });");
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(m[0].contains("nearest: bottom"), "{m:?}");
+    }
+
+    #[test]
+    fn valid_and_non_literal_sides_are_skipped() {
+        assert!(messages("connect(scene, a, b, { side: \"left\", label: \"x\" }); connect(scene, a, b, { side: s });").is_empty());
+    }
+}

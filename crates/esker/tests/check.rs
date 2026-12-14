@@ -85,6 +85,7 @@ const CASES: &[(&str, &str, u64)] = &[
     ("check-ex-iframe", "EX-IFRAME", 3),
     ("check-ex-svg-color", "EX-SVG-COLOR", 3),
     ("check-ex-shape", "EX-SHAPE", 3),
+    ("check-ex-connect", "EX-CONNECT", 3),
     ("check-parse-error", "EX-PARSE", 1),
     ("check-no-scene", "EX-NO-SCENE", 1),
 ];

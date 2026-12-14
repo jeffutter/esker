@@ -60,3 +60,27 @@ export interface ShapeParams {
  * changes every scene that uses it.
  */
 export function shape(scene: SceneLike, name: string, params?: ShapeParams): SVGGElement;
+
+/** Options of `connect()`. */
+export interface ConnectOptions {
+	/** Side of `toEl` the tip lands on: "top", "right", "bottom", "left" or "auto" (default: the side facing `fromEl`). */
+	side?: "top" | "right" | "bottom" | "left" | "auto";
+	/** Text drawn above the middle of the arrow. */
+	label?: string;
+	/** Any CSS colour or token, default var(--color-fg). */
+	stroke?: string;
+	/** Shaft and head outline width in SVG units, default 3. */
+	strokeWidth?: number;
+	/** Head length in SVG units, default 10 + 2 * strokeWidth. */
+	headSize?: number;
+}
+/**
+ * Draws an arrow from `fromEl` to `toEl` (SVG elements in the same <svg>) whose visible tip lies
+ * on the border of `toEl`, independent of stroke width. The head is a closed path drawn by
+ * connect (no <marker>, so no refX), which is why to prefer it over a hand-placed line with a
+ * marker. Borders are geometric bounding boxes (getBBox, stroke excluded), measured at mount from
+ * the elements' resting geometry; animated transforms are not re-measured. Returns the new <g>;
+ * its head path has data-tip="x,y". Throws on an unknown side, a non-SVG element or elements in
+ * different SVGs. Call it from mount.
+ */
+export function connect(scene: SceneLike, fromEl: Element, toEl: Element, o?: ConnectOptions): SVGGElement;

@@ -2,7 +2,7 @@
 name: esker
 description: Make a narrated video from a project of scenes (video.toml, narration.xml, scene.ts) with the `esker` CLI. Use when asked to author, check, preview or render a narrated video.
 esker_version: 0.1.0
-hash: d4c342c2e1eaf1b807a825521d8b028e4fb8c8bbe1f3c83ed4f3bd8460b2755d
+hash: 8dc248f29f3f3fe5179ee33ff1eba1ef5208c0b50876fc40f3675d0ae8e527b2
 ---
 
 # Esker
@@ -53,6 +53,7 @@ The steps:
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
      or `rise(scene, el, { at: "x+0.3s" })` for a kit effect).
      For drawn parts, `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key, card, cable); `esker docs shapes` lists every shape with its params and defaults, and `check` flags an unknown shape or param with the nearest valid names (EX-SHAPE). Your own shapes live in `shapes/<name>.svg` (same format; a file named like a preset replaces it).
+     For arrows between boxes use `connect(scene, fromEl, toEl, { side, label })` instead of a hand-placed line with a marker: it measures both SVG elements and draws a head whose tip lies on the border of `toEl`, whatever the stroke width (`check` flags an unknown literal `side`, EX-CONNECT).
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.

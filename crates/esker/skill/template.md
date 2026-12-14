@@ -46,6 +46,7 @@ The steps:
      (usable in `still --at`, the preview and scene code: `scene.animate(el, kf, { at: "x+0.3s" })`,
      or `rise(scene, el, { at: "x+0.3s" })` for a kit effect).
      For drawn parts, `shape(scene, name, params)` inserts a preset (labelled-box, arrow, node, cells, cog, lock-key, card, cable); `esker docs shapes` lists every shape with its params and defaults, and `check` flags an unknown shape or param with the nearest valid names (EX-SHAPE). Your own shapes live in `shapes/<name>.svg` (same format; a file named like a preset replaces it).
+     For arrows between boxes use `connect(scene, fromEl, toEl, { side, label })` instead of a hand-placed line with a marker: it measures both SVG elements and draws a head whose tip lies on the border of `toEl`, whatever the stroke width (`check` flags an unknown literal `side`, EX-CONNECT).
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`.
    - `scenes/<id>/index.html`: a new scene needs this file, copied from any scene `init` wrote
      (they are identical). Render fails without it.

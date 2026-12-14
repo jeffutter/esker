@@ -168,7 +168,11 @@ const SHAPES_DOC: &str = r#"shape(scene, name, params) inserts a drawn part as r
 labelled-box, arrow, node, cells, cog, lock-key, card and cable; every shape also takes x, y and
 into. Run `esker docs shapes` inside a project for each shape's params and defaults, including
 the project's own shapes/<name>.svg. `esker check` reports an unknown shape or param (EX-SHAPE)
-with the nearest valid names."#;
+with the nearest valid names.
+
+connect(scene, fromEl, toEl, { side, label }) draws an arrow between two SVG elements in one <svg>
+with the tip on the border of toEl; use it instead of a hand-placed line with a marker.
+`esker check` reports an unknown literal side (EX-CONNECT)."#;
 
 const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
 

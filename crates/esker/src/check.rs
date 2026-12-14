@@ -118,6 +118,11 @@ pub const RULES: &[Rule] = &[
         use_instead: "a listed shape and its params: esker docs shapes",
     },
     Rule {
+        code: "EX-CONNECT",
+        reason: "connect() is given a side that does not exist (checked for a literal side)",
+        use_instead: "one of top, right, bottom, left, auto",
+    },
+    Rule {
         code: "EX-SVG-COLOR",
         reason: "a hard-coded colour in SVG ignores the style (checked only when video.toml sets a style). Opt out per element with a data-raw-color attribute, or per line with `// esker-allow EX-SVG-COLOR` on the source line above",
         use_instead: "a style colour token: var(--name)",
@@ -351,6 +356,41 @@ impl<'s> Scanner<'s> {
                     "EX-SHAPE",
                     p.span.start,
                     format!("shape \"{name_str}\" has no param \"{key}\"; nearest: {near}"),
+                );
+            }
+        }
+    }
+
+    /// EX-CONNECT for `connect(scene, a, b, { side: "<literal>" })`: a literal side that is not
+    /// one of top/right/bottom/left/auto. Non-literal arguments are skipped.
+    fn check_connect_call(&mut self, it: &CallExpression) {
+        let Expression::Identifier(callee) = it.callee.get_inner_expression() else {
+            return;
+        };
+        if callee.name != "connect" {
+            return;
+        }
+        let Some(Argument::ObjectExpression(opts)) = it.arguments.get(3) else {
+            return;
+        };
+        for p in &opts.properties {
+            let ObjectPropertyKind::ObjectProperty(p) = p else {
+                continue;
+            };
+            if p.key.static_name().is_none_or(|k| k != "side") {
+                continue;
+            }
+            let Expression::StringLiteral(v) = p.value.get_inner_expression() else {
+                continue;
+            };
+            let side = v.value.display().to_string();
+            const SIDES: [&str; 5] = ["top", "right", "bottom", "left", "auto"];
+            if !SIDES.contains(&side.as_str()) {
+                let near = nearest(&side, &SIDES).join(", ");
+                self.hit(
+                    "EX-CONNECT",
+                    v.span.start,
+                    format!("unknown side \"{side}\"; nearest: {near}"),
                 );
             }
         }
@@ -974,6 +1014,7 @@ impl<'a, 's> Visit<'a> for Scanner<'s> {
             }
         }
         self.check_shape_call(it);
+        self.check_connect_call(it);
         if let Some((obj, prop)) = simple_member(&it.callee) {
             match (obj.as_str(), prop.as_str()) {
                 ("Date", "now") => self.hit("EX-CLOCK", at, "Date.now reads the wall clock"),
