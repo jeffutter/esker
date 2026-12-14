@@ -248,6 +248,24 @@ async fn shape_presets_resolve_style_tokens_under_paper() {
     stage.close().await.unwrap();
 }
 
+/// Each box starts where the one before it ends, at a width larger than the default 48.
+#[tokio::test]
+async fn cells_boxes_do_not_overlap_at_a_larger_width() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("shape-cells-wide"), SIZE)
+        .await
+        .unwrap();
+    let s = stage
+        .eval_string(
+            "[...document.getElementById('scene-root').shadowRoot.querySelectorAll('#a rect')] \
+             .map((r) => { const b = r.getBBox(); return `${b.x}+${b.width}`; }).join(' ')",
+        )
+        .await
+        .unwrap();
+    assert_eq!(s, "0+96 96+96 192+96 288+96 384+96 480+96 576+96 672+96");
+    stage.close().await.unwrap();
+}
+
 #[test]
 fn kit_d_ts_declares_every_kit_export() {
     let ts = include_str!("kit.ts");
