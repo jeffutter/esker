@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::project::Video;
 use crate::strip::{line_col, typescript_source_type};
+use crate::style::{ColorToken, parse_color};
 
 pub struct Rule {
     pub code: &'static str,
@@ -110,6 +111,11 @@ pub const RULES: &[Rule] = &[
         reason: "iframes are untested",
         use_instead: "inline the content",
     },
+    Rule {
+        code: "EX-SVG-COLOR",
+        reason: "a hard-coded colour in SVG ignores the style (checked only when video.toml sets a style). Opt out per element with a data-raw-color attribute, or per line with `// explainer-allow EX-SVG-COLOR` on the source line above",
+        use_instead: "a style colour token: var(--name)",
+    },
 ];
 
 pub(crate) fn rule(code: &str) -> &'static Rule {
@@ -156,6 +162,8 @@ pub(crate) struct Hit {
 /// Scan every scene of `video` under project directory `dir`. Findings are in scene order, then
 /// source order.
 pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
+    let style_tokens = video.style.as_ref().map(|s| s.color_tokens());
+    let tokens = style_tokens.as_deref().filter(|t| !t.is_empty());
     let mut out = Vec::new();
     for scene in &video.scenes {
         let scene_dir = dir.join("scenes").join(&scene.id);
@@ -184,7 +192,7 @@ pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
         };
         // Local asset references resolve against the scene directory, then the project.
         let roots = [scene_dir, dir.to_path_buf()];
-        for hit in scan_source(&source, &roots) {
+        for hit in scan_source(&source, &roots, tokens) {
             let (line, col) = line_col(&source, hit.offset);
             out.push(finding(&hit, line, col));
         }
@@ -193,8 +201,13 @@ pub fn scan(dir: &Path, video: &Video) -> Vec<Finding> {
 }
 
 /// Scan one scene's TypeScript source. `roots` are the directories local asset references are
-/// looked up in. Hits come back in source order.
-pub(crate) fn scan_source(source: &str, roots: &[PathBuf]) -> Vec<Hit> {
+/// looked up in. `tokens` are the style's colour tokens; `None` turns EX-SVG-COLOR off. Hits come
+/// back in source order.
+pub(crate) fn scan_source(
+    source: &str,
+    roots: &[PathBuf],
+    tokens: Option<&[ColorToken]>,
+) -> Vec<Hit> {
     let source_type = typescript_source_type("scene.ts").expect("scene.ts is TypeScript");
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -208,6 +221,7 @@ pub(crate) fn scan_source(source: &str, roots: &[PathBuf]) -> Vec<Hit> {
     let mut scanner = Scanner {
         source,
         roots,
+        tokens,
         hits: Vec::new(),
         seek_depth: 0,
     };
@@ -220,6 +234,7 @@ pub(crate) fn scan_source(source: &str, roots: &[PathBuf]) -> Vec<Hit> {
 struct Scanner<'s> {
     source: &'s str,
     roots: &'s [PathBuf],
+    tokens: Option<&'s [ColorToken]>,
     hits: Vec<Hit>,
     /// How many `seek` methods the walk is inside.
     seek_depth: usize,
@@ -318,6 +333,64 @@ impl<'s> Scanner<'s> {
             }
         }
         self.scan_local_assets(text, base);
+        self.scan_svg_colors(text, &lower, base);
+    }
+
+    /// EX-SVG-COLOR: colours in `fill`, `stroke`, `stop-color` and `flood-color`, as attributes
+    /// or `style` declarations, between `<svg` and `</svg>` (or the end of the literal). An SVG
+    /// split by `${}` is scanned piece by piece, so only a piece that holds `<svg` is checked.
+    fn scan_svg_colors(&mut self, text: &str, lower: &str, base: u32) {
+        let Some(tokens) = self.tokens.filter(|t| !t.is_empty()) else {
+            return;
+        };
+        let mut from = 0;
+        while let Some(rel) = lower[from..].find("<svg") {
+            let start = from + rel;
+            let end = lower[start..]
+                .find("</svg>")
+                .map_or(lower.len(), |n| start + n);
+            for prop in ["fill", "stroke", "stop-color", "flood-color"] {
+                for (rel, _) in lower[start..end].match_indices(prop) {
+                    let at = start + rel;
+                    let Some((value_at, value)) = color_value(text, at, prop.len(), end) else {
+                        continue;
+                    };
+                    if !is_raw_color(&value) {
+                        continue;
+                    }
+                    let tag_start = lower[..at].rfind('<').unwrap_or(0);
+                    let tag_end = lower[at..].find('>').map_or(lower.len(), |n| at + n);
+                    if lower[tag_start..tag_end].contains("data-raw-color") {
+                        continue;
+                    }
+                    let offset = base + value_at as u32;
+                    if self.allowed_by_comment(offset) {
+                        continue;
+                    }
+                    self.hit(
+                        "EX-SVG-COLOR",
+                        offset,
+                        format!(
+                            "raw colour {value} in {prop}; {}",
+                            token_advice(&value, tokens)
+                        ),
+                    );
+                }
+            }
+            from = end.max(start + 4);
+        }
+    }
+
+    /// Is the source line before `offset` a `// explainer-allow EX-SVG-COLOR` comment?
+    fn allowed_by_comment(&self, offset: u32) -> bool {
+        let before = &self.source[..offset as usize];
+        let line_start = before.rfind('\n').map_or(0, |n| n + 1);
+        let prev = before[..line_start.saturating_sub(1)]
+            .rsplit('\n')
+            .next()
+            .unwrap_or("")
+            .trim();
+        line_start > 0 && prev.starts_with("//") && prev.contains("explainer-allow EX-SVG-COLOR")
     }
 
     /// Flag local image files that are animated whatever their name says.
@@ -370,6 +443,233 @@ impl<'s> Scanner<'s> {
                 format!("style.{member_prop} written inside seek"),
             );
         }
+    }
+}
+
+/// The value of the property `prop` named at `at` in `text` when it is written `prop="value"`
+/// (an attribute) or `prop: value` (a declaration), as `(offset, value)`. Not `fill-opacity`,
+/// `data-fill`, or a value with `${}` in it.
+fn color_value(text: &str, at: usize, prop_len: usize, end: usize) -> Option<(usize, String)> {
+    let before = text[..at].chars().next_back();
+    if before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+        return None;
+    }
+    let after = text[at + prop_len..end].trim_start();
+    let sep = after.chars().next()?;
+    let mut i = end - after.len() + 1;
+    let value_end = if sep == '=' {
+        // An attribute inside a TS string literal may have its quotes escaped.
+        i += text[i..end].len() - text[i..end].trim_start().len();
+        i += text[i..end].chars().take_while(|c| *c == '\\').count();
+        let quote = text[i..end]
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '"' | '\''))?;
+        i += 1;
+        text[i..end].find([quote, '\\']).map_or(end, |n| i + n)
+    } else if sep == ':' {
+        i += text[i..end].len() - text[i..end].trim_start().len();
+        text[i..end]
+            .find([';', '"', '\'', '`', '}', '\\', '<', '\n'])
+            .map_or(end, |n| i + n)
+    } else {
+        return None;
+    };
+    let value = text[i..value_end]
+        .trim()
+        .trim_end_matches("!important")
+        .trim();
+    (!value.is_empty() && !value.contains('$')).then(|| (i, value.to_string()))
+}
+
+const NAMED_COLORS: &[&str] = &[
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "green",
+    "greenyellow",
+    "grey",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "turquoise",
+    "violet",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen",
+];
+
+/// A hex colour, an `rgb(`/`rgba(`/`hsl(`/`hsla(` call or a CSS colour name. `none`,
+/// `currentColor`, `transparent`, `inherit`, `var(...)` and `url(...)` are not raw colours.
+fn is_raw_color(value: &str) -> bool {
+    let v = value.trim().to_ascii_lowercase();
+    if let Some(hex) = v.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit());
+    }
+    ["rgb(", "rgba(", "hsl(", "hsla("]
+        .iter()
+        .any(|p| v.starts_with(p))
+        || NAMED_COLORS.contains(&v.as_str())
+}
+
+/// "use var(--x)" for a colour equal to a token, "use var(--x) (nearest token)" otherwise, and a
+/// list of tokens for a colour that cannot be converted (a name, `hsl()`).
+fn token_advice(value: &str, tokens: &[ColorToken]) -> String {
+    let Some(rgb) = parse_color(value) else {
+        let names: Vec<String> = tokens
+            .iter()
+            .take(6)
+            .map(|t| format!("var({})", t.name))
+            .collect();
+        return format!("use a style colour token, such as {}", names.join(", "));
+    };
+    let dist = |t: &ColorToken| -> i32 {
+        (0..3)
+            .map(|i| (i32::from(t.rgb[i]) - i32::from(rgb[i])).pow(2))
+            .sum()
+    };
+    let best = tokens
+        .iter()
+        .min_by_key(|t| dist(t))
+        .expect("tokens is not empty");
+    if best.rgb == rgb {
+        format!("use var({})", best.name)
+    } else {
+        format!("use var({}) (nearest token)", best.name)
     }
 }
 

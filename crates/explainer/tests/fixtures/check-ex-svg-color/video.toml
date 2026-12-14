@@ -1,0 +1,9 @@
+schema = 1
+title = "Check fixture"
+size = [1280, 720]
+fps = 30
+
+style = "fx"
+
+[[scene]]
+id = "x"

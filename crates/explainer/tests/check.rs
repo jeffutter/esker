@@ -83,6 +83,7 @@ const CASES: &[(&str, &str, u64)] = &[
     ("check-ex-network", "EX-NETWORK", 3),
     ("check-ex-shadow-closed", "EX-SHADOW-CLOSED", 3),
     ("check-ex-iframe", "EX-IFRAME", 3),
+    ("check-ex-svg-color", "EX-SVG-COLOR", 3),
     ("check-parse-error", "EX-PARSE", 1),
     ("check-no-scene", "EX-NO-SCENE", 1),
 ];
@@ -121,6 +122,37 @@ fn every_code_in_the_rules_table_has_a_fixture() {
     for c in codes {
         assert!(covered.contains(&c), "no fixture for {c}");
     }
+}
+
+#[test]
+fn svg_color_finding_names_the_token_to_use() {
+    let out = check(&fixture("check-ex-svg-color"), true);
+    let f = findings(&out);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0]["col"].as_u64().unwrap() > 1, "{f:?}");
+    assert!(
+        f[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("use var(--fill-blue)"),
+        "{f:?}"
+    );
+    assert!(f[0]["use_instead"].as_str().unwrap().contains("var(--"));
+}
+
+#[test]
+fn svg_color_is_not_checked_without_a_style() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&fixture("check-ex-svg-color"), tmp.path());
+    let toml = std::fs::read_to_string(tmp.path().join("video.toml")).unwrap();
+    std::fs::write(
+        tmp.path().join("video.toml"),
+        toml.replace("style = \"fx\"\n", ""),
+    )
+    .unwrap();
+    let out = check(tmp.path(), true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(findings(&out).is_empty());
 }
 
 #[test]

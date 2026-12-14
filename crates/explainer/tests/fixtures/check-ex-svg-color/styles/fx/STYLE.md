@@ -1,0 +1,1 @@
+Red background, blue shapes.

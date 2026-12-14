@@ -1,7 +1,10 @@
 use crate::check::scan_source;
 
 fn codes(src: &str) -> Vec<&'static str> {
-    scan_source(src, &[]).into_iter().map(|h| h.code).collect()
+    scan_source(src, &[], None)
+        .into_iter()
+        .map(|h| h.code)
+        .collect()
 }
 
 fn one(src: &str, code: &str) {
@@ -73,7 +76,7 @@ fn each_row_fires() {
 
 #[test]
 fn parse_error_is_a_finding_with_offset() {
-    let hits = scan_source("const x: = 1;\n", &[]);
+    let hits = scan_source("const x: = 1;\n", &[], None);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].code, "EX-PARSE");
     assert_eq!(hits[0].offset, 9);
@@ -141,7 +144,7 @@ fn false_positive_guards() {
 #[test]
 fn position_points_at_the_construct() {
     let src = "const a = 1;\nconst b = Math.random();\n";
-    let hits = scan_source(src, &[]);
+    let hits = scan_source(src, &[], None);
     assert_eq!(hits[0].offset as usize, src.find("Math").unwrap());
 }
 
@@ -161,7 +164,7 @@ fn animated_image_is_found_by_content_not_name() {
     std::fs::write(dir.path().join("anim2.png"), webp).unwrap();
     let roots = [dir.path().to_path_buf()];
     let src = "const a = `<img src=\"sneaky.png\"><img src=\"anim.png\"><img src='still.png'><img src=\"anim2.png\">`;\nconst b = \"missing.png\";";
-    let hits = scan_source(src, &roots);
+    let hits = scan_source(src, &roots, None);
     let codes: Vec<_> = hits.iter().map(|h| h.code).collect();
     assert_eq!(codes, vec!["EX-ANIMATED-IMAGE"; 3], "{hits:?}");
     assert!(hits[0].message.contains("GIF"));
@@ -191,4 +194,112 @@ fn raf_outside_seek_still_fires() {
         "EX-RAF",
     );
     one("function tick() { requestAnimationFrame(tick); }", "EX-RAF");
+}
+
+mod svg_color {
+    use crate::check::scan_source;
+    use crate::style::color_tokens;
+
+    const TOKENS: &str = ":root { --fill-blue: #c8deef; --fill-pink: #f7cfd6; --bg: #fff; }";
+
+    fn run(src: &str) -> Vec<String> {
+        let tokens = color_tokens(TOKENS);
+        scan_source(src, &[], Some(&tokens))
+            .into_iter()
+            .map(|h| {
+                assert_eq!(h.code, "EX-SVG-COLOR", "{src}");
+                h.message
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hex_rgb_and_style_attribute_fire_with_the_token() {
+        let m = run("const s = `<svg><rect fill=\"#abc\"/></svg>`;");
+        assert_eq!(m.len(), 1);
+        assert!(
+            m[0].contains("var(--bg) (nearest token)") || m[0].contains("var(--"),
+            "{m:?}"
+        );
+        let m = run("const s = `<svg><path stroke='rgb(247, 207, 214)'/></svg>`;");
+        assert!(
+            m[0].contains("use var(--fill-pink)") && !m[0].contains("nearest"),
+            "{m:?}"
+        );
+        let m = run("const s = `<svg><rect style=\"opacity:1; fill:#c8deef\"/></svg>`;");
+        assert!(m[0].contains("use var(--fill-blue)"), "{m:?}");
+        let m = run("const s = '<svg><stop stop-color=\"red\"/></svg>';");
+        assert!(m[0].contains("such as var(--fill-blue)"), "{m:?}");
+    }
+
+    #[test]
+    fn escaped_quotes_in_a_string_literal_are_seen() {
+        assert_eq!(
+            run("const s = \"<svg><rect fill=\\\"#c8deef\\\"/></svg>\";").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn position_is_the_value() {
+        let src = "const s = `<svg><rect fill=\"#abc\"/></svg>`;";
+        let tokens = color_tokens(TOKENS);
+        let hits = scan_source(src, &[], Some(&tokens));
+        assert_eq!(hits[0].offset as usize, src.find("#abc").unwrap());
+    }
+
+    #[test]
+    fn tokens_and_keywords_are_not_flagged() {
+        let svg = "const s = `<svg><rect fill=\"var(--fill-blue)\" stroke=\"none\" \
+            stop-color=\"currentColor\" flood-color=\"transparent\" fill-opacity=\"0.5\" \
+            stroke-width=\"3\" style=\"fill: var(--bg); stroke:inherit\"/><rect fill=\"url(#g)\"/></svg>`;";
+        assert!(run(svg).is_empty(), "{:?}", run(svg));
+        // Outside an svg element there is nothing to flag.
+        assert!(run("const s = `<div style=\"fill:#abc\"></div>`;").is_empty());
+        assert!(run("const s = `<svg fill=\"${c}\"></svg>`;").is_empty());
+    }
+
+    #[test]
+    fn data_raw_color_and_the_comment_opt_out_suppress() {
+        assert!(run("const s = `<svg><rect data-raw-color fill=\"#abc\"/></svg>`;").is_empty());
+        assert!(
+            run("const s = `<svg><rect fill=\"#abc\" data-raw-color=\"\"/></svg>`;").is_empty()
+        );
+        let src = "// explainer-allow EX-SVG-COLOR\nconst s = `<svg><rect fill=\"#abc\"/></svg>`;";
+        assert!(run(src).is_empty());
+        // The comment covers only the next line.
+        let src = "// explainer-allow EX-SVG-COLOR\nconst a = 1;\nconst s = `<svg><rect fill=\"#abc\"/></svg>`;";
+        assert_eq!(run(src).len(), 1);
+        // A data-raw-color on a sibling does not cover this element.
+        assert_eq!(
+            run(
+                "const s = `<svg><rect data-raw-color fill=\"#abc\"/><rect fill=\"#abc\"/></svg>`;"
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn no_style_means_no_finding() {
+        let src = "const s = `<svg><rect fill=\"#abc\"/></svg>`;";
+        assert!(scan_source(src, &[], None).is_empty());
+        assert!(scan_source(src, &[], Some(&color_tokens("a { b: c }"))).is_empty());
+    }
+
+    #[test]
+    fn color_tokens_reads_hex_and_rgb_only() {
+        let t = color_tokens(
+            ":root { --a: #FFF; --b: rgb(1, 2, 3); --c: 4px; --d: red; --e: #12345678; }",
+        );
+        let got: Vec<_> = t.iter().map(|t| (t.name.as_str(), t.rgb)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("--a", [255, 255, 255]),
+                ("--b", [1, 2, 3]),
+                ("--e", [0x12, 0x34, 0x56])
+            ]
+        );
+    }
 }

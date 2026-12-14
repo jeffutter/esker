@@ -114,6 +114,12 @@ impl Style {
         &self.style_md
     }
 
+    /// The custom properties of `tokens.css` whose value is a colour (`#rgb`, `#rrggbb`, with
+    /// or without alpha, or `rgb()`/`rgba()`), in file order.
+    pub fn color_tokens(&self) -> Vec<ColorToken> {
+        color_tokens(&self.tokens_css)
+    }
+
     /// Finds `styles/<name>/` in the project, then the built-in styles. A project directory
     /// that exists but is broken is an error; it does not fall back to a built-in of that name.
     pub fn resolve(project_dir: &Path, name: &str) -> Result<Style, StyleError> {
@@ -199,6 +205,75 @@ impl Style {
             sample_scenes,
         })
     }
+}
+
+/// A style custom property that holds a colour. Alpha is dropped: tokens are compared by RGB.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ColorToken {
+    /// The property name with its leading `--`.
+    pub name: String,
+    pub rgb: [u8; 3],
+}
+
+/// Every `--name: <colour>;` declaration of `css` whose value `parse_color` understands.
+pub fn color_tokens(css: &str) -> Vec<ColorToken> {
+    let mut out = Vec::new();
+    for (i, _) in css.match_indices("--") {
+        let before = css[..i].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let rest = &css[i..];
+        let Some(colon) = rest.find(':') else {
+            continue;
+        };
+        let name = rest[..colon].trim();
+        if name.len() < 3
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            continue;
+        }
+        let value_end = rest[colon..]
+            .find([';', '}'])
+            .map_or(rest.len(), |n| colon + n);
+        if let Some(rgb) = parse_color(&rest[colon + 1..value_end]) {
+            out.push(ColorToken {
+                name: name.to_string(),
+                rgb,
+            });
+        }
+    }
+    out
+}
+
+/// RGB of a hex colour (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) or an `rgb()`/`rgba()` call
+/// with plain numbers. Anything else (names, `hsl()`, `var()`) is `None`.
+pub fn parse_color(value: &str) -> Option<[u8; 3]> {
+    let v = value.trim().to_ascii_lowercase();
+    if let Some(hex) = v.strip_prefix('#') {
+        if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let nib = |i: usize| u8::from_str_radix(&hex[i..=i], 16).ok();
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        return match hex.len() {
+            3 | 4 => Some([nib(0)? * 17, nib(1)? * 17, nib(2)? * 17]),
+            6 | 8 => Some([byte(0)?, byte(2)?, byte(4)?]),
+            _ => None,
+        };
+    }
+    let inner = v
+        .strip_prefix("rgba(")
+        .or_else(|| v.strip_prefix("rgb("))?
+        .strip_suffix(')')?;
+    let mut nums = inner
+        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse::<f64>().ok());
+    let mut ch = || Some(nums.next()??.round().clamp(0.0, 255.0) as u8);
+    Some([ch()?, ch()?, ch()?])
 }
 
 /// The style's CSS as a scene page needs it: `(host, fonts)`.
