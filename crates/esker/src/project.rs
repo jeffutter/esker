@@ -257,7 +257,7 @@ pub(crate) struct RawVideo {
     fps: u32,
     browser: Option<String>,
     voice: Option<String>,
-    /// Integrated loudness target in LUFS; the mix defaults to -16.
+    /// Integrated loudness target in LUFS; the mix defaults to -18.
     loudness_lufs: Option<f64>,
     /// Even out loudness drift inside each narration take (default true). Turn it off for
     /// recorded takes. Every take is brought to one speech loudness either way.

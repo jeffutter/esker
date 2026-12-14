@@ -22,7 +22,7 @@
 //!
 //! ```toml
 //! [audio]
-//! target_lufs = -16            # default
+//! target_lufs = -18            # default
 //! [[audio.narration]]
 //! file = "intro.wav"
 //! at_ms = 0

@@ -21,8 +21,8 @@ use crate::speech;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Default integrated loudness target (LUFS): the common level for web video.
-pub const DEFAULT_TARGET_LUFS: f64 = -16.0;
+/// Default integrated loudness target (LUFS) of the finished mix, unless the project sets one.
+pub const DEFAULT_TARGET_LUFS: f64 = -18.0;
 /// True-peak ceiling (dBTP) the normalised mix stays under.
 pub const TRUE_PEAK_DBTP: f64 = -1.5;
 /// The integrated loudness ebur128 reports when it has nothing to measure: silence, or less

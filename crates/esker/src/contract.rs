@@ -350,7 +350,7 @@ and work out the timing themselves; you do not write a timing file.
   `speech_leveller = false` in video.toml for recorded takes.
 - `music` and `effect` entries in video.toml are mixed in; their `gain_db` is relative to that
   narration level. The whole mix then gets one linear gain to reach `loudness_lufs` (default
-  -16), and a limiter holds the peaks; render says what it applied.
+  -18), and a limiter holds the peaks; render says what it applied.
 - `check` reports each take's loudness and its drift from first to last words, and warns when a
   scene starts more than 3 dB louder or quieter than the previous one ended.
 - The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
@@ -386,7 +386,7 @@ never needs it.
   transition_ms = 700         # default 700; rounded to whole frames
 
   [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)
-  target_lufs = -16           # the default
+  target_lufs = -18           # the default
   speech_leveller = true      # the default; false for recorded takes
   [[audio.narration]]
   file = "takes/intro.wav"

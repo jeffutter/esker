@@ -361,6 +361,36 @@ fn a_plan_without_music_or_effects_still_mixes() {
 
 // ---- render ----
 
+/// The two render-basic scenes, which the audio-basic timing file plays, copied into `dir`.
+fn copy_scenes(dir: &Path) {
+    let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/render-basic");
+    for d in ["scene-a", "scene-b"] {
+        let to = dir.join(d);
+        std::fs::create_dir(&to).unwrap();
+        for f in std::fs::read_dir(fx.join(d)).unwrap() {
+            let f = f.unwrap().path();
+            std::fs::copy(&f, to.join(f.file_name().unwrap())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_timing_file_without_a_target_mixes_to_minus_18() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    gen_inputs(&ff, tmp.path());
+    copy_scenes(tmp.path());
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audio-basic");
+    let toml = std::fs::read_to_string(fixture.join("timing.toml")).unwrap();
+    assert!(!toml.contains("target_lufs"), "the fixture sets a target");
+    std::fs::write(tmp.path().join("timing.toml"), toml).unwrap();
+
+    let timing = Timing::load(&tmp.path().join("timing.toml")).unwrap();
+    let out = tmp.path().join("mix.wav");
+    let r = mix(&timing.audio.expect("an [audio] table"), &ff, &out).unwrap();
+    assert!((r.integrated_lufs + 18.0).abs() <= 0.5, "{r:?}");
+}
+
 fn stream_codecs(ffmpeg: &Path, mp4: &Path) -> String {
     let ffprobe = ffmpeg.with_file_name("ffprobe");
     let out = Command::new(ffprobe)
@@ -390,14 +420,7 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
     };
     let tmp = tempfile::tempdir().unwrap();
     let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    for d in ["scene-a", "scene-b"] {
-        let to = tmp.path().join(d);
-        std::fs::create_dir(&to).unwrap();
-        for f in std::fs::read_dir(fx.join("render-basic").join(d)).unwrap() {
-            let f = f.unwrap().path();
-            std::fs::copy(&f, to.join(f.file_name().unwrap())).unwrap();
-        }
-    }
+    copy_scenes(tmp.path());
     gen_inputs(&ff, tmp.path());
     let with_audio = std::fs::read_to_string(fx.join("audio-basic/timing.toml")).unwrap();
     let silent = with_audio.split("[audio]").next().unwrap();
@@ -427,7 +450,7 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
     let quiet = go("silent.toml", "silent.mp4").await;
     assert!(quiet.audio.is_none());
     let report = loud.audio.expect("audio was mixed");
-    assert!((report.integrated_lufs + 16.0).abs() <= 1.0, "{report:?}");
+    assert!((report.integrated_lufs + 18.0).abs() <= 1.0, "{report:?}");
 
     let probe = stream_codecs(&ff, &tmp.path().join("audio.mp4"));
     let mut lines: Vec<&str> = probe.lines().collect();
@@ -448,5 +471,5 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
     );
     // AAC shifts loudness a little; the re-measure on the mp4 keeps within 1 LU.
     let (i, _) = measure(&ff, &tmp.path().join("audio.mp4")).unwrap();
-    assert!((i + 16.0).abs() <= 1.0, "mp4 integrated {i}");
+    assert!((i + 18.0).abs() <= 1.0, "mp4 integrated {i}");
 }

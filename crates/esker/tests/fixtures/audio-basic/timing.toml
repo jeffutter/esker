@@ -14,7 +14,6 @@ dir = "scene-b"
 duration_ms = 4500
 
 [audio]
-target_lufs = -16
 
 [[audio.narration]]
 file = "nar1.wav"
