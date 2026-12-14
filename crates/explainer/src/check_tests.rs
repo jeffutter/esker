@@ -281,6 +281,42 @@ mod svg_color {
     }
 
     #[test]
+    fn svg_split_by_interpolation_is_scanned_across_pieces() {
+        let src = "const s = `<svg>${a}<rect fill=\"#f2c14e\"/></svg>`;";
+        let tokens = color_tokens(TOKENS);
+        let hits = scan_source(src, &[], Some(&tokens));
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].offset as usize, src.find("#f2c14e").unwrap());
+    }
+
+    #[test]
+    fn nested_template_inside_an_svg_is_scanned() {
+        let src = "const s = `<svg>${xs.map(n => `<rect fill=\"#f2c14e\"/>`)}</svg>`;";
+        assert_eq!(run(src).len(), 1);
+        let src =
+            "const s = `<svg>${a}<rect fill=\"var(--bg)\" style=\"stroke:var(--x)\"/></svg>`;";
+        assert!(run(src).is_empty(), "{:?}", run(src));
+        // After the SVG closes, later pieces are plain markup again.
+        let src = "const s = `<svg>${a}</svg><div style=\"fill:#abc\">${b}</div>`;";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn open_svg_does_not_leak_into_the_next_literal() {
+        let src = "const a = `<svg>${x}`; const b = `<div style=\"fill:#abc\"></div>`;";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn bare_shape_elements_are_scanned() {
+        assert_eq!(
+            run("const r = `<circle cx=\"1\" fill=\"#abc\"/>`;").len(),
+            1
+        );
+        assert!(run("const r = `<rectangle fill=\"#abc\"/>`;").is_empty());
+    }
+
+    #[test]
     fn no_style_means_no_finding() {
         let src = "const s = `<svg><rect fill=\"#abc\"/></svg>`;";
         assert!(scan_source(src, &[], None).is_empty());

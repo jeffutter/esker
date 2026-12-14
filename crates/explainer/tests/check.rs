@@ -141,6 +141,17 @@ fn svg_color_finding_names_the_token_to_use() {
 }
 
 #[test]
+fn svg_color_is_found_in_an_svg_split_by_interpolation() {
+    let out = check(&fixture("check-ex-svg-color-split"), true);
+    let f = findings(&out);
+    // A split SVG and a nested template are flagged; the var(--) one is clean.
+    assert_eq!(f.len(), 2, "{f:?}");
+    let lines: Vec<_> = f.iter().map(|x| x["line"].as_u64().unwrap()).collect();
+    assert_eq!(lines, vec![3, 4], "{f:?}");
+    assert!(f.iter().all(|x| x["col"].as_u64().unwrap() > 1), "{f:?}");
+}
+
+#[test]
 fn svg_color_is_not_checked_without_a_style() {
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&fixture("check-ex-svg-color"), tmp.path());

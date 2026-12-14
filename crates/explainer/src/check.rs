@@ -224,12 +224,18 @@ pub(crate) fn scan_source(
         tokens,
         hits: Vec::new(),
         seek_depth: 0,
+        svg_open: false,
+        template_depth: 0,
     };
     scanner.visit_program(&parsed.program);
     let mut hits = scanner.hits;
     hits.sort_by_key(|h| h.offset);
     hits
 }
+
+const SVG_SHAPES: [&str; 8] = [
+    "rect", "circle", "path", "g", "line", "ellipse", "polygon", "stop",
+];
 
 struct Scanner<'s> {
     source: &'s str,
@@ -238,6 +244,10 @@ struct Scanner<'s> {
     hits: Vec<Hit>,
     /// How many `seek` methods the walk is inside.
     seek_depth: usize,
+    /// Inside an `<svg>` opened by an earlier piece of the template literal being walked.
+    svg_open: bool,
+    /// How many template literals the walk is inside.
+    template_depth: usize,
 }
 
 /// `name` for `name` or `window.name` / `globalThis.name` / `self.name`.
@@ -336,19 +346,69 @@ impl<'s> Scanner<'s> {
         self.scan_svg_colors(text, &lower, base);
     }
 
+    /// The byte ranges of `lower` that hold SVG markup, and whether an SVG is still open at the
+    /// end of the piece. `open` says the piece starts inside an `<svg>` begun in an earlier
+    /// piece of the same template literal (an SVG split by `${}`). Outside an SVG, a shape
+    /// element (`<rect ...>`) is scanned on its own so helpers that build bare shapes are covered.
+    fn svg_ranges(lower: &str, mut open: bool) -> (Vec<(usize, usize)>, bool) {
+        let mut ranges = Vec::new();
+        let mut from = 0;
+        loop {
+            if open {
+                match lower[from..].find("</svg>") {
+                    Some(n) => {
+                        ranges.push((from, from + n));
+                        from += n + "</svg>".len();
+                        open = false;
+                    }
+                    None => {
+                        ranges.push((from, lower.len()));
+                        return (ranges, true);
+                    }
+                }
+            } else {
+                let svg = lower[from..].find("<svg").map(|n| from + n);
+                let shape = SVG_SHAPES.iter().filter_map(|t| {
+                    let pat = format!("<{t}");
+                    let mut f = from;
+                    while let Some(n) = lower[f..].find(&pat) {
+                        let at = f + n;
+                        let next = lower[at + pat.len()..].chars().next();
+                        if next.is_some_and(|c| c.is_whitespace() || matches!(c, '/' | '>')) {
+                            return Some(at);
+                        }
+                        f = at + pat.len();
+                    }
+                    None
+                });
+                let shape = shape.min();
+                match (svg, shape) {
+                    (Some(s), sh) if sh.is_none_or(|h| s <= h) => {
+                        from = s + "<svg".len();
+                        open = true;
+                    }
+                    (_, Some(h)) => {
+                        let end = lower[h..].find('>').map_or(lower.len(), |n| h + n);
+                        ranges.push((h, end));
+                        from = end;
+                    }
+                    _ => return (ranges, false),
+                }
+            }
+        }
+    }
+
     /// EX-SVG-COLOR: colours in `fill`, `stroke`, `stop-color` and `flood-color`, as attributes
-    /// or `style` declarations, between `<svg` and `</svg>` (or the end of the literal). An SVG
-    /// split by `${}` is scanned piece by piece, so only a piece that holds `<svg` is checked.
+    /// or `style` declarations, between `<svg` and `</svg>` or on a shape element. An SVG split
+    /// across `${}` pieces, including pieces of a nested template literal, stays open until its
+    /// `</svg>` (see `svg_open`).
     fn scan_svg_colors(&mut self, text: &str, lower: &str, base: u32) {
+        let (ranges, still_open) = Self::svg_ranges(lower, self.svg_open);
+        self.svg_open = still_open;
         let Some(tokens) = self.tokens.filter(|t| !t.is_empty()) else {
             return;
         };
-        let mut from = 0;
-        while let Some(rel) = lower[from..].find("<svg") {
-            let start = from + rel;
-            let end = lower[start..]
-                .find("</svg>")
-                .map_or(lower.len(), |n| start + n);
+        for (start, end) in ranges {
             for prop in ["fill", "stroke", "stop-color", "flood-color"] {
                 for (rel, _) in lower[start..end].match_indices(prop) {
                     let at = start + rel;
@@ -377,7 +437,6 @@ impl<'s> Scanner<'s> {
                     );
                 }
             }
-            from = end.max(start + 4);
         }
     }
 
@@ -788,7 +847,26 @@ impl<'a, 's> Visit<'a> for Scanner<'s> {
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
         let src = self.source;
         let span = it.span;
+        // A string is its own piece: it sees an open SVG but never opens one for its neighbours.
+        let open = self.svg_open;
         self.scan_text(&src[span.start as usize..span.end as usize], span.start);
+        self.svg_open = open;
+    }
+
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        // A top-level literal starts outside any SVG; one nested in a `${}` inherits the state.
+        let outer = self.svg_open;
+        if self.template_depth == 0 {
+            self.svg_open = false;
+        }
+        self.template_depth += 1;
+        walk::walk_template_literal(self, it);
+        self.template_depth -= 1;
+        self.svg_open = if self.template_depth == 0 {
+            false
+        } else {
+            outer
+        };
     }
 
     fn visit_template_element(&mut self, it: &TemplateElement<'a>) {
