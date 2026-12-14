@@ -1,0 +1,11 @@
+schema = 1
+title = "Project shapes fixture"
+size = [320, 180]
+fps = 10
+style = "paper"
+
+[[scene]]
+id = "a"
+
+[[scene]]
+id = "b"

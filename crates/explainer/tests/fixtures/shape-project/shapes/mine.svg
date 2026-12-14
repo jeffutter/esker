@@ -1,0 +1,2 @@
+<!-- params: w=80 h=40 -->
+<rect width="{{w}}" height="{{h}}" style="fill: #cc2222; stroke: none"/>

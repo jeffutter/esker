@@ -54,5 +54,9 @@ export interface ShapeParams {
  * "node" (r, fill, label), "cells" (w, h, c1..c8 fills; 8 boxes 48 apart), "cog" (scale, fill),
  * "lock-key" (fill), "card" (w, h, fill, label) and "cable" (half, step: a line with one step).
  * All use style tokens only (var(--fill-*), var(--color-fg), var(--stroke)). Call it from mount.
+ * A project can add its own shapes, or replace a preset of the same name, as
+ * `shapes/<name>.svg`: a first line `<!-- params: a=1 b= -->` of `name=default` entries, then an
+ * SVG fragment with `{{name}}` slots; every slot must be in the header. Editing the file
+ * changes every scene that uses it.
  */
 export function shape(scene: SceneLike, name: string, params?: ShapeParams): SVGGElement;

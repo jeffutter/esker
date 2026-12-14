@@ -6,8 +6,9 @@
 //!
 //! The page drives each scene by calling its `window.__seek(ms)` inside an iframe; scene pages
 //! are the interim `scenes/<id>/index.html` layout (the same one `still` and `render` use).
-//! The scene server in `stage` serves each scene directory; `/__runtime.js`, `/__kit.js` and `/__shapes.js` are
+//! The scene server in `stage` serves each scene directory; `/__runtime.js` and `/__kit.js` are
 //! also served at the root because the interim `index.html` loads the runtime by absolute path.
+//! `/__shapes.js` is served here too, from the project (built-ins plus its `shapes/`).
 //!
 //! Review comments (`comments.json`, see `comments`) are served under `/api/comments`: list, add,
 //! and resolve/reopen by id. `comments.json` is deliberately outside the watcher's relevant set,
@@ -109,7 +110,7 @@ pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
         .route("/scene/{id}/{*rest}", get(scene_file))
         .route_service("/__runtime.js", crate::stage::scene_server(&scenes))
         .route_service("/__kit.js", crate::stage::scene_server(&scenes))
-        .route_service("/__shapes.js", crate::stage::scene_server(&scenes))
+        .route("/__shapes.js", get(shapes_js))
         .nest_service(
             "/takes",
             tower_http::services::ServeDir::new(state.dir.join("takes")),
@@ -315,6 +316,14 @@ async fn events(
 }
 
 /// `/scene/<id>/<rest>`: the scene server for `scenes/<id>`, with the prefix removed.
+/// `/__shapes.js` for the whole project: the built-ins plus `shapes/*.svg`.
+async fn shapes_js(State(state): Shared) -> Response {
+    match crate::shapes::shapes_module(Some(&state.dir)) {
+        Ok(js) => ([(header::CONTENT_TYPE, "text/javascript")], js).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
 async fn scene_file(
     State(state): Shared,
     UrlPath((id, rest)): UrlPath<(String, String)>,
@@ -335,16 +344,20 @@ async fn scene_file(
         .into_response()
 }
 
-/// Starts a watcher on the scenes, the takes and `video.toml`; each burst of changes sends one
+/// Starts a watcher on the scenes, the takes, the shapes and `video.toml`; each burst of changes sends one
 /// message on `reload`. The returned watcher must be kept alive.
 fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher, PreviewError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let scenes = dir.join("scenes");
     let takes = dir.join("takes");
+    let shapes = dir.join("shapes");
     let video = dir.join("video.toml");
     let relevant = {
-        let (scenes, takes, video) = (scenes.clone(), takes.clone(), video.clone());
-        move |p: &Path| p.starts_with(&scenes) || p.starts_with(&takes) || p == video
+        let (scenes, takes, shapes, video) =
+            (scenes.clone(), takes.clone(), shapes.clone(), video.clone());
+        move |p: &Path| {
+            p.starts_with(&scenes) || p.starts_with(&takes) || p.starts_with(&shapes) || p == video
+        }
     };
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
@@ -364,6 +377,7 @@ fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher
         (dir.to_path_buf(), RecursiveMode::NonRecursive),
         (scenes, RecursiveMode::Recursive),
         (takes, RecursiveMode::Recursive),
+        (shapes, RecursiveMode::Recursive),
     ] {
         if !path.exists() {
             continue;

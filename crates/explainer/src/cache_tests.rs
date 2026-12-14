@@ -112,6 +112,20 @@ fn fingerprint_covers_everything_the_server_serves() {
             }),
         ),
         (
+            "a new project shape file",
+            Box::new(|p| {
+                std::fs::create_dir_all(p.join("shapes")).unwrap();
+                std::fs::write(p.join("shapes/x.svg"), "<!-- params: --><g/>").unwrap();
+            }),
+        ),
+        (
+            "a project shape overriding a built-in",
+            Box::new(|p| {
+                std::fs::create_dir_all(p.join("shapes")).unwrap();
+                std::fs::write(p.join("shapes/arrow.svg"), "<!-- params: --><g/>").unwrap();
+            }),
+        ),
+        (
             "a take",
             Box::new(|p| {
                 let f = p.join("takes/main.words.json");
@@ -418,4 +432,46 @@ async fn shortening_a_scene_keeps_the_earlier_frames_cached() {
     std::fs::write(&timing, shorter).unwrap();
     let r = run(&env, &timing, Some(cache.path())).await;
     assert_eq!(stats(&r), (25, 0));
+}
+
+#[test]
+fn editing_or_deleting_a_project_shape_changes_the_fingerprint() {
+    let fx = scratch("shape-project");
+    let a = fx.path().join("scenes/a");
+    let b = fx.path().join("scenes/b");
+    let (fa, fb) = (print(&a), print(&b));
+    let file = fx.path().join("shapes/mine.svg");
+    let src = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, src.replace("#cc2222", "#2222cc")).unwrap();
+    assert_ne!(fa, print(&a));
+    assert_ne!(fb, print(&b));
+    std::fs::remove_file(&file).unwrap();
+    assert_ne!(fa, print(&a), "deleting a shape file");
+}
+
+/// Editing a project shape once changes every use of it in every scene, and the frame cache
+/// does not serve the old frames.
+#[tokio::test]
+async fn editing_a_project_shape_changes_every_scene_that_uses_it_despite_the_cache() {
+    let Some(env) = env() else { return };
+    let fx = scratch("shape-project");
+    let cache = tempfile::tempdir().unwrap();
+    let before = run(&env, fx.path(), Some(cache.path())).await;
+    let warm = run(&env, fx.path(), Some(cache.path())).await;
+    assert_eq!(warm.summary.cache.unwrap().misses, 0);
+    let file = fx.path().join("shapes/mine.svg");
+    let src = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, src.replace("#cc2222", "#2222cc")).unwrap();
+    let after = run(&env, fx.path(), Some(cache.path())).await;
+    assert_eq!(after.summary.cache.unwrap().hits, 0, "no stale frames");
+    // Two scenes, equal length: the first half of the frames is scene a, the second scene b.
+    let half = before.hashes.len() / 2;
+    assert!(half > 0);
+    for range in [0..half, half..before.hashes.len()] {
+        assert_ne!(
+            before.hashes[range.clone()],
+            after.hashes[range],
+            "every scene using the shape re-renders"
+        );
+    }
 }

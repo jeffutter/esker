@@ -195,3 +195,33 @@ fn unknown_style_names_video_toml_line() {
         "{e}"
     );
 }
+
+#[test]
+fn a_malformed_project_shape_fails_the_load_with_path_and_fix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let from = fixture("shape-project");
+    let copy = |rel: &str| {
+        let to = tmp.path().join(rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(from.join(rel), to).unwrap();
+    };
+    for f in [
+        "video.toml",
+        "scenes/a/narration.xml",
+        "scenes/b/narration.xml",
+        "scenes/a/scene.ts",
+        "scenes/b/scene.ts",
+        "scenes/a/index.html",
+        "scenes/b/index.html",
+        "takes/a.words.json",
+        "takes/b.words.json",
+    ] {
+        copy(f);
+    }
+    std::fs::create_dir(tmp.path().join("shapes")).unwrap();
+    assert!(Video::load(tmp.path()).is_ok());
+    std::fs::write(tmp.path().join("shapes/foo.svg"), "<g/>").unwrap();
+    let e = Video::load(tmp.path()).unwrap_err().to_string();
+    assert!(e.contains("shapes/foo.svg"), "{e}");
+    assert!(e.contains("add `<!-- params:"), "{e}");
+}

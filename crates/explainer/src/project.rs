@@ -42,7 +42,7 @@ impl fmt::Display for ProjectError {
 
 impl std::error::Error for ProjectError {}
 
-fn err(file: &Path, line: usize, message: impl Into<String>) -> ProjectError {
+pub(crate) fn err(file: &Path, line: usize, message: impl Into<String>) -> ProjectError {
     ProjectError {
         file: file.to_path_buf(),
         line,
@@ -443,6 +443,8 @@ impl Video {
 
     pub fn load(dir: &Path) -> Result<Video, ProjectError> {
         let (raw, src, toml_path) = read_video_toml(dir)?;
+        // Fail at load, not at first use, on a malformed project shape.
+        crate::shapes::load_project(dir)?;
 
         let mut scenes: Vec<Scene> = Vec::new();
         for rs in &raw.scene {

@@ -324,3 +324,18 @@ fn preview_writing_comments_sends_no_reload() {
     post_empty(&format!("{url}/1/resolve"));
     assert_eq!(reloads(&rx, Duration::from_secs(2)), 0);
 }
+
+#[test]
+fn shapes_js_includes_project_shapes_and_reports_malformed_ones() {
+    let s = server();
+    let shapes = s.dir.join("shapes");
+    std::fs::create_dir_all(&shapes).unwrap();
+    std::fs::write(shapes.join("mine.svg"), "<!-- params: --><g/>").unwrap();
+    let body = get(&format!("{}/__shapes.js", s.url)).text().unwrap();
+    assert!(body.contains("\"mine\""), "{body}");
+    assert!(body.contains("\"labelled-box\""), "built-ins remain");
+    std::fs::write(shapes.join("bad.svg"), "<g/>").unwrap();
+    let res = get(&format!("{}/__shapes.js", s.url));
+    assert_eq!(res.status(), 500);
+    assert!(res.text().unwrap().contains("shapes/bad.svg"));
+}
