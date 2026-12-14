@@ -80,7 +80,9 @@ The steps:
    plays where its scene starts, and transitions are accounted for (`docs timing`). Music and effect
    sounds are `[[music]]` and `[[effect]]` entries in `video.toml`.
 7. `explainer render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
-   directories). With placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
+   directories). Finished frames are cached for 14 days. A re-render pays only for changed scenes. If
+   a frame looks stale, `--no-cache` renders fresh (`docs timing` lists what the cache keys on). With
+   placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
 ## Style

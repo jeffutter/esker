@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: f0b76eecc4c3efac0ee81c1b47b80929936f442cdc8cf5a93ac2b0e749103b46
+hash: 5724a4258ba9d9ec1134733d8408477b939e137f4be94dd99a4ee25aecb058cf
 ---
 
 # Explainer
@@ -87,7 +87,9 @@ The steps:
    plays where its scene starts, and transitions are accounted for (`docs timing`). Music and effect
    sounds are `[[music]]` and `[[effect]]` entries in `video.toml`.
 7. `explainer render <dir>` writes `<dir>/out/video.mp4` (`--out` chooses the path and creates missing
-   directories). With placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
+   directories). Finished frames are cached for 14 days. A re-render pays only for changed scenes. If
+   a frame looks stale, `--no-cache` renders fresh (`docs timing` lists what the cache keys on). With
+   placeholder takes it warns that scenes have no narration. `explainer captions <dir>`
    writes an SRT, but only once real takes (wav files) exist, so it fails with placeholder takes.
 
 ## Style
@@ -168,6 +170,7 @@ Render a project to an MP4 (or a PNG sequence with --frames)
 - `--shuffle-seed <SHUFFLE_SEED>`: Permute the order chunks are handed to workers (the output must not change)
 - `--captions <CAPTIONS>`: Burn this SRT file into the MP4 (not with --frames)
 - `--profile`: Print per-phase, per-scene timing after the render (the `profile` field with --json) (or set EXPLAINER_PROFILE=1). Frames are unchanged
+- `--no-cache`: Do not read or write the frame cache; render every frame fresh. By default finished frames are cached under the explainer cache directory and reused when the scene, its takes, the style, the kit, size, fps and browser are unchanged. Only `render` uses the cache; `verify`, `still` and `preview` never do
 
 ### `explainer preview [DIR] [OPTIONS]`
 

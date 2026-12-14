@@ -46,6 +46,7 @@ async fn mp4_rejects_odd_size_before_launching_a_browser() {
         chunk_frames: DEFAULT_CHUNK_FRAMES,
         captions: None,
         profile: false,
+        cache: None,
     };
     let err = render(t, &opts, &belay_core::NoProgress).await.unwrap_err();
     assert!(err.message.contains("must both be even"), "{}", err.message);
@@ -246,6 +247,7 @@ fn options(env: &Env, workers: usize, output: Output, seed: Option<u64>, chunk: 
         chunk_frames: chunk,
         captions: None,
         profile: false,
+        cache: None,
     }
 }
 
@@ -665,6 +667,7 @@ fn mp4_options(out: PathBuf) -> Options {
         chunk_frames: DEFAULT_CHUNK_FRAMES,
         captions: None,
         profile: false,
+        cache: None,
     }
 }
 

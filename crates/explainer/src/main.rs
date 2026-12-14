@@ -1,3 +1,11 @@
+mod cache;
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_macros,
+    reason = "tests gate on EXPLAINER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code"
+)]
+mod cache_tests;
 mod captions;
 #[cfg(test)]
 mod captions_tests;
@@ -184,6 +192,12 @@ enum Command {
         /// Frames are unchanged.
         #[arg(long)]
         profile: bool,
+        /// Do not read or write the frame cache; render every frame fresh. By default finished
+        /// frames are cached under the explainer cache directory and reused when the scene, its
+        /// takes, the style, the kit, size, fps and browser are unchanged. Only `render` uses the
+        /// cache; `verify`, `still` and `preview` never do.
+        #[arg(long)]
+        no_cache: bool,
     },
     /// Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change.
     #[belay(local)]
@@ -588,6 +602,7 @@ struct RenderArgs {
     shuffle_seed: Option<u64>,
     captions: Option<PathBuf>,
     profile: bool,
+    no_cache: bool,
 }
 
 fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOutput>, MainError> {
@@ -599,6 +614,7 @@ fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOu
         shuffle_seed,
         captions,
         profile,
+        no_cache,
     } = args;
     let timing = render::Timing::resolve(&timing_path)?;
     let warnings = timing_warnings(&timing, frames.is_none());
@@ -625,6 +641,13 @@ fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOu
                 .env()
                 .get_os("EXPLAINER_PROFILE")
                 .is_some_and(|v| v == "1"),
+        cache: if no_cache {
+            None
+        } else {
+            belay_core::cache_dir(&TOOL, cli.env())
+                .ok()
+                .map(|d| d.join("frames"))
+        },
     };
     let s = run_async(render::render(timing, &opts, &cli.progress()))??;
     let fps = s.frames as f64 / s.seconds;
@@ -642,6 +665,13 @@ fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOu
             a.integrated_lufs, a.true_peak_dbtp, a.mode
         ));
     }
+    if let Some(c) = &s.cache {
+        text.push_str(&format!(
+            "cache: {} of {} frames reused\n",
+            c.hits,
+            c.hits + c.misses
+        ));
+    }
     if let Some(table) = &s.profile {
         text.push_str(table);
     }
@@ -653,6 +683,7 @@ fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOu
         out: opts.output.path().to_path_buf(),
         audio: s.audio,
         profile: s.profile,
+        cache: s.cache,
     };
     Ok(Output::done(value, text).warnings(warnings))
 }
@@ -895,6 +926,7 @@ fn main() -> ExitCode {
             shuffle_seed,
             captions,
             profile,
+            no_cache,
         } => {
             let result = render_command(
                 &cli,
@@ -906,6 +938,7 @@ fn main() -> ExitCode {
                     shuffle_seed,
                     captions,
                     profile,
+                    no_cache,
                 },
             );
             cli.finish(result)

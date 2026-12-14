@@ -238,6 +238,93 @@ async fn style_file_response(scene_dir: &Path, file: &str) -> axum::response::Re
     }
 }
 
+/// A hash of everything the scene server can serve for `scene_dir`: every file under it, the
+/// runtime and kit, and for a project scene its cues and its style (tokens, page CSS and the
+/// style directory or built-in files). Two scenes with equal fingerprints render equal frames
+/// at equal (size, fps, time). `Err` when the project cannot be loaded; callers then skip
+/// caching rather than guess. `fingerprint_covers_everything_the_server_serves` guards new routes.
+pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
+    use sha2::{Digest, Sha256};
+
+    fn part(h: &mut Sha256, label: &str, bytes: &[u8]) {
+        h.update((label.len() as u64).to_le_bytes());
+        h.update(label.as_bytes());
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    }
+    fn tree(
+        h: &mut Sha256,
+        prefix: &str,
+        root: &Path,
+        rel: &Path,
+        depth: u32,
+    ) -> Result<(), String> {
+        let dir = root.join(rel);
+        let mut entries: Vec<_> = std::fs::read_dir(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let rel = rel.join(e.file_name());
+            let path = root.join(&rel);
+            // Follow symlinks the way the file server does.
+            let meta = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if meta.is_dir() {
+                if depth < 32 {
+                    tree(h, prefix, root, &rel, depth + 1)?;
+                }
+            } else {
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                part(h, &format!("{prefix}{}", rel.display()), &bytes);
+            }
+        }
+        Ok(())
+    }
+
+    let mut h = Sha256::new();
+    part(&mut h, "runtime", RUNTIME_JS.as_bytes());
+    part(&mut h, "kit", KIT_TS.as_bytes());
+    tree(&mut h, "scene/", scene_dir, Path::new(""), 0)?;
+    if let Some(project) = project_of(scene_dir) {
+        let id = scene_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("scene directory has no name")?;
+        let video = crate::project::Video::load(&project).map_err(|e| e.to_string())?;
+        let cues = video
+            .scenes
+            .into_iter()
+            .find(|s| s.id == id)
+            .map(|s| s.cues);
+        part(
+            &mut h,
+            "cues",
+            serde_json::to_string(&cues)
+                .expect("cues serialize")
+                .as_bytes(),
+        );
+        match crate::project::Video::load_style(&project).map_err(|e| e.to_string())? {
+            None => part(&mut h, "style", b"none"),
+            Some(style) => {
+                let (host, fonts) = crate::style::page_css(style.tokens_css());
+                part(&mut h, "style-name", style.name.as_bytes());
+                part(&mut h, "style-host", host.as_bytes());
+                part(&mut h, "style-fonts", fonts.as_bytes());
+                let dir = project.join("styles").join(&style.name);
+                if dir.is_dir() {
+                    tree(&mut h, "style/", &dir, Path::new(""), 0)?;
+                } else if let Some(files) = crate::style::built_in_tree(&style.name) {
+                    for (path, bytes) in files {
+                        part(&mut h, &format!("style/{path}"), &bytes);
+                    }
+                }
+            }
+        }
+    }
+    Ok(h.finalize().into())
+}
+
 /// A spawned task that is aborted when dropped, so a failed `launch` (or a
 /// dropped `Stage`) leaves no server or event-handler task behind.
 struct Task(JoinHandle<()>);

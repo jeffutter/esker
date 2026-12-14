@@ -51,6 +51,7 @@
 //! previous scene and the first of this one, played together, so the video is that many frames
 //! shorter per transition. See `transition.rs` for the composite.
 
+use crate::cache::{CacheStats, FrameCache};
 use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
 use crate::profile::{Lap, PhaseTimes, Profile, SceneLabel};
 use crate::project::{DEFAULT_TRANSITION_MS, Video};
@@ -88,6 +89,10 @@ pub struct RenderOutput {
     /// The per-phase timing table; present only with `--profile`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Frames reused from and rendered into the frame cache; absent with `--no-cache` or when the
+    /// cache could not be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<CacheStats>,
 }
 
 /// A render failure: `Invalid` for timing or scene input, `Unavailable` for a missing or
@@ -570,6 +575,8 @@ pub struct Options {
     pub captions: Option<PathBuf>,
     /// Collect per-phase timing into `Summary::profile`. Off by default; frames are unchanged.
     pub profile: bool,
+    /// The frame cache directory; `None` renders every frame fresh and writes nothing.
+    pub cache: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -580,6 +587,8 @@ pub struct Summary {
     pub audio: Option<MixReport>,
     /// The per-phase table, when `Options::profile` was set.
     pub profile: Option<String>,
+    /// Cache hits and misses; `None` when the cache was off.
+    pub cache: Option<CacheStats>,
 }
 
 type Frame = (usize, Vec<u8>);
@@ -606,6 +615,7 @@ async fn worker(
     queue: Arc<Mutex<VecDeque<Chunk>>>,
     tx: mpsc::Sender<Frame>,
     profile: Option<Arc<Profile>>,
+    cache: Option<Arc<FrameCache>>,
 ) -> Result<(), RenderError> {
     let on = profile.is_some();
     let mut current: Option<(usize, Stage)> = None;
@@ -615,21 +625,39 @@ async fn worker(
         };
         let scene = &timing.scenes[chunk.scene];
         let mut times = PhaseTimes::default();
-        if current.as_ref().map(|c| c.0) != Some(chunk.scene) {
-            if let Some((_, old)) = current.take() {
-                let _ = old.close().await;
+        // Browsers start on the first frame the cache cannot answer, so a chunk of hits never
+        // launches one.
+        let mut outgoing: Option<(Kind, usize, Stage)> = None;
+        for k in 0..chunk.len {
+            let local = chunk.local + k;
+            let index = chunk.start + k as usize;
+            if let Some(png) = cache
+                .as_ref()
+                .and_then(|c| c.get(&timing, chunk.scene, local))
+            {
+                let mut lap = Lap::start(on);
+                if tx.send((index, png)).await.is_err() {
+                    return Ok(());
+                }
+                times.send_wait += lap.lap();
+                continue;
             }
-            let mut lap = Lap::start(on);
-            let stage = Stage::launch(&browser, &scene.dir, timing.size)
-                .await
-                .map_err(|e| stage_err(chunk.scene, &scene.dir, None, e))?;
-            times.load += lap.lap();
-            current = Some((chunk.scene, stage));
-        }
-        let stage = &current.as_ref().expect("stage launched").1;
-        // A transition chunk also needs the outgoing scene, which is not the one kept open.
-        let outgoing = match (scene.transition, chunk.local < scene.overlap_frames) {
-            (Some(kind), true) => {
+            if current.as_ref().map(|c| c.0) != Some(chunk.scene) {
+                if let Some((_, old)) = current.take() {
+                    let _ = old.close().await;
+                }
+                let mut lap = Lap::start(on);
+                let stage = Stage::launch(&browser, &scene.dir, timing.size)
+                    .await
+                    .map_err(|e| stage_err(chunk.scene, &scene.dir, None, e))?;
+                times.load += lap.lap();
+                current = Some((chunk.scene, stage));
+            }
+            let stage = &current.as_ref().expect("stage launched").1;
+            // A transition frame also needs the outgoing scene, which is not the one kept open.
+            if let (Some(kind), true, None) =
+                (scene.transition, local < scene.overlap_frames, &outgoing)
+            {
                 let prev = chunk.scene - 1;
                 let dir = &timing.scenes[prev].dir;
                 let mut lap = Lap::start(on);
@@ -637,17 +665,13 @@ async fn worker(
                     .await
                     .map_err(|e| stage_err(prev, dir, None, e))?;
                 times.load += lap.lap();
-                Some((kind, prev, stage))
+                outgoing = Some((kind, prev, stage));
             }
-            _ => None,
-        };
-        for k in 0..chunk.len {
-            let local = chunk.local + k;
             let mut png = stage
                 .frame_timed(local, timing.fps, profile.is_some().then_some(&mut times))
                 .await
                 .map_err(|e| stage_err(chunk.scene, &scene.dir, Some(local), e))?;
-            if let Some((kind, prev, other)) = &outgoing {
+            if let (Some((kind, prev, other)), true) = (&outgoing, local < scene.overlap_frames) {
                 let prev_scene = &timing.scenes[*prev];
                 let at = prev_scene.frames - scene.overlap_frames + local;
                 let under = other
@@ -664,8 +688,11 @@ async fn worker(
                     })?;
                 times.composite += lap.lap();
             }
+            if let Some(c) = &cache {
+                c.put(&timing, chunk.scene, local, &png);
+            }
             let mut lap = Lap::start(on);
-            if tx.send((chunk.start + k as usize, png)).await.is_err() {
+            if tx.send((index, png)).await.is_err() {
                 // The writer is gone; it reports why.
                 return Ok(());
             }
@@ -903,6 +930,12 @@ pub async fn render(
     }
     let workers = opts.workers.clamp(1, order.len().max(1));
     let queue = Arc::new(Mutex::new(VecDeque::from(order)));
+    // Without a browser version the key cannot name the renderer, so the cache stays off; the
+    // summary then reports no cache stats.
+    let cache = opts.cache.as_ref().and_then(|root| {
+        let version = crate::doctor::browser_version(&opts.browser).ok()?;
+        Some(Arc::new(FrameCache::new(root.clone(), &timing, &version)))
+    });
     let timing = Arc::new(timing);
     let profile = opts
         .profile
@@ -941,6 +974,7 @@ pub async fn render(
             queue.clone(),
             tx.clone(),
             profile.clone(),
+            cache.clone(),
         ));
     }
     drop(tx);
@@ -979,11 +1013,24 @@ pub async fn render(
             transition: s.overlap_frames > 0,
         })
         .collect();
+    let cache_stats = cache.as_ref().map(|c| {
+        c.finish();
+        c.stats()
+    });
+    let mut table = profile.as_deref().map(|p| p.report(&labels, workers, wall));
+    if let (Some(t), Some(c)) = (&mut table, cache_stats) {
+        t.push_str(&format!(
+            "cache: {} of {} frames reused\n",
+            c.hits,
+            c.hits + c.misses
+        ));
+    }
     Ok(Summary {
         frames: total,
         workers,
         seconds: wall.as_secs_f64(),
         audio: mixed.map(|m| m.2),
-        profile: profile.as_deref().map(|p| p.report(&labels, workers, wall)),
+        profile: table,
+        cache: cache_stats,
     })
 }

@@ -318,6 +318,15 @@ and work out the timing themselves; you do not write a timing file.
 - A transition needs the scene to be at least as long as the overlap into it plus the overlap out
   of it; render says so and names `tail_ms` when it is not.
 
+Caching: `render` keeps finished frames in $EXPLAINER_CACHE/frames (default ~/.cache/explainer/frames),
+one directory per scene. A frame is reused when the scene's files, its cue times (takes), the
+style, the runtime and kit, size, fps, the browser version and the explainer version are all
+unchanged; a transition's frames also depend on the outgoing scene. Reused frames are the same
+bytes a fresh render produces, so the MP4 is identical. Directories unused for 14 days are
+deleted after a cached render. Installed system fonts and other things outside the project are not
+in the key: `render --no-cache` renders every frame fresh and reads and writes no cache. `verify`,
+`still` and `preview` never use the cache.
+
 timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
 `verify` also take any .toml file that is not video.toml. Paths are relative to the timing file.
 `explainer schema timing` is its JSON schema. Everything below is only for that format; a project

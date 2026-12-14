@@ -143,6 +143,16 @@ fn probe(name: &'static str, path: &Path, flag: &str) -> ToolReport {
     r
 }
 
+/// The first line of `<browser> --version`, for keys that must change when the browser does.
+pub fn browser_version(path: &Path) -> Result<String, String> {
+    let r = probe("browser", path, "--version");
+    match (r.version, r.error) {
+        (Some(v), None) => Ok(v),
+        (_, Some(e)) => Err(e),
+        (None, None) => Err("no version output".into()),
+    }
+}
+
 fn ffmpeg(env: &Env) -> ToolReport {
     match find_on_path("ffmpeg", env) {
         Some(p) => probe("ffmpeg", &p, "-version"),
