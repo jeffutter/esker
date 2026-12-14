@@ -19,25 +19,17 @@ pub fn esker() -> Command {
 }
 
 /// A browser that answers `--version` but, like Chromium in a sandbox, dies when started.
-///
-/// It lingers after writing its reason: chromiumoxide 0.9.1 reads stderr while it waits for the
-/// exit, and reports an empty stderr when it sees the exit first. `sleep` is resolved here
-/// because tests run the binary with a `PATH` that holds only fakes.
-#[allow(
-    dead_code,
-    clippy::disallowed_methods,
-    reason = "not every test binary launches a browser; there is no env adapter in test code"
-)]
+#[allow(dead_code, reason = "not every test binary launches a browser")]
 pub fn failing_browser(dir: &Path) -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let sleep = std::env::split_paths(&path)
-        .map(|d| d.join("sleep"))
-        .find(|p| p.is_file())
-        .expect("sleep on PATH");
+    browser_script(dir, "echo 'mach port denied' >&2\nexit 1")
+}
+
+/// A fake browser at `<dir>/browser` that answers `--version` and runs `launch` when started.
+#[allow(dead_code, reason = "not every test binary launches a browser")]
+pub fn browser_script(dir: &Path, launch: &str) -> PathBuf {
     let p = dir.join("browser");
     let script = format!(
-        "#!/bin/sh\ncase \"$1\" in --version) echo 'Fake Browser 1.2'; exit 0;; esac\necho 'mach port denied' >&2\n'{}' 1\nexit 1\n",
-        sleep.display()
+        "#!/bin/sh\ncase \"$1\" in --version) echo 'Fake Browser 1.2'; exit 0;; esac\n{launch}\n"
     );
     std::fs::write(&p, script).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();

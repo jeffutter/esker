@@ -8,7 +8,7 @@
 
 use crate::profile::{Lap, PhaseTimes};
 use base64::Engine;
-use chromiumoxide::browser::{Browser, BrowserConfig};
+use chromiumoxide::browser::{Browser, BrowserConfig, LAUNCH_TIMEOUT};
 use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
 use chromiumoxide::cdp::browser_protocol::page::{
     CaptureScreenshotFormat, CaptureScreenshotParams,
@@ -17,6 +17,7 @@ use chromiumoxide::page::Page;
 use futures::StreamExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use tokio::process::Child;
 use tokio::task::JoinHandle;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -400,32 +401,28 @@ pub struct Stage {
     _handler: Task,
     _server: Task,
     shot: CaptureScreenshotParams,
+    // Killed when dropped. Declared before `_profile`, so it dies before its profile is removed.
+    child: Child,
     // Held so the profile directory outlives the browser process.
     _profile: tempfile::TempDir,
 }
 
-/// Start the browser on `profile`. `timeout` replaces chromiumoxide's launch default.
+/// Start the browser on `profile`, giving up after `timeout`.
 async fn launch_browser(
     browser_path: &Path,
     profile: &Path,
     (width, height): (u32, u32),
-    timeout: Option<Duration>,
-) -> Result<(Browser, chromiumoxide::Handler), StageError> {
+    timeout: Duration,
+) -> Result<(Browser, chromiumoxide::Handler, Child), StageError> {
     // chromiumoxide prepends "--" to each arg itself.
-    let mut builder = BrowserConfig::builder()
-        .chrome_executable(browser_path)
+    let builder = BrowserConfig::builder()
         .arg("disable-partial-raster")
         .arg("hide-scrollbars")
         .window_size(width, height)
-        .viewport(None)
         .user_data_dir(profile);
-    if let Some(t) = timeout {
-        builder = builder.launch_timeout(t);
-    }
-    let config = builder.build().map_err(StageError::Launch)?;
-    Browser::launch(config)
+    crate::launch::launch(builder, browser_path, timeout)
         .await
-        .map_err(|e| StageError::Launch(e.to_string()))
+        .map_err(StageError::Launch)
 }
 
 /// Start the browser, load `about:blank`, evaluate `1+1` and close it again: the smallest run
@@ -433,8 +430,8 @@ async fn launch_browser(
 pub async fn smoke(browser_path: &Path) -> Result<(), StageError> {
     const BUDGET: Duration = Duration::from_secs(10);
     let profile = tempfile::tempdir()?;
-    let (mut browser, mut events) =
-        launch_browser(browser_path, profile.path(), (800, 600), Some(BUDGET)).await?;
+    let (mut browser, mut events, mut child) =
+        launch_browser(browser_path, profile.path(), (800, 600), BUDGET).await?;
     let _handler = Task(tokio::spawn(async move {
         while events.next().await.is_some() {}
     }));
@@ -459,7 +456,7 @@ pub async fn smoke(browser_path: &Path) -> Result<(), StageError> {
         ))),
     };
     let _ = browser.close().await;
-    let _ = browser.wait().await;
+    let _ = child.wait().await;
     result
 }
 
@@ -479,8 +476,13 @@ impl Stage {
         }));
 
         let profile = tempfile::tempdir()?;
-        let (browser, mut events) =
-            launch_browser(browser_path, profile.path(), (width, height), None).await?;
+        let (browser, mut events, child) = launch_browser(
+            browser_path,
+            profile.path(),
+            (width, height),
+            Duration::from_millis(LAUNCH_TIMEOUT),
+        )
+        .await?;
         let handler = Task(tokio::spawn(async move {
             while events.next().await.is_some() {}
         }));
@@ -532,6 +534,7 @@ impl Stage {
             _handler: handler,
             _server: server,
             shot,
+            child,
             _profile: profile,
         })
     }
@@ -649,7 +652,7 @@ impl Stage {
 
     pub async fn close(mut self) -> Result<(), StageError> {
         self.browser.close().await.map_err(browser_err)?;
-        self.browser.wait().await.map_err(browser_err)?;
+        self.child.wait().await.map_err(browser_err)?;
         Ok(())
     }
 }

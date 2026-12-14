@@ -23,6 +23,7 @@ mod init_tests;
 mod install;
 #[cfg(test)]
 mod kit_tests;
+mod launch;
 mod layout;
 mod mix;
 #[cfg(test)]

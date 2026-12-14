@@ -134,6 +134,68 @@ fn browser_that_cannot_launch_is_a_problem_with_its_stderr() {
     assert!(problem.contains("mach port denied"), "{problem}");
 }
 
+/// The browser exits as soon as it has written its reason, so the exit and the stderr are ready
+/// together; under load the reason must still reach the report every time.
+#[test]
+fn stderr_of_a_browser_that_exits_at_once_is_never_lost() {
+    let env = Env::new(true, false, true);
+    // Written once, before the threads: running a script another thread is writing is ETXTBSY.
+    let browser = common::failing_browser(env.dir.path());
+    let env = Env {
+        browser: Some(browser),
+        ..env
+    };
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..25 {
+                    let out = env.run(&["doctor", "--json"]);
+                    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+                    let problem = v["problems"][0].as_str().unwrap();
+                    assert!(problem.contains("mach port denied"), "{problem}");
+                }
+            });
+        }
+    });
+}
+
+/// A process the browser started can keep stderr open after the browser is gone; that must not
+/// hold the report until the launch times out. The bytes that are not UTF-8 must not lose it.
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "`sleep` is resolved here because the binary runs with a PATH that holds only fakes"
+)]
+fn a_child_of_the_browser_holding_stderr_does_not_delay_the_report() {
+    let env = Env::new(true, false, true);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let sleep = std::env::split_paths(&path)
+        .map(|d| d.join("sleep"))
+        .find(|p| p.is_file())
+        .expect("sleep on PATH");
+    let browser = common::browser_script(
+        env.dir.path(),
+        &format!(
+            "printf '\\377 mach port denied\\n' >&2\n'{}' 30 >/dev/null &\nexit 1",
+            sleep.display()
+        ),
+    );
+    let env = Env {
+        browser: Some(browser),
+        ..env
+    };
+    let started = std::time::Instant::now();
+    let out = env.run(&["doctor", "--json"]);
+    let took = started.elapsed();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problem = v["problems"][0].as_str().unwrap();
+    assert!(problem.contains("mach port denied"), "{problem}");
+    assert!(
+        took < std::time::Duration::from_secs(8),
+        "{took:?}: {problem}"
+    );
+}
+
 #[test]
 fn working_browser_launches_and_doctor_exits_0() {
     let Some(browser) = real_browser() else {
