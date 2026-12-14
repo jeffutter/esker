@@ -789,6 +789,7 @@ dependencies = [
  "toml",
  "tower",
  "tower-http",
+ "walkdir",
  "zip",
 ]
 

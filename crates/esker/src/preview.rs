@@ -1,6 +1,10 @@
 //! Preview: a local server that plays a project's scenes in the user's own browser and tells
 //! the page to reload when a scene, a take or `video.toml` changes.
 //!
+//! "Changes" means a watched file was added or removed, or its modification time or length
+//! differs. File events only prompt a look: the OS repeats them, delivers them late and sends
+//! them for permission or xattr changes, none of which reloads the page.
+//!
 //! Callers see `run`. The routes, the embedded player, the file watcher and its coalescing are
 //! hidden here. Everything is served on 127.0.0.1 only.
 //!
@@ -22,18 +26,19 @@ use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use notify::{RecursiveMode, Watcher};
+use notify::{PathOp, RecursiveMode, Watcher};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::broadcast;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 use tower::ServiceExt;
+use walkdir::WalkDir;
 
 /// Edits that arrive less than this long after the previous one produce one reload.
 const COALESCE: Duration = Duration::from_millis(100);
@@ -381,8 +386,47 @@ pub(crate) enum WatchBackend {
     ForceFallback,
 }
 
-/// Starts a watcher on the scenes, the takes, the shapes, `lib/` and `video.toml`; each burst of
-/// changes sends one message on `reload`. The OS watcher is tried first; when it cannot start
+/// The files the page is built from: everything under `scenes/`, `takes/`, `shapes/` and
+/// `lib/`, and `video.toml`.
+#[derive(Clone)]
+struct WatchedSet {
+    trees: [PathBuf; 4],
+    video: PathBuf,
+}
+
+/// Every file of a `WatchedSet` with its modification time and length.
+type Fingerprint = BTreeMap<PathBuf, (Option<SystemTime>, u64)>;
+
+impl WatchedSet {
+    fn new(dir: &Path) -> Self {
+        Self {
+            trees: ["scenes", "takes", "shapes", "lib"].map(|name| dir.join(name)),
+            video: dir.join("video.toml"),
+        }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        path == self.video || self.trees.iter().any(|tree| path.starts_with(tree))
+    }
+
+    /// Blocking. What is missing or cannot be read (including a symlink loop) is left out.
+    fn fingerprint(&self) -> Fingerprint {
+        self.trees
+            .iter()
+            .chain([&self.video])
+            .flat_map(|root| WalkDir::new(root).follow_links(true))
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_file())
+            .filter_map(|entry| {
+                let meta = entry.metadata().ok()?;
+                Some((entry.into_path(), (meta.modified().ok(), meta.len())))
+            })
+            .collect()
+    }
+}
+
+/// Starts a watcher on the `WatchedSet` of `dir`; each burst of changes to it sends one message
+/// on `reload`. The OS watcher is tried first; when it cannot start
 /// (a sandbox without inotify or FSEvents) a polling watcher takes over. The returned watcher
 /// must be kept alive.
 fn watch(
@@ -391,56 +435,58 @@ fn watch(
     backend: WatchBackend,
 ) -> Result<Watching, PreviewError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-    let scenes = dir.join("scenes");
-    let takes = dir.join("takes");
-    let shapes = dir.join("shapes");
-    let lib = dir.join("lib");
-    let video = dir.join("video.toml");
-    let relevant = {
-        let (scenes, takes, shapes, lib, video) = (
-            scenes.clone(),
-            takes.clone(),
-            shapes.clone(),
-            lib.clone(),
-            video.clone(),
-        );
-        move |p: &Path| {
-            p.starts_with(&scenes)
-                || p.starts_with(&takes)
-                || p.starts_with(&shapes)
-                || p.starts_with(&lib)
-                || p == video
-        }
-    };
+    let set = WatchedSet::new(dir);
+    let watched = set.clone();
     // One handler for both backends; each gets its own clone.
     let handler: Arc<dyn Fn(notify::Result<notify::Event>) + Send + Sync> = Arc::new(move |res| {
         let Ok(ev) = res else { return };
         if matches!(ev.kind, notify::EventKind::Access(_)) {
             return;
         }
-        if ev.paths.iter().any(|p| relevant(p)) {
+        if ev.paths.iter().any(|p| watched.contains(p)) {
+            // Shown by nextest only when a test fails: what made the watcher think of a reload.
+            #[cfg(test)]
+            #[expect(clippy::disallowed_macros, reason = "diagnostics for a failing test")]
+            {
+                eprintln!(
+                    "watch event at {:?}: {:?} {:?}",
+                    std::time::SystemTime::now(),
+                    ev.kind,
+                    ev.paths
+                        .iter()
+                        .map(|p| (p, p.metadata().map(|m| (m.len(), m.modified().ok())).ok()))
+                        .collect::<Vec<_>>()
+                );
+            }
             let _ = tx.send(());
         }
     });
     // The directory itself (not recursively) catches `video.toml` being replaced by an editor.
-    let targets = [
-        (dir.to_path_buf(), RecursiveMode::NonRecursive),
-        (scenes, RecursiveMode::Recursive),
-        (takes, RecursiveMode::Recursive),
-        (shapes, RecursiveMode::Recursive),
-        (lib, RecursiveMode::Recursive),
-    ];
+    let targets: Vec<(PathBuf, RecursiveMode)> =
+        std::iter::once((dir.to_path_buf(), RecursiveMode::NonRecursive))
+            .chain(
+                set.trees
+                    .iter()
+                    .map(|tree| (tree.clone(), RecursiveMode::Recursive)),
+            )
+            .collect();
+    // All paths go in one batch: FSEvents restarts its stream on every change to the list, and
+    // five restarts take seconds on a busy machine.
     let register = |w: &mut dyn Watcher| -> Result<(), PreviewError> {
-        for (path, mode) in &targets {
-            if !path.exists() {
-                continue;
-            }
-            w.watch(path, *mode).map_err(|source| PreviewError::Watch {
-                path: path.clone(),
-                source,
-            })?;
-        }
-        Ok(())
+        let ops = targets
+            .iter()
+            .filter(|(path, _)| path.exists())
+            .map(|(path, mode)| match mode {
+                RecursiveMode::Recursive => PathOp::watch_recursive(path),
+                RecursiveMode::NonRecursive => PathOp::watch_non_recursive(path),
+            })
+            .collect();
+        w.update_paths(ops).map_err(|e| PreviewError::Watch {
+            path: e
+                .origin
+                .map_or_else(|| dir.to_path_buf(), PathOp::into_path),
+            source: e.source,
+        })
     };
     let os = || -> Result<Box<dyn Watcher + Send>, PreviewError> {
         if backend == WatchBackend::ForceFallback {
@@ -485,11 +531,20 @@ fn watch(
             }
         }
     };
+    // Taken after the watcher started, so a change is either in here or still to be reported.
+    let mut seen = set.fingerprint();
     tokio::spawn(async move {
         while rx.recv().await.is_some() {
             // Wait for a quiet period, so a slow burst of writes is still one reload.
             while let Ok(Some(())) = tokio::time::timeout(COALESCE, rx.recv()).await {}
-            let _ = reload.send(());
+            let set = set.clone();
+            let Ok(now) = tokio::task::spawn_blocking(move || set.fingerprint()).await else {
+                continue;
+            };
+            if now != seen {
+                seen = now;
+                let _ = reload.send(());
+            }
         }
     });
     Ok(watching)

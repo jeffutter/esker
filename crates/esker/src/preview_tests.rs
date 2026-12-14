@@ -22,9 +22,6 @@ fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
     init::run(&dir).unwrap();
-    // init writes many files; let the OS file-event backlog drain before the watcher starts, or
-    // late events from those writes count as an edit.
-    std::thread::sleep(Duration::from_millis(500));
     let (tx, rx) = mpsc::channel();
     let d = dir.clone();
     // The thread (and with it the server and watcher) lives until the test process exits.
@@ -195,6 +192,17 @@ fn preview_editing_a_scene_sends_exactly_one_reload() {
     assert_eq!(reloads(&rx, Duration::from_secs(3)), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn preview_a_metadata_only_change_sends_no_reload() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = server();
+    let rx = subscribe(&s);
+    let scene = s.dir.join("scenes/intro/scene.ts");
+    std::fs::set_permissions(&scene, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(reloads(&rx, Duration::from_secs(2)), 0);
+}
+
 #[test]
 fn preview_falls_back_to_polling_and_still_reloads_on_edit() {
     let (s, fell_back) = server_with(preview::WatchBackend::ForceFallback);
@@ -333,6 +341,10 @@ fn preview_comment_resolves_with_a_note_and_reopens() {
 fn preview_writing_comments_sends_no_reload() {
     let s = server();
     let rx = subscribe(&s);
+    #[expect(clippy::disallowed_macros, reason = "diagnostics for a failing test")]
+    {
+        eprintln!("subscribed at {:?}", std::time::SystemTime::now());
+    }
     let url = format!("{}/api/comments", s.url);
     post(
         &url,
