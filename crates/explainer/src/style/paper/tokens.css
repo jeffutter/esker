@@ -1,0 +1,38 @@
+/* Pencil and paper. Fonts are bundled with the style; nothing is fetched from the network. */
+@font-face {
+  font-family: "Caveat";
+  font-weight: 700;
+  font-style: normal;
+  src: url(fonts/caveat-700.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Nunito";
+  font-weight: 400;
+  font-style: normal;
+  src: url(fonts/nunito-400.woff2) format("woff2");
+}
+
+:root {
+  --color-bg: #faf6ec;
+  --color-fg: #2b2b2e;
+  --color-muted: #6d6a64;
+  --color-accent: #2f5fa8;
+  --fill-yellow: #fbe9a6;
+  --fill-pink: #f7cfd6;
+  --fill-green: #cfe8c6;
+  --fill-blue: #cbe0f3;
+  --fill-lilac: #ddd3ef;
+  --stroke: 4px;
+  --font-display: "Caveat", cursive;
+  --font-body: "Nunito", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 32px;
+  --space-4: 64px;
+  --margin-safe: 64px;
+  --size-title: 120px;
+  --size-heading: 72px;
+  --size-body: 36px;
+  --size-label: 32px;
+}

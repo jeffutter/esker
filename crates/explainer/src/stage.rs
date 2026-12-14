@@ -215,6 +215,14 @@ async fn style_file_response(scene_dir: &Path, file: &str) -> axum::response::Re
     match project_style(scene_dir).await {
         Ok(Some((project, style))) => {
             let dir = project.join("styles").join(&style.name);
+            if !dir.is_dir() {
+                return match crate::style::built_in_file(&style.name, file) {
+                    Some(bytes) => {
+                        ([(axum::http::header::CONTENT_TYPE, "font/woff2")], bytes).into_response()
+                    }
+                    None => StatusCode::NOT_FOUND.into_response(),
+                };
+            }
             let req = axum::extract::Request::builder()
                 .uri(format!("/{file}"))
                 .body(axum::body::Body::empty())
@@ -533,6 +541,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(computed, "rgb(255, 0, 0)|rgb(0, 0, 255)|20px");
+        s.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_built_in_paper_style_renders_its_bundled_fonts_identically_twice() {
+        let Some(path) = browser() else { return };
+        let s = Stage::launch(&path, &style_scene("style-paper"), (640, 360))
+            .await
+            .unwrap();
+        let first = s.frame_at(0.0).await.unwrap();
+        let loaded = s
+            .eval_string(
+                "(async () => { await document.fonts.ready; \
+                 return [document.fonts.check('700 40px Caveat'), \
+                 document.fonts.check('400 40px Nunito'), \
+                 [...document.fonts].filter(f => f.status === 'loaded').length].join('|') })()",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            loaded, "true|true|2",
+            "both bundled fonts load from the binary"
+        );
+        assert_eq!(
+            pixel(&first, 600, 340),
+            [0xfa, 0xf6, 0xec],
+            "paper background"
+        );
+        assert_eq!(s.frame_at(0.0).await.unwrap(), first, "same frame twice");
         s.close().await.unwrap();
     }
 

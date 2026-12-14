@@ -35,9 +35,9 @@ fn resolves_a_project_style_with_accessors() {
 fn missing_style_names_the_directory_and_lists_available() {
     let tmp = tempfile::tempdir().unwrap();
     good(tmp.path(), "ink");
-    let e = err(tmp.path(), "paper");
+    let e = err(tmp.path(), "ghost");
     assert!(
-        e.contains("styles/paper") && e.contains("available: ink"),
+        e.contains("styles/ghost") && e.contains("available: ink"),
         "{e}"
     );
     assert!(e.contains("tokens.css and STYLE.md"), "{e}");
@@ -132,4 +132,65 @@ fn page_css_moves_root_to_host_and_splits_font_faces() {
     assert!(fonts.contains("url(data:font/woff;base64,AA)"), "{fonts}");
     assert!(fonts.contains("url(__style/c.ttf)"), "{fonts}");
     assert_eq!(fonts.matches("@font-face").count(), 2);
+}
+
+fn paper_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/style/paper")
+}
+
+#[test]
+fn every_built_in_style_passes_the_validator_and_is_self_contained() {
+    let empty = tempfile::tempdir().unwrap();
+    for name in available(empty.path()) {
+        let built_in = Style::resolve(empty.path(), &name).unwrap();
+        // Validate the source directory with the same loader a project style goes through.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/style")
+            .join(&name);
+        let loaded = Style::load(&name, &dir).unwrap();
+        assert_eq!(loaded.tokens_css(), built_in.tokens_css(), "{name}");
+        assert_eq!(loaded.style_md(), built_in.style_md(), "{name}");
+        assert_eq!(loaded.sample_scenes, built_in.sample_scenes, "{name}");
+        assert!(built_in.sample_scenes.len() <= MAX_SAMPLE_SCENES, "{name}");
+        assert_eq!(built_in_scenes(&name).len(), built_in.sample_scenes.len());
+
+        // No remote url(): every url() is relative and names an embedded file.
+        let css = built_in.tokens_css();
+        assert!(
+            !css.contains("http:") && !css.contains("https:") && !css.contains("//"),
+            "{name}"
+        );
+        let (_, fonts) = page_css(css);
+        assert!(fonts.contains("__style/fonts/"), "{name}: {fonts}");
+        for part in css.split("url(").skip(1) {
+            let rel = part
+                .split(')')
+                .next()
+                .unwrap()
+                .trim()
+                .trim_matches(['"', '\'']);
+            assert!(!rel.contains(':') && !rel.starts_with('/'), "{name}: {rel}");
+            assert!(
+                built_in_file(&name, rel).is_some_and(|b| !b.is_empty()),
+                "{name}: {rel}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_paper_style_is_short_and_records_its_font_licence() {
+    let md = std::fs::read_to_string(paper_dir().join("STYLE.md")).unwrap();
+    assert!(
+        (30..=50).contains(&md.lines().count()),
+        "{} lines",
+        md.lines().count()
+    );
+    let licence = std::fs::read_to_string(paper_dir().join("fonts/LICENSE.md")).unwrap();
+    assert!(licence.contains("SIL Open Font License") && licence.contains("@fontsource"));
+    let fonts: usize = ["caveat-700.woff2", "nunito-400.woff2"]
+        .iter()
+        .map(|f| built_in_file("paper", &format!("fonts/{f}")).unwrap().len())
+        .sum();
+    assert!(fonts < 150_000, "fonts are {fonts} bytes");
 }

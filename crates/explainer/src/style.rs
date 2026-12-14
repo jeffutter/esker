@@ -32,10 +32,61 @@ struct BuiltIn {
     name: &'static str,
     tokens_css: &'static str,
     style_md: &'static str,
+    /// Sample scene ids with their `scene.ts`.
+    scenes: &'static [(&'static str, &'static str)],
+    /// Files `tokens.css` names by relative `url(...)`, keyed by that path.
+    files: &'static [(&'static str, &'static [u8])],
 }
 
-/// Empty until the first built-in style lands.
-const BUILT_IN: &[BuiltIn] = &[];
+const BUILT_IN: &[BuiltIn] = &[BuiltIn {
+    name: "paper",
+    tokens_css: include_str!("style/paper/tokens.css"),
+    style_md: include_str!("style/paper/STYLE.md"),
+    scenes: &[
+        (
+            "labelled-diagram",
+            include_str!("style/paper/scenes/labelled-diagram/scene.ts"),
+        ),
+        ("title", include_str!("style/paper/scenes/title/scene.ts")),
+        (
+            "two-box-flow",
+            include_str!("style/paper/scenes/two-box-flow/scene.ts"),
+        ),
+    ],
+    files: &[
+        (
+            "fonts/caveat-700.woff2",
+            include_bytes!("style/paper/fonts/caveat-700.woff2"),
+        ),
+        (
+            "fonts/nunito-400.woff2",
+            include_bytes!("style/paper/fonts/nunito-400.woff2"),
+        ),
+    ],
+}];
+
+/// A file of a built-in style (a font, say) by the relative path its `tokens.css` uses.
+pub fn built_in_file(style: &str, path: &str) -> Option<&'static [u8]> {
+    BUILT_IN
+        .iter()
+        .find(|b| b.name == style)?
+        .files
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, bytes)| *bytes)
+}
+
+/// Sample scenes of a built-in style as `(id, scene.ts)`; empty for any other name.
+#[allow(
+    dead_code,
+    reason = "the init subtask of EXP-28 copies these into a project"
+)]
+pub fn built_in_scenes(style: &str) -> &'static [(&'static str, &'static str)] {
+    BUILT_IN
+        .iter()
+        .find(|b| b.name == style)
+        .map_or(&[], |b| b.scenes)
+}
 
 #[derive(Debug, Clone)]
 #[allow(
@@ -46,7 +97,7 @@ pub struct Style {
     pub name: String,
     tokens_css: String,
     style_md: String,
-    /// Names of the entries under `scenes/`, sorted. Empty for a built-in.
+    /// Names of the entries under `scenes/`, sorted (a built-in's embedded samples).
     pub sample_scenes: Vec<String>,
 }
 
@@ -76,7 +127,7 @@ impl Style {
                 name: name.to_string(),
                 tokens_css: b.tokens_css.to_string(),
                 style_md: b.style_md.to_string(),
-                sample_scenes: Vec::new(),
+                sample_scenes: b.scenes.iter().map(|(id, _)| (*id).to_string()).collect(),
             });
         }
         let available = available(project_dir);
