@@ -190,3 +190,121 @@ fn preview_scrubbing_is_order_independent_and_an_edit_reloads_the_page() {
         handler.abort();
     });
 }
+
+fn comments_on_disk(dir: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(dir.join("comments.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+const MARKER_STATUS: &str =
+    "document.querySelector('.marker') && document.querySelector('.marker').dataset.status";
+
+#[test]
+fn preview_adds_resolves_and_reopens_a_comment_through_the_page() {
+    let Some(browser_path) = browser_path() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let p = preview(&dir);
+    let profile = tempfile::tempdir().unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let config = BrowserConfig::builder()
+            .chrome_executable(&browser_path)
+            .arg("hide-scrollbars")
+            .window_size(1400, 900)
+            .viewport(None)
+            .user_data_dir(profile.path())
+            .build()
+            .unwrap();
+        let (mut browser, mut events) = Browser::launch(config).await.unwrap();
+        let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
+        let page = browser.new_page(p.url.as_str()).await.unwrap();
+        wait_for(
+            &page,
+            "!!window.__preview && window.__preview.state().loaded === 'intro'",
+        )
+        .await;
+        // A reload would clear this; comments must not cause one.
+        eval::<bool>(&page, "window.__marker = 1; true").await;
+
+        let js = "window.__preview.seek('intro', 1500).then(() => true)";
+        assert!(eval::<bool>(&page, js).await);
+        page.find_element("#comment-add")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap();
+        page.find_element("#comment-text")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap()
+            .type_str("title is too small")
+            .await
+            .unwrap();
+        page.find_element("#comment-save")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap();
+        wait_for(&page, &format!("{MARKER_STATUS} === 'open'")).await;
+        let c = comments_on_disk(&dir);
+        assert_eq!(c[0]["scene"], "intro");
+        assert_eq!(c[0]["time_ms"], 1500);
+        assert_eq!(c[0]["text"], "title is too small");
+        assert_eq!(c[0]["status"], "open");
+
+        // Click the marker, resolve with a note.
+        page.find_element(".marker")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap();
+        page.find_element("#marker-note-input")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap()
+            .type_str("made it bigger")
+            .await
+            .unwrap();
+        page.find_element("#marker-action")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap();
+        wait_for(&page, &format!("{MARKER_STATUS} === 'addressed'")).await;
+        let c = comments_on_disk(&dir);
+        assert_eq!(c[0]["status"], "addressed");
+        assert_eq!(c[0]["note"], "made it bigger");
+
+        // The detail stays open on the same comment; the button now reopens it.
+        wait_for(
+            &page,
+            "document.getElementById('marker-action').textContent === 'Reopen'",
+        )
+        .await;
+        page.find_element("#marker-action")
+            .await
+            .unwrap()
+            .click()
+            .await
+            .unwrap();
+        wait_for(&page, &format!("{MARKER_STATUS} === 'reopened'")).await;
+        assert_eq!(comments_on_disk(&dir)[0]["status"], "reopened");
+
+        assert!(
+            eval::<bool>(&page, "window.__marker === 1").await,
+            "saving comments must not reload the page"
+        );
+        let _ = browser.close().await;
+        handler.abort();
+    });
+}

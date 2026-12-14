@@ -15,9 +15,24 @@
 <main>
   <div id="viewport"><iframe id="frame" title="scene"></iframe></div>
 </main>
+<div id="comment-box" hidden>
+  <textarea id="comment-text" rows="2" placeholder="Note for this moment" aria-label="Comment"></textarea>
+  <span id="comment-at"></span>
+  <button id="comment-save" type="button">Save</button>
+  <button id="comment-cancel" type="button">Cancel</button>
+</div>
+<div id="marker-detail" hidden>
+  <strong id="marker-status"></strong> <span id="marker-time"></span>
+  <p id="marker-text"></p>
+  <p id="marker-note" hidden></p>
+  <input id="marker-note-input" placeholder="What was done (optional)" aria-label="Resolution note">
+  <button id="marker-action" type="button">Resolve</button>
+  <button id="marker-close" type="button">Close</button>
+</div>
 <footer>
   <button id="play" type="button">Play</button>
-  <input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Time">
+  <div id="scrub-wrap"><input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Time"><div id="markers"></div></div>
+  <button id="comment-add" type="button" title="Comment at the current time (or double-click the scrubber)">Comment here</button>
   <output id="time">0 ms</output>
   <select id="cues" aria-label="Jump to cue"><option value="">cue...</option></select>
   <audio id="audio" preload="auto"></audio>

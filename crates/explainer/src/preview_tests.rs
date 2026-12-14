@@ -211,3 +211,116 @@ fn preview_video_toml_and_takes_reload_but_out_does_not() {
     std::fs::write(s.dir.join("takes/intro.wav"), b"RIFF").unwrap();
     assert_eq!(reloads(&rx, Duration::from_secs(2)), 1);
 }
+
+fn post(url: &str, body: serde_json::Value) -> reqwest::blocking::Response {
+    reqwest::blocking::Client::new()
+        .post(url)
+        .json(&body)
+        .send()
+        .unwrap()
+}
+
+fn post_empty(url: &str) -> reqwest::blocking::Response {
+    reqwest::blocking::Client::new().post(url).send().unwrap()
+}
+
+#[test]
+fn preview_comments_start_empty() {
+    let s = server();
+    let v: serde_json::Value = get(&format!("{}/api/comments", s.url)).json().unwrap();
+    assert_eq!(v, serde_json::json!({ "comments": [] }));
+}
+
+#[test]
+fn preview_comment_is_added_listed_and_written_to_disk() {
+    let s = server();
+    let url = format!("{}/api/comments", s.url);
+    let res = post(
+        &url,
+        serde_json::json!({ "scene": "intro", "time_ms": 1200, "text": "  too fast  " }),
+    );
+    assert_eq!(res.status(), 200);
+    let c: serde_json::Value = res.json().unwrap();
+    assert_eq!(c["id"], 1);
+    assert_eq!(c["status"], "open");
+    assert_eq!(c["text"], "too fast");
+    let on_disk = crate::comments::load(&s.dir).unwrap();
+    assert_eq!(on_disk.len(), 1);
+    assert_eq!(on_disk[0].scene, "intro");
+    assert_eq!(on_disk[0].time_ms, 1200);
+    let v: serde_json::Value = get(&url).json().unwrap();
+    assert_eq!(v["comments"][0]["id"], 1);
+}
+
+#[test]
+fn preview_comment_errors_map_to_http_statuses() {
+    let s = server();
+    let url = format!("{}/api/comments", s.url);
+    let res = post(
+        &url,
+        serde_json::json!({ "scene": "nope", "time_ms": 0, "text": "x" }),
+    );
+    assert_eq!(res.status(), 404);
+    let v: serde_json::Value = res.json().unwrap();
+    assert!(
+        v["error"].as_str().unwrap().contains("unknown scene"),
+        "{v}"
+    );
+    let res = post(
+        &url,
+        serde_json::json!({ "scene": "intro", "time_ms": 0, "text": "   " }),
+    );
+    assert_eq!(res.status(), 400);
+    assert_eq!(
+        post_empty(&format!("{url}/9/resolve")).status(),
+        404,
+        "unknown id on resolve"
+    );
+    assert_eq!(
+        post_empty(&format!("{url}/9/reopen")).status(),
+        404,
+        "unknown id on reopen"
+    );
+    std::fs::write(s.dir.join("comments.json"), "not json").unwrap();
+    assert_eq!(get(&url).status(), 422);
+}
+
+#[test]
+fn preview_comment_resolves_with_a_note_and_reopens() {
+    let s = server();
+    let url = format!("{}/api/comments", s.url);
+    post(
+        &url,
+        serde_json::json!({ "scene": "kit", "time_ms": 10, "text": "typo" }),
+    );
+    let res = post(
+        &format!("{url}/1/resolve"),
+        serde_json::json!({ "note": "fixed" }),
+    );
+    assert_eq!(res.status(), 200);
+    let c: serde_json::Value = res.json().unwrap();
+    assert_eq!(c["status"], "addressed");
+    assert_eq!(c["note"], "fixed");
+    assert_eq!(
+        crate::comments::load(&s.dir).unwrap()[0].status,
+        crate::comments::Status::Addressed
+    );
+    let c: serde_json::Value = post_empty(&format!("{url}/1/reopen")).json().unwrap();
+    assert_eq!(c["status"], "reopened");
+    // Resolving without any body is allowed.
+    let c: serde_json::Value = post_empty(&format!("{url}/1/resolve")).json().unwrap();
+    assert_eq!(c["status"], "addressed");
+}
+
+#[test]
+fn preview_writing_comments_sends_no_reload() {
+    let s = server();
+    let rx = subscribe(&s);
+    let url = format!("{}/api/comments", s.url);
+    post(
+        &url,
+        serde_json::json!({ "scene": "intro", "time_ms": 0, "text": "a" }),
+    );
+    post_empty(&format!("{url}/1/resolve"));
+    assert_eq!(reloads(&rx, Duration::from_secs(2)), 0);
+}

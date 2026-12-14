@@ -1,10 +1,11 @@
-:root { color-scheme: dark; --bg: #14181d; --fg: #e6e9ee; --line: #2c333c; --err: #ff8a80; }
+:root { color-scheme: dark; --bg: #14181d; --fg: #e6e9ee; --line: #2c333c; --err: #ff8a80; --c-open: #ffb74d; --c-addressed: #81c784; --c-reopened: #f06292; }
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font: 14px system-ui, sans-serif; }
 header, footer { display: flex; gap: 12px; align-items: center; padding: 8px 16px; border-color: var(--line); }
 header { border-bottom: 1px solid var(--line); }
 footer { border-top: 1px solid var(--line); }
-#scrub { flex: 1; }
+#scrub-wrap { flex: 1; position: relative; display: flex; }
+#scrub { flex: 1; margin: 0; }
 main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
 /* The iframe has the video's pixel size and is scaled down to fit; player.js sets both. */
 #viewport { position: relative; overflow: hidden; background: #000; }
@@ -12,3 +13,14 @@ main { flex: 1; min-height: 0; display: flex; align-items: center; justify-conte
 #error { margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--err); color: var(--err); white-space: pre-wrap; font-family: ui-monospace, monospace; }
 output { min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
 button, select { font: inherit; color: inherit; background: #1d232a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; }
+#markers { position: absolute; left: 8px; right: 8px; top: -6px; height: 0; pointer-events: none; }
+.marker { position: absolute; width: 12px; height: 12px; margin-left: -6px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); pointer-events: auto; cursor: pointer; }
+.marker[data-status="open"] { background: var(--c-open); }
+.marker[data-status="addressed"] { background: var(--c-addressed); }
+.marker[data-status="reopened"] { background: var(--c-reopened); }
+#comment-box, #marker-detail { display: flex; gap: 8px; align-items: center; padding: 8px 16px; border-top: 1px solid var(--line); }
+#comment-box[hidden], #marker-detail[hidden] { display: none; }
+#comment-text { flex: 1; font: inherit; color: inherit; background: #1d232a; border: 1px solid var(--line); border-radius: 4px; }
+#marker-detail p { margin: 0; }
+#marker-detail #marker-text { flex: 1; }
+#marker-note-input { font: inherit; color: inherit; background: #1d232a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }

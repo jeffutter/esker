@@ -8,17 +8,22 @@
 //! are the interim `scenes/<id>/index.html` layout (the same one `still` and `render` use).
 //! The scene server in `stage` serves each scene directory; `/__runtime.js` and `/__kit.js` are
 //! also served at the root because the interim `index.html` loads the runtime by absolute path.
+//!
+//! Review comments (`comments.json`, see `comments`) are served under `/api/comments`: list, add,
+//! and resolve/reopen by id. `comments.json` is deliberately outside the watcher's relevant set,
+//! so saving a comment never reloads the scene iframes; the page refetches on focus instead.
 
+use crate::comments::{self, CommentsError};
 use crate::project::{Ms, Video, take_audio_path};
 use axum::Router;
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use rust_embed::RustEmbed;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -97,6 +102,9 @@ pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
             get(|UrlPath(p): UrlPath<String>| async move { ui_file(&p) }),
         )
         .route("/api/project", get(project_json))
+        .route("/api/comments", get(comments_list).post(comments_add))
+        .route("/api/comments/{id}/resolve", post(comments_resolve))
+        .route("/api/comments/{id}/reopen", post(comments_reopen))
         .route("/events", get(events))
         .route("/scene/{id}/{*rest}", get(scene_file))
         .route_service("/__runtime.js", crate::stage::scene_server(&scenes))
@@ -200,6 +208,95 @@ async fn project_json(State(state): Shared) -> axum::Json<ProjectInfo> {
         error: e.to_string(),
     });
     axum::Json(info)
+}
+
+type ApiResult<T> = Result<axum::Json<T>, (StatusCode, axum::Json<serde_json::Value>)>;
+
+fn comments_error(e: CommentsError) -> (StatusCode, axum::Json<serde_json::Value>) {
+    let status = match &e {
+        CommentsError::UnknownScene { .. } | CommentsError::UnknownComment { .. } => {
+            StatusCode::NOT_FOUND
+        }
+        CommentsError::EmptyText => StatusCode::BAD_REQUEST,
+        CommentsError::Malformed { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+        CommentsError::Read { .. } | CommentsError::Write { .. } => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    };
+    (
+        status,
+        axum::Json(serde_json::json!({ "error": e.to_string() })),
+    )
+}
+
+/// Runs blocking comment file work off the async threads and maps its error to HTTP.
+async fn comments_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, CommentsError> + Send + 'static,
+) -> ApiResult<T> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(v)) => Ok(axum::Json(v)),
+        Ok(Err(e)) => Err(comments_error(e)),
+        Err(e) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(serde_json::json!({ "error": e.to_string() })),
+        )),
+    }
+}
+
+async fn comments_list(State(state): Shared) -> ApiResult<comments::CommentsOutput> {
+    let dir = state.dir.clone();
+    comments_blocking(move || {
+        Ok(comments::CommentsOutput {
+            comments: comments::load(&dir)?,
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct NewComment {
+    scene: String,
+    time_ms: u64,
+    text: String,
+}
+
+async fn comments_add(
+    State(state): Shared,
+    axum::Json(body): axum::Json<NewComment>,
+) -> ApiResult<comments::Comment> {
+    let dir = state.dir.clone();
+    comments_blocking(move || {
+        // A project that does not load cannot validate the scene; report it as malformed input.
+        let video = Video::load(&dir).map_err(|e| CommentsError::Malformed {
+            path: dir.join("video.toml"),
+            message: e.to_string(),
+        })?;
+        comments::add(&dir, &video, &body.scene, body.time_ms, &body.text)
+    })
+    .await
+}
+
+#[derive(Deserialize, Default)]
+struct ResolveBody {
+    note: Option<String>,
+}
+
+async fn comments_resolve(
+    State(state): Shared,
+    UrlPath(id): UrlPath<u32>,
+    body: Option<axum::Json<ResolveBody>>,
+) -> ApiResult<comments::Comment> {
+    let dir = state.dir.clone();
+    let note = body.and_then(|b| b.0.note).filter(|n| !n.trim().is_empty());
+    comments_blocking(move || comments::resolve(&dir, id, note)).await
+}
+
+async fn comments_reopen(
+    State(state): Shared,
+    UrlPath(id): UrlPath<u32>,
+) -> ApiResult<comments::Comment> {
+    let dir = state.dir.clone();
+    comments_blocking(move || comments::reopen(&dir, id)).await
 }
 
 async fn events(
