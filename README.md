@@ -96,6 +96,8 @@ align  = { kind = "audiocpp-align", base_url = "http://localhost:8080", model = 
 
 `speech` is required and `align` is optional: add it when the speech provider returns no word times. A key is named with `api_key_env = "OPENAI_API_KEY"`, the variable's name and never its value. `esker docs voice` has the other provider kinds (`command`, `file`) and the details.
 
+HTTP providers and the browser download honour `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`; HTTPS goes through a CONNECT tunnel.
+
 | Variable | Meaning |
 | --- | --- |
 | `ESKER_CONFIG` | The voice config file. |

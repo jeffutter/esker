@@ -435,6 +435,9 @@ Config file, first that applies:
 - The align table is needed when the speech provider returns no word times.
 - The align model id is sent as written and must match the server's id exactly. For the audio.cpp
   aligner behind llama-swap it is `qwen3-align`; an alias such as `align` is rejected.
+- HTTP providers (openai-speech, audiocpp-align) and the browser download honour HTTP_PROXY,
+  HTTPS_PROXY, ALL_PROXY and NO_PROXY (upper or lower case); https:// goes through a CONNECT tunnel.
+  NO_PROXY lists hosts to reach directly.
 - `base_url` is used literally: no $VAR or ~ expansion. Only `api_key_env` names an environment variable.
 - A key is named by `api_key_env = "OPENAI_API_KEY"` (the variable's name, never the value).
 - With no config or no voice in video.toml, `esker voice` exits 2 (usage). The placeholder takes that

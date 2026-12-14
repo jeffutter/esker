@@ -188,3 +188,94 @@ fn render_succeeds_with_the_network_off_and_never_calls_a_provider() {
     let render_src = std::fs::read_to_string(manifest().join("src/render.rs")).unwrap();
     assert!(!render_src.contains("voice") && !render_src.contains("reqwest"));
 }
+
+/// A fake HTTP proxy: answers every request with 500 and records each request line.
+fn fake_proxy() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("http://{}", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok() && !line.is_empty() {
+                    log.lock().unwrap().push(line.trim().to_string());
+                }
+                let mut stream = stream;
+                let _ = stream.write_all(
+                    b"HTTP/1.1 500 Proxy Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            });
+        }
+    });
+    (addr, seen)
+}
+
+fn http_provider_project(scheme: &str) -> Project {
+    let p = Project::new("unused");
+    std::fs::write(
+        &p.config,
+        format!(
+            "[voice.stub]\nspeech = {{ kind = \"openai-speech\", base_url = \"{scheme}://speech.invalid:8123\", model = \"m\" }}\n"
+        ),
+    )
+    .unwrap();
+    p
+}
+
+#[test]
+fn http_providers_go_through_http_proxy_unless_no_proxy_matches() {
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg missing: skipping");
+        return;
+    }
+    let run = |p: &Project, proxy: &str, no_proxy: &str| {
+        common::esker()
+            .arg("voice")
+            .arg(&p.dir)
+            .env("ESKER_CONFIG", &p.config)
+            .env("HTTP_PROXY", proxy)
+            .env("HTTPS_PROXY", proxy)
+            .env("https_proxy", proxy)
+            .env("http_proxy", proxy)
+            .env("NO_PROXY", no_proxy)
+            .env("no_proxy", no_proxy)
+            .output()
+            .unwrap()
+    };
+
+    let (proxy, seen) = fake_proxy();
+    let p = http_provider_project("http");
+    run(&p, &proxy, "");
+    let lines = seen.lock().unwrap().clone();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("POST http://speech.invalid:8123/v1/audio/speech")),
+        "the proxy should have received the speech request, saw {lines:?}"
+    );
+
+    let (proxy, seen) = fake_proxy();
+    let p = http_provider_project("https");
+    run(&p, &proxy, "");
+    let lines = seen.lock().unwrap().clone();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("CONNECT speech.invalid:8123")),
+        "HTTPS should tunnel through the proxy with CONNECT, saw {lines:?}"
+    );
+
+    let (proxy, seen) = fake_proxy();
+    let p = http_provider_project("http");
+    run(&p, &proxy, "speech.invalid");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "NO_PROXY must bypass the proxy, saw {:?}",
+        seen.lock().unwrap()
+    );
+}
