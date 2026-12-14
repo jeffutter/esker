@@ -274,8 +274,11 @@ async fn check_zero_differing_frames(timing: &Path) {
     let reference = frame_hashes(&env, timing, 1, None).await;
     let distinct: std::collections::HashSet<_> = reference.iter().collect();
     assert_eq!(distinct.len(), reference.len(), "every frame should differ");
-    let runs: [(&str, usize, Option<u64>); 5] = [
+    let runs: [(&str, usize, Option<u64>); 7] = [
         ("4 workers", 4, None),
+        // 6 is the CLI default (EXP-31.3); it must give the same frames as 1.
+        ("6 workers", 6, None),
+        ("6 workers shuffled 3", 6, Some(3)),
         ("7 workers", 7, None),
         ("4 workers rerun", 4, None),
         ("4 workers shuffled 1", 4, Some(1)),

@@ -180,7 +180,7 @@ enum Command {
         #[arg(long)]
         frames: Option<PathBuf>,
         /// Browser processes rendering in parallel.
-        #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..=64))]
+        #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..=64))]
         workers: u32,
         /// Permute the order chunks are handed to workers (the output must not change).
         #[arg(long)]
