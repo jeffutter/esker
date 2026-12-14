@@ -282,6 +282,9 @@ serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the U
 - Editing anything under scenes/ or takes/, or video.toml, reloads the page at the same scene
   and time. Files under out/ are not watched.
 - Errors in video.toml or a scene are shown on the page; the server keeps running.
+- A reviewer adds, resolves and reopens comments from the scrubber; they are served at
+  /api/comments and stored in comments.json, which is not watched and never affects render or
+  verify (`explainer docs comments`).
 - This is a viewer for scenes, not the final video: transitions and music are not mixed in.
 "#;
 

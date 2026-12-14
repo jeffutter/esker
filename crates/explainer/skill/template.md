@@ -97,8 +97,11 @@ The steps:
 
 - A reviewer's notes live in `comments.json` (`explainer docs comments`). Run `explainer comments` to
   list the open and reopened ones; addressed comments are hidden unless you pass `--all`.
-- For each comment: look at the scene at `time_ms` (`still`), fix the project, then run
-  `explainer comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
+- Work each open comment in a loop:
+  1. `explainer still <scene> --at <time_ms> --dir .` to see the moment the reviewer meant.
+  2. Change the project, run `explainer check`, then `still` again to confirm the fix.
+  3. `explainer comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
+- Comments never affect `render` or `verify`, and `resolve` keeps them (`--all` lists them).
 
 ## Layout
 

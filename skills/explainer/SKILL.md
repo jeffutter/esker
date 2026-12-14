@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: ba67fa289db262abd22b057ffe6e8ffdcd6a7a411e1532c0789bc31ebc1bed2c
+hash: a06bc4d133863473acf3ddb6de7eab4b7d1ea73d5758ed12353b41b504063983
 ---
 
 # Explainer
@@ -104,8 +104,11 @@ The steps:
 
 - A reviewer's notes live in `comments.json` (`explainer docs comments`). Run `explainer comments` to
   list the open and reopened ones; addressed comments are hidden unless you pass `--all`.
-- For each comment: look at the scene at `time_ms` (`still`), fix the project, then run
-  `explainer comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
+- Work each open comment in a loop:
+  1. `explainer still <scene> --at <time_ms> --dir .` to see the moment the reviewer meant.
+  2. Change the project, run `explainer check`, then `still` again to confirm the fix.
+  3. `explainer comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
+- Comments never affect `render` or `verify`, and `resolve` keeps them (`--all` lists them).
 
 ## Layout
 
