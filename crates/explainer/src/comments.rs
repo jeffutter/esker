@@ -12,6 +12,14 @@
 use crate::project::Video;
 use belay_core::{Categorize, Category};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Serializes every load-modify-save in this process (the preview server handles each request on
+/// its own thread). Other processes writing the same file are not excluded: the tmp name is unique
+/// per process, so they cannot corrupt the file, but two processes can still lose an update.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The file name, at the project root.
 pub const FILE: &str = "comments.json";
@@ -119,7 +127,11 @@ fn save(dir: &Path, comments: &[Comment]) -> Result<(), CommentsError> {
     sorted.sort_by_key(|c| c.id);
     let mut text = serde_json::to_string_pretty(&sorted).expect("comments serialize");
     text.push('\n');
-    let tmp = dir.join(format!(".{FILE}.{}.tmp", std::process::id()));
+    let tmp = dir.join(format!(
+        ".{FILE}.{}.{}.tmp",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let write = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path));
     write.map_err(|source| {
         let _ = std::fs::remove_file(&tmp);
@@ -146,6 +158,7 @@ pub fn add(
     if text.is_empty() {
         return Err(CommentsError::EmptyText);
     }
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut comments = load(dir)?;
     let comment = Comment {
         id: comments.iter().map(|c| c.id).max().map_or(1, |m| m + 1),
@@ -166,6 +179,7 @@ fn update(
     id: u32,
     change: impl FnOnce(&mut Comment),
 ) -> Result<Comment, CommentsError> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut comments = load(dir)?;
     let Some(comment) = comments.iter_mut().find(|c| c.id == id) else {
         return Err(CommentsError::UnknownComment { id });

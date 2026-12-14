@@ -126,3 +126,22 @@ fn text_form_has_one_line_per_comment_and_a_note_line() {
         "no open comments\n"
     );
 }
+
+#[test]
+fn concurrent_adds_all_succeed_with_unique_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    let v = video();
+    let results: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..16)
+            .map(|n| {
+                let (dir, v) = (tmp.path(), &v);
+                s.spawn(move || add(dir, v, "x", n * 10, "text"))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut ids: Vec<u32> = results.into_iter().map(|r| r.unwrap().id).collect();
+    ids.sort();
+    assert_eq!(ids, (1..=16).collect::<Vec<u32>>());
+    assert_eq!(load(tmp.path()).unwrap().len(), 16);
+}
