@@ -159,25 +159,48 @@ fn stderr_of_a_browser_that_exits_at_once_is_never_lost() {
     });
 }
 
+/// The fake browser runs with a PATH that holds only fakes, so its script names `sleep` in full.
+fn sleep_program() -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|d| d.join("sleep"))
+        .find(|p| p.is_file())
+        .expect("sleep on PATH")
+}
+
+/// The DevTools line is not the end of what a browser has to say: if connecting then fails, what
+/// it writes while dying is the reason.
+#[test]
+fn stderr_written_after_a_refused_devtools_url_is_reported() {
+    let env = Env::new(true, false, true);
+    let browser = common::browser_script(
+        env.dir.path(),
+        &format!(
+            "echo 'DevTools listening on ws://127.0.0.1:1/devtools/browser/x' >&2\n'{}' 0.2\necho 'mach port denied' >&2\nexit 1",
+            sleep_program().display()
+        ),
+    );
+    let env = Env {
+        browser: Some(browser),
+        ..env
+    };
+    let out = env.run(&["doctor", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problem = v["problems"][0].as_str().unwrap();
+    assert!(problem.contains("cannot connect to it"), "{problem}");
+    assert!(problem.contains("mach port denied"), "{problem}");
+}
+
 /// A process the browser started can keep stderr open after the browser is gone; that must not
 /// hold the report until the launch times out. The bytes that are not UTF-8 must not lose it.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "`sleep` is resolved here because the binary runs with a PATH that holds only fakes"
-)]
 fn a_child_of_the_browser_holding_stderr_does_not_delay_the_report() {
     let env = Env::new(true, false, true);
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let sleep = std::env::split_paths(&path)
-        .map(|d| d.join("sleep"))
-        .find(|p| p.is_file())
-        .expect("sleep on PATH");
     let browser = common::browser_script(
         env.dir.path(),
         &format!(
             "printf '\\377 mach port denied\\n' >&2\n'{}' 30 >/dev/null &\nexit 1",
-            sleep.display()
+            sleep_program().display()
         ),
     );
     let env = Env {

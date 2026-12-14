@@ -13,8 +13,9 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStderr};
 
-/// How long to keep reading after the browser exits. A process it started (a Chromium helper, a
-/// shell's `sleep`) can hold the pipe open, so there may be no end of file to wait for.
+/// How long to keep reading stderr once a launch has failed. A browser that is dying gets this
+/// long to say why. It is also a bound: a live browser, or a process it started (a Chromium
+/// helper, a shell's `sleep`), holds the pipe open, so there may be no end of file to wait for.
 const EXIT_GRACE: Duration = Duration::from_millis(500);
 
 /// Starts `executable` with the flags in `builder` and connects to it within `timeout`.
@@ -54,6 +55,8 @@ pub async fn launch(
         Ok(Err(cause)) => cause,
         Err(_) => format!("it was not ready within {timeout:?}"),
     };
+    // Before the kill, which would cut off a browser that is still writing its reason.
+    let _ = tokio::time::timeout(EXIT_GRACE, stderr.read_to_end(&mut output)).await;
     // Fails only if the process has already been reaped.
     let _ = child.kill().await;
     let output = String::from_utf8_lossy(&output);
@@ -75,7 +78,7 @@ async fn resolve(executable: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// Collects stderr into `output` until the browser says where DevTools listens. An error means
-/// it never will: `output` then holds everything it wrote.
+/// it never will; the caller reads whatever it wrote that is still unread.
 async fn devtools_url(
     child: &mut Child,
     stderr: &mut BufReader<ChildStderr>,
@@ -100,11 +103,7 @@ async fn devtools_url(
                     }
                 }
             }
-            status = child.wait() => {
-                // What it wrote before it died may still be in the pipe.
-                let _ = tokio::time::timeout(EXIT_GRACE, stderr.read_to_end(output)).await;
-                break status;
-            }
+            status = child.wait() => break status,
         }
     };
     Err(match status {
