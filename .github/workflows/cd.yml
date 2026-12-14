@@ -1,0 +1,22 @@
+name: CD # Continuous Deployment
+
+# The release tarball holds only the esker binary. Unlike the flake build, it does not wrap
+# in ffmpeg/ffprobe or a browser: users need ffmpeg on PATH and a headless Chrome
+# (`esker doctor --install` on macOS, ESKER_BROWSER on Linux). tsc is optional.
+
+on:
+  push:
+    tags:
+      - '[v]?[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    uses: jeffutter/belay/.github/workflows/rust-release.yml@82fd48162883d5469058f153749a7a4015bfe407
+    with:
+      binary: esker
+      cachix-name: jeffutter
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
