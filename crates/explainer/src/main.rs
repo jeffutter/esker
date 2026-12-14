@@ -4,6 +4,9 @@ mod captions_tests;
 mod check;
 #[cfg(test)]
 mod check_tests;
+mod comments;
+#[cfg(test)]
+mod comments_tests;
 mod contract;
 mod doctor;
 mod init;
@@ -257,19 +260,72 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// List review comments (open and reopened; --all for every one), or add, resolve or reopen one.
+    #[belay(reads)]
+    #[command(args_conflicts_with_subcommands = true)]
+    Comments {
+        #[command(subcommand)]
+        action: Option<CommentsAction>,
+        /// The project directory (holds video.toml and comments.json).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// Include addressed comments.
+        #[arg(long)]
+        all: bool,
+    },
     /// Print a JSON schema (or TypeScript declarations) for a file or output format.
     #[belay(local)]
     Schema {
-        /// video, take, init, check, layout, voice, doctor, render, verify, still, scene or kit. Omit to list them.
+        /// video, take, init, check, layout, voice, doctor, render, verify, still, comments, scene or kit. Omit to list them.
         name: Option<String>,
     },
     /// Print authoring documentation. Omit the topic to list the topics.
     #[belay(local)]
     Docs {
-        /// scene, rules, kit, types, preview, timing, voice, layout or style.
+        /// scene, rules, kit, types, preview, timing, voice, layout, style or comments.
         topic: Option<String>,
         /// With `style`: print only that style's STYLE.md (project styles, then built-in).
         name: Option<String>,
+    },
+}
+
+#[derive(Subcommand, belay_core::Specs)]
+enum CommentsAction {
+    /// Add an open comment on a scene at a scene-local time.
+    #[belay(writes)]
+    Add {
+        /// Scene id from video.toml.
+        scene: String,
+        /// Scene-local time in milliseconds.
+        #[arg(long, value_name = "MS")]
+        at: u64,
+        /// What to change.
+        #[arg(value_name = "TEXT")]
+        body: String,
+        /// The project directory (holds video.toml and comments.json).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Mark a comment addressed, with a note saying what was done.
+    #[belay(writes)]
+    Resolve {
+        /// The comment id, as `comments` lists it.
+        id: u32,
+        /// What was done about it.
+        #[arg(long)]
+        note: Option<String>,
+        /// The project directory (holds video.toml and comments.json).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Mark a comment reopened, so the default listing shows it again.
+    #[belay(writes)]
+    Reopen {
+        /// The comment id, as `comments` lists it.
+        id: u32,
+        /// The project directory (holds video.toml and comments.json).
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
     },
 }
 
@@ -288,6 +344,8 @@ enum MainError {
     Render(#[from] render::RenderError),
     #[error(transparent)]
     Still(#[from] still::StillError),
+    #[error(transparent)]
+    Comments(#[from] comments::CommentsError),
     #[error(transparent)]
     Layout(#[from] layout::LayoutError),
     #[error(transparent)]
@@ -331,6 +389,7 @@ impl Categorize for MainError {
             Self::Captions(e) => e.category(),
             Self::Render(e) => e.category(),
             Self::Still(e) => e.category(),
+            Self::Comments(e) => e.category(),
             Self::Layout(e) => e.category(),
             Self::Preview(e) => e.category(),
             Self::Cli(e) => e.category(),
@@ -596,6 +655,26 @@ fn still_command(
     Ok(Output::done(o, text))
 }
 
+fn comments_list_command(
+    dir: &Path,
+    all: bool,
+) -> Result<Output<comments::CommentsOutput>, MainError> {
+    let shown = comments::visible(&comments::load(dir)?, all);
+    let text = comments::format_text(&shown, all);
+    Ok(Output::done(
+        comments::CommentsOutput { comments: shown },
+        text,
+    ))
+}
+
+fn comment_result(
+    comment: Result<comments::Comment, comments::CommentsError>,
+) -> Result<Output<comments::Comment>, MainError> {
+    let comment = comment?;
+    let text = comments::format_one(&comment);
+    Ok(Output::done(comment, text))
+}
+
 fn layout_command(
     cli: &Cli,
     dir: PathBuf,
@@ -813,6 +892,34 @@ fn main() -> ExitCode {
             let result = check_command(&cli, dir);
             cli.finish(result)
         }
+        Command::Comments {
+            action: None,
+            dir,
+            all,
+        } => cli.finish(comments_list_command(&dir, all)),
+        Command::Comments {
+            action:
+                Some(CommentsAction::Add {
+                    scene,
+                    at,
+                    body,
+                    dir,
+                }),
+            ..
+        } => {
+            let result = project::Video::load(&dir)
+                .map_err(MainError::from)
+                .and_then(|video| comment_result(comments::add(&dir, &video, &scene, at, &body)));
+            cli.finish(result)
+        }
+        Command::Comments {
+            action: Some(CommentsAction::Resolve { id, note, dir }),
+            ..
+        } => cli.finish(comment_result(comments::resolve(&dir, id, note))),
+        Command::Comments {
+            action: Some(CommentsAction::Reopen { id, dir }),
+            ..
+        } => cli.finish(comment_result(comments::reopen(&dir, id))),
         Command::Layout {
             dir,
             scene,

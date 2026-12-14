@@ -93,6 +93,13 @@ The steps:
   `style = "x"` fails with the available names.
 - To change the look, edit `styles/<name>/tokens.css`, not each scene.
 
+## Review comments
+
+- A reviewer's notes live in `comments.json` (`explainer docs comments`). Run `explainer comments` to
+  list the open and reopened ones; addressed comments are hidden unless you pass `--all`.
+- For each comment: look at the scene at `time_ms` (`still`), fix the project, then run
+  `explainer comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
+
 ## Layout
 
 Numbers are for a 1280x720 canvas. `explainer layout <dir>` reports text overlap, clipping and off-canvas

@@ -2,7 +2,7 @@
 name: explainer
 description: Make a narrated explainer video from a project of scenes (video.toml, narration.xml, scene.ts) with the `explainer` CLI. Use when asked to author, check, preview or render an explainer video.
 explainer_version: 0.1.0
-hash: 7685e06357f9d093a3f4b43a62bf3ad1e50691f058faa925cdd61b891fbb9933
+hash: ba67fa289db262abd22b057ffe6e8ffdcd6a7a411e1532c0789bc31ebc1bed2c
 ---
 
 # Explainer
@@ -99,6 +99,13 @@ The steps:
 - Start a scene by copying one of the style's sample scenes. Styles are listed by a wrong name:
   `style = "x"` fails with the available names.
 - To change the look, edit `styles/<name>/tokens.css`, not each scene.
+
+## Review comments
+
+- A reviewer's notes live in `comments.json` (`explainer docs comments`). Run `explainer comments` to
+  list the open and reopened ones; addressed comments are hidden unless you pass `--all`.
+- For each comment: look at the scene at `time_ms` (`still`), fix the project, then run
+  `explainer comments resolve <id> --note "what you changed"`. A reviewer may `reopen` it.
 
 ## Layout
 
@@ -212,17 +219,48 @@ Generate `takes/<id>.wav` and .words.json for missing or stale scenes
 - `--scene <SCENE>`: Only this scene
 - `--dry-run`: Report missing and stale takes without calling a provider; exit 1 if any
 
+### `explainer comments [OPTIONS] [COMMAND]`
+
+List review comments (open and reopened; --all for every one), or add, resolve or reopen one
+
+- `--dir <DIR>`: The project directory (holds video.toml and comments.json) (default .)
+- `--all`: Include addressed comments
+
+### `explainer comments add <SCENE> <TEXT> [OPTIONS]`
+
+Add an open comment on a scene at a scene-local time
+
+- `<SCENE>`: Scene id from video.toml (required)
+- `--at <MS>`: Scene-local time in milliseconds (required)
+- `<TEXT>`: What to change (required)
+- `--dir <DIR>`: The project directory (holds video.toml and comments.json) (default .)
+
+### `explainer comments resolve <ID> [OPTIONS]`
+
+Mark a comment addressed, with a note saying what was done
+
+- `<ID>`: The comment id, as `comments` lists it (required)
+- `--note <NOTE>`: What was done about it
+- `--dir <DIR>`: The project directory (holds video.toml and comments.json) (default .)
+
+### `explainer comments reopen <ID> [OPTIONS]`
+
+Mark a comment reopened, so the default listing shows it again
+
+- `<ID>`: The comment id, as `comments` lists it (required)
+- `--dir <DIR>`: The project directory (holds video.toml and comments.json) (default .)
+
 ### `explainer schema [NAME]`
 
 Print a JSON schema (or TypeScript declarations) for a file or output format
 
-- `<NAME>`: video, take, init, check, layout, voice, doctor, render, verify, still, scene or kit. Omit to list them
+- `<NAME>`: video, take, init, check, layout, voice, doctor, render, verify, still, comments, scene or kit. Omit to list them
 
 ### `explainer docs [TOPIC] [NAME]`
 
 Print authoring documentation. Omit the topic to list the topics
 
-- `<TOPIC>`: scene, rules, kit, types, preview, timing, voice, layout or style
+- `<TOPIC>`: scene, rules, kit, types, preview, timing, voice, layout, style or comments
 - `<NAME>`: With `style`: print only that style's STYLE.md (project styles, then built-in)
 
 Exit codes:

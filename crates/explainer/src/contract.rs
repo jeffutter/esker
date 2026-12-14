@@ -3,7 +3,7 @@
 //! JSON schemas are derived from the same types the commands parse and print, so they cannot
 //! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
 
-use crate::{check, doctor, init, layout, project, render, stage, still, verify, voice};
+use crate::{check, comments, doctor, init, layout, project, render, stage, still, verify, voice};
 use belay_cli::Contract;
 use schemars::{JsonSchema, schema_for};
 
@@ -67,6 +67,11 @@ pub fn contract() -> Contract {
             json_of::<still::StillOutput>(),
         )
         .schema(
+            "comments",
+            "JSON schema of `comments --json` output (comments.json is an array of its items)",
+            json_of::<comments::CommentsOutput>(),
+        )
+        .schema(
             "timing",
             "JSON schema of timing.toml (parse the TOML to JSON first)",
             json_of::<render::RawTiming>(),
@@ -122,7 +127,37 @@ pub fn contract() -> Contract {
             "a style: tokens.css, STYLE.md, sample scenes; `docs style <name>` prints one STYLE.md",
             STYLE_DOC,
         )
+        .doc(
+            "comments",
+            "comments.json: review comments pinned to a scene and time, and the `comments` commands",
+            COMMENTS_DOC,
+        )
 }
+
+const COMMENTS_DOC: &str = r#"Review comments live in one file, comments.json at the project root (beside video.toml).
+It is a JSON array sorted by id, pretty-printed with a trailing newline so it diffs well:
+
+  [
+    { "id": 1, "scene": "intro", "time_ms": 1500, "text": "title is too small",
+      "status": "open" }
+  ]
+
+Fields: id (integer; the largest id plus one for a new comment; never reused), scene (a scene id
+from video.toml), time_ms (scene-local milliseconds; not checked against the scene's length), text,
+status, and note (omitted until `resolve` sets one). A missing file means no comments.
+
+Status lifecycle: a new comment is `open`. `resolve` makes it `addressed` and stores a note.
+`reopen` makes it `reopened` and keeps the note. Comments are never deleted.
+
+Commands (all take --dir, default "."):
+  explainer comments [--all] [--json]          open and reopened comments; --all adds addressed ones
+  explainer comments add <scene> --at <ms> <text>
+  explainer comments resolve <id> [--note <text>]
+  explainer comments reopen <id>
+
+The default listing never shows addressed comments. An unknown scene or id exits 3 (not found).
+The file is replaced atomically, but two writers at once can lose an update.
+`explainer schema comments` describes the `comments --json` document."#;
 
 const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
 
@@ -437,7 +472,7 @@ mod tests {
         let belay_cli::ContractReply::Index(entries) = c.schema_reply(None).unwrap() else {
             panic!("no name lists the index");
         };
-        assert_eq!(entries.len(), 13);
+        assert_eq!(entries.len(), 14);
         for e in entries {
             let text = schema(&e.name).expect(&e.name);
             if e.name != "scene" && e.name != "kit" {
@@ -569,7 +604,7 @@ mod tests {
         let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
             panic!("no topic lists the index");
         };
-        assert_eq!(entries.len(), 9);
+        assert_eq!(entries.len(), 10);
         for e in entries {
             assert!(docs(&e.name).is_some(), "{}", e.name);
         }
