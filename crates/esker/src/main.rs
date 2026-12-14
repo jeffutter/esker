@@ -763,6 +763,12 @@ fn preview_command(cli: &Cli, dir: PathBuf, port: u16, open: bool) -> Result<(),
         .map_err(MainError::Runtime)?;
     runtime.block_on(async {
         let preview = preview::start(&dir, port).await?;
+        if let Some(why) = &preview.watch_fallback {
+            cli.warn(&Warning(format!(
+                "preview: file watcher unavailable ({why}); polling every {}ms",
+                preview.poll_interval.as_millis()
+            )));
+        }
         // Registered before the URL tells a caller that it may send the signal.
         let stop = belay_cli::shutdown_signal()?;
         let url = preview.url.clone();

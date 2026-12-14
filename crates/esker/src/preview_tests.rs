@@ -14,6 +14,11 @@ struct Server {
 }
 
 fn server() -> Server {
+    server_with(preview::WatchBackend::Auto).0
+}
+
+/// Also returns whether the preview fell back to polling.
+fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
     init::run(&dir).unwrap();
@@ -26,17 +31,19 @@ fn server() -> Server {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let p = preview::start(&d, 0).await.unwrap();
-            tx.send(p.url.clone()).unwrap();
+            let p = preview::start_with(&d, 0, backend).await.unwrap();
+            tx.send((p.url.clone(), p.watch_fallback.is_some()))
+                .unwrap();
             let _ = p.serve().await;
         });
     });
-    let url = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    Server {
+    let (url, fell_back) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let s = Server {
         url: url.trim_end_matches('/').to_string(),
         dir,
         _tmp: tmp,
-    }
+    };
+    (s, fell_back)
 }
 
 fn get(url: &str) -> reqwest::blocking::Response {
@@ -186,6 +193,16 @@ fn preview_editing_a_scene_sends_exactly_one_reload() {
     let rx = subscribe(&s);
     touch(&s.dir.join("scenes/intro/scene.ts"));
     assert_eq!(reloads(&rx, Duration::from_secs(3)), 1);
+}
+
+#[test]
+fn preview_falls_back_to_polling_and_still_reloads_on_edit() {
+    let (s, fell_back) = server_with(preview::WatchBackend::ForceFallback);
+    assert!(fell_back);
+    let rx = subscribe(&s);
+    touch(&s.dir.join("scenes/intro/scene.ts"));
+    assert_eq!(reloads(&rx, Duration::from_secs(5)), 1);
+    assert!(!server_with(preview::WatchBackend::Auto).1);
 }
 
 #[test]

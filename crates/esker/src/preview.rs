@@ -22,7 +22,7 @@ use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecursiveMode, Watcher};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -71,7 +71,11 @@ pub struct Preview {
     pub url: String,
     listener: tokio::net::TcpListener,
     app: Router,
-    _watcher: RecommendedWatcher,
+    _watcher: Box<dyn Watcher + Send>,
+    /// Set when the OS file watcher could not start and polling is used instead: the OS error.
+    pub watch_fallback: Option<String>,
+    /// How often the polling watcher looks, meaningful when `watch_fallback` is set.
+    pub poll_interval: Duration,
 }
 
 impl Preview {
@@ -85,10 +89,18 @@ impl Preview {
 /// Binds `127.0.0.1:port` (0 picks a free port) and starts watching `dir`; nothing is served
 /// until `Preview::serve` runs.
 pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
+    start_with(dir, port, WatchBackend::Auto).await
+}
+
+pub(crate) async fn start_with(
+    dir: &Path,
+    port: u16,
+    backend: WatchBackend,
+) -> Result<Preview, PreviewError> {
     // Event paths are canonical (on macOS /tmp is /private/tmp), so compare against that form.
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let (reload, _) = broadcast::channel::<()>(16);
-    let watcher = watch(&dir, reload.clone())?;
+    let watching = watch(&dir, reload.clone(), backend)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .map_err(|source| PreviewError::Bind { port, source })?;
@@ -120,7 +132,9 @@ pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
         url,
         listener,
         app,
-        _watcher: watcher,
+        _watcher: watching._watcher,
+        watch_fallback: watching.fallback,
+        poll_interval: POLL_INTERVAL,
     })
 }
 
@@ -349,9 +363,33 @@ async fn scene_file(
         .into_response()
 }
 
-/// Starts a watcher on the scenes, the takes, the shapes, `lib/` and `video.toml`; each burst of changes sends one
-/// message on `reload`. The returned watcher must be kept alive.
-fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher, PreviewError> {
+/// Poll interval of the fallback watcher.
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+/// A running watcher of either kind; it only has to stay alive.
+struct Watching {
+    _watcher: Box<dyn Watcher + Send>,
+    /// Why the OS watcher was not used, when polling replaced it.
+    fallback: Option<String>,
+}
+
+/// Which watcher `start_with` tries first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WatchBackend {
+    Auto,
+    /// Treats the OS watcher as failed, as it is in a sandbox that forbids it.
+    ForceFallback,
+}
+
+/// Starts a watcher on the scenes, the takes, the shapes, `lib/` and `video.toml`; each burst of
+/// changes sends one message on `reload`. The OS watcher is tried first; when it cannot start
+/// (a sandbox without inotify or FSEvents) a polling watcher takes over. The returned watcher
+/// must be kept alive.
+fn watch(
+    dir: &Path,
+    reload: broadcast::Sender<()>,
+    backend: WatchBackend,
+) -> Result<Watching, PreviewError> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let scenes = dir.join("scenes");
     let takes = dir.join("takes");
@@ -374,7 +412,8 @@ fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher
                 || p == video
         }
     };
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    // One handler for both backends; each gets its own clone.
+    let handler: Arc<dyn Fn(notify::Result<notify::Event>) + Send + Sync> = Arc::new(move |res| {
         let Ok(ev) = res else { return };
         if matches!(ev.kind, notify::EventKind::Access(_)) {
             return;
@@ -382,26 +421,70 @@ fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher
         if ev.paths.iter().any(|p| relevant(p)) {
             let _ = tx.send(());
         }
-    })
-    .map_err(|source| PreviewError::Watch {
-        path: dir.to_path_buf(),
-        source,
-    })?;
+    });
     // The directory itself (not recursively) catches `video.toml` being replaced by an editor.
-    for (path, mode) in [
+    let targets = [
         (dir.to_path_buf(), RecursiveMode::NonRecursive),
         (scenes, RecursiveMode::Recursive),
         (takes, RecursiveMode::Recursive),
         (shapes, RecursiveMode::Recursive),
         (lib, RecursiveMode::Recursive),
-    ] {
-        if !path.exists() {
-            continue;
+    ];
+    let register = |w: &mut dyn Watcher| -> Result<(), PreviewError> {
+        for (path, mode) in &targets {
+            if !path.exists() {
+                continue;
+            }
+            w.watch(path, *mode).map_err(|source| PreviewError::Watch {
+                path: path.clone(),
+                source,
+            })?;
         }
-        watcher
-            .watch(&path, mode)
-            .map_err(|source| PreviewError::Watch { path, source })?;
-    }
+        Ok(())
+    };
+    let os = || -> Result<Box<dyn Watcher + Send>, PreviewError> {
+        if backend == WatchBackend::ForceFallback {
+            return Err(PreviewError::Watch {
+                path: dir.to_path_buf(),
+                source: notify::Error::generic("OS watcher disabled"),
+            });
+        }
+        let h = handler.clone();
+        let mut w = notify::recommended_watcher(move |res| h(res)).map_err(|source| {
+            PreviewError::Watch {
+                path: dir.to_path_buf(),
+                source,
+            }
+        })?;
+        register(&mut w)?;
+        Ok(Box::new(w))
+    };
+    let watching = match os() {
+        Ok(w) => Watching {
+            _watcher: w,
+            fallback: None,
+        },
+        Err(os_err) => {
+            let h = handler.clone();
+            let mut w = notify::PollWatcher::new(
+                move |res| h(res),
+                notify::Config::default().with_poll_interval(POLL_INTERVAL),
+            )
+            .map_err(|source| PreviewError::Watch {
+                path: dir.to_path_buf(),
+                source,
+            })?;
+            register(&mut w)?;
+            let why = match os_err {
+                PreviewError::Watch { source, .. } => source.to_string(),
+                other => other.to_string(),
+            };
+            Watching {
+                _watcher: Box::new(w),
+                fallback: Some(why),
+            }
+        }
+    };
     tokio::spawn(async move {
         while rx.recv().await.is_some() {
             // Wait for a quiet period, so a slow burst of writes is still one reload.
@@ -409,5 +492,5 @@ fn watch(dir: &Path, reload: broadcast::Sender<()>) -> Result<RecommendedWatcher
             let _ = reload.send(());
         }
     });
-    Ok(watcher)
+    Ok(watching)
 }
