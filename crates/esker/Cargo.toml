@@ -1,0 +1,49 @@
+[package]
+name = "esker"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "esker"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive", "env"] }
+belay-cli = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+belay-skill = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+belay-core = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chromiumoxide = "0.9.1"
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+base64 = "0.22"
+axum = "0.8"
+tower-http = { version = "0.6", features = ["fs"] }
+thiserror = "2"
+tempfile = "3"
+oxc_allocator = "0.162.0"
+oxc_parser = "0.162.0"
+oxc_ast = "0.162.0"
+oxc_ast_visit = "0.162.0"
+oxc_span = "0.162.0"
+oxc_semantic = "0.162.0"
+oxc_transformer = "0.162.0"
+oxc_codegen = "0.162.0"
+oxc_diagnostics = "0.162.0"
+tower = "0.5"
+toml = "0.9"
+roxmltree = "0.21"
+similar = "2"
+sha2 = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "multipart", "json", "rustls"] }
+schemars = "1.2.3"
+png = "0.18"
+rust-embed = "8.14.0"
+notify = "9.0.0"
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+jsonschema = "0.65.0"

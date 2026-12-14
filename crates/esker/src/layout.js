@@ -1,0 +1,238 @@
+// Layout probe for `esker layout`. Evaluated in the page as a function expression and called
+// with {minArea, w, h}; returns a JSON string, {findings, covered}, both arrays of
+//   { kind, selectors: [..], rects: [{x,y,w,h}, ..], overlap_area }
+// A text-text or text-media overlap where one text is fully hidden behind an opaque element goes
+// in `covered` instead of `findings`: every point of a 3x3 grid over each of its text rects has an
+// opaque, non-media element painted above it (root.elementsFromPoint, so pointer-events: none
+// elements are never covers).
+// Only DOM geometry is used. Elements in the page and in open shadow roots are visited; an
+// element with a `data-overlap-ok` attribute, and everything inside it, is never reported.
+(({ minArea, w, h }) => {
+	const r1 = (n) => Math.round(n * 10) / 10;
+	const box = (r) => ({ x: r1(r.left), y: r1(r.top), w: r1(r.width), h: r1(r.height) });
+	const area = (r) => Math.max(0, r.right - r.left) * Math.max(0, r.bottom - r.top);
+	const inter = (a, b) =>
+		area({
+			left: Math.max(a.left, b.left),
+			top: Math.max(a.top, b.top),
+			right: Math.min(a.right, b.right),
+			bottom: Math.min(a.bottom, b.bottom),
+		});
+	// Zero area is never a finding, even with --min-area 0.
+	const tiny = (a) => !(a > 0) || a < minArea;
+	const canvas = { left: 0, top: 0, right: w, bottom: h };
+
+	const SKIP = new Set([
+		"script", "style", "link", "meta", "template", "noscript", "title", "head",
+		"defs", "clippath", "mask", "pattern", "symbol", "marker", "lineargradient",
+		"radialgradient", "filter", "metadata", "desc",
+	]);
+	// SVG shapes count as pictures; the svg element itself is only a container.
+	const SHAPES = new Set(["rect", "circle", "ellipse", "path", "polygon", "polyline", "image", "use"]);
+	const MEDIA = new Set(["img", "canvas", "video"]);
+
+	const parentOf = (el) => {
+		const p = el.parentNode;
+		if (p instanceof ShadowRoot) return p.host;
+		return p instanceof Element ? p : null;
+	};
+	const local = (el) => {
+		let s = el.localName;
+		if (el.id) return `${s}#${el.id}`;
+		const p = el.parentNode;
+		const same = p ? [...p.children].filter((c) => c.localName === s) : [];
+		return same.length > 1 ? `${s}:nth-of-type(${same.indexOf(el) + 1})` : s;
+	};
+	const selector = (el) => {
+		const p = el.parentNode;
+		if (p instanceof ShadowRoot) return `${selector(p.host)} >>> ${local(el)}`;
+		if (!p || p === document.body || p === document.documentElement) return local(el);
+		return `${selector(p)} > ${local(el)}`;
+	};
+	const svgRoot = (el) => {
+		for (let e = el; e; e = parentOf(e)) if (e.localName === "svg" && e.namespaceURI.endsWith("/svg")) {
+			let top = e;
+			for (let q = parentOf(e); q; q = parentOf(q)) if (q.localName === "svg") top = q;
+			return top;
+		}
+		return null;
+	};
+
+	// Rects of the element's own non-blank text nodes, one per line fragment.
+	const textRects = (el) => {
+		const out = [];
+		for (const n of el.childNodes) {
+			if (n.nodeType !== Node.TEXT_NODE || !n.nodeValue.trim()) continue;
+			const range = document.createRange();
+			range.selectNodeContents(n);
+			for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) out.push(r);
+		}
+		return out;
+	};
+	const bbox = (rs) => ({
+		left: Math.min(...rs.map((r) => r.left)),
+		top: Math.min(...rs.map((r) => r.top)),
+		right: Math.max(...rs.map((r) => r.right)),
+		bottom: Math.max(...rs.map((r) => r.bottom)),
+		get width() { return this.right - this.left; },
+		get height() { return this.bottom - this.top; },
+	});
+
+	const items = [];
+	const visit = (el, inherited) => {
+		if (SKIP.has(el.localName.toLowerCase())) return;
+		const cs = getComputedStyle(el);
+		if (cs.display === "none") return;
+		const opacity = inherited.opacity * parseFloat(cs.opacity);
+		if (!(opacity > 0)) return;
+		const optOut = inherited.optOut || el.hasAttribute("data-overlap-ok");
+		const rect = el.getBoundingClientRect();
+		let self = null;
+		if (!optOut && cs.visibility !== "hidden" && rect.width > 0 && rect.height > 0) {
+			const tag = el.localName;
+			const media = MEDIA.has(tag) || (SHAPES.has(tag) && el instanceof SVGElement);
+			self = { el, rect, texts: textRects(el), media, parent: inherited.item, sel: selector(el) };
+			items.push(self);
+		}
+		const me = { opacity, optOut, item: self || inherited.item };
+		for (const c of el.children) visit(c, me);
+		if (el.shadowRoot) for (const c of el.shadowRoot.children) visit(c, me);
+	};
+	for (const c of document.body.children) visit(c, { opacity: 1, optOut: false, item: null });
+
+	const findings = [];
+	const covered = [];
+	const pushTo = (list, kind, parts, areaPx) =>
+		list.push({
+			kind,
+			selectors: parts.map((p) => p.sel),
+			rects: parts.map((p) => box(p.rect)),
+			overlap_area: r1(areaPx),
+		});
+	const push = (kind, parts, areaPx) => pushTo(findings, kind, parts, areaPx);
+	const ancestors = (el) => {
+		const list = new Set();
+		for (let e = parentOf(el); e; e = parentOf(e)) list.add(e);
+		return list;
+	};
+
+	// Alpha of a computed colour; unknown forms count as 0 so they never make a cover.
+	const alpha = (c) => {
+		if (c.startsWith("rgb(")) return 1;
+		const m = c.match(/^(?:rgba\([^,]+,[^,]+,[^,]+,|color\([^/]*\/)\s*([\d.]+)(%?)\s*\)$/);
+		if (m) return parseFloat(m[1]) / (m[2] ? 100 : 1);
+		return /^color\([^/]*\)$/.test(c) ? 1 : 0;
+	};
+	const FILLED = new Set(["rect", "circle", "ellipse", "path", "polygon", "polyline", "text", "tspan"]);
+	// Paints every pixel of its box at full strength: opacity 1 up the tree, an opaque background
+	// (HTML) or fill (SVG shape or text). Pictures, canvas and video never count.
+	const opaque = (el) => {
+		const tag = el.localName;
+		if (MEDIA.has(tag)) return false;
+		for (let e = el; e; e = parentOf(e)) if (getComputedStyle(e).opacity !== "1") return false;
+		const cs = getComputedStyle(el);
+		if (el instanceof SVGElement) {
+			return FILLED.has(tag) && cs.fillOpacity === "1" && alpha(cs.fill) === 1;
+		}
+		return alpha(cs.backgroundColor) === 1;
+	};
+	// Whether an opaque element is painted above every sampled point of the item's text.
+	const isCovered = (a) => {
+		const root = a.el.getRootNode();
+		let tested = 0;
+		for (const r of a.texts) {
+			for (const fx of [0.25, 0.5, 0.75]) for (const fy of [0.25, 0.5, 0.75]) {
+				const x = r1(r.left + r.width * fx);
+				const y = r1(r.top + r.height * fy);
+				if (x < 0 || y < 0 || x >= w || y >= h) continue;
+				const hit = root.elementsFromPoint(x, y);
+				const mine = hit.findIndex((e) => e === a.el || a.el.contains(e));
+				if (mine < 1) return false;
+				const top = hit[0];
+				if (top === a.el || a.el.contains(top) || !opaque(top)) return false;
+				tested++;
+			}
+		}
+		return tested > 0;
+	};
+
+	const textItems = items.filter((i) => i.texts.length);
+	const asText = (i) => ({ sel: i.sel, rect: bbox(i.texts), rects: i.texts });
+	const pairArea = (as, bs) => {
+		let sum = 0;
+		for (const a of as) for (const b of bs) sum += inter(a, b);
+		return sum;
+	};
+
+	// 1 and 2: text over text, text over pictures.
+	for (let i = 0; i < textItems.length; i++) {
+		const a = textItems[i];
+		const aAnc = ancestors(a.el);
+		for (let j = i + 1; j < textItems.length; j++) {
+			const b = textItems[j];
+			if (aAnc.has(b.el) || ancestors(b.el).has(a.el)) continue;
+			const sum = pairArea(a.texts, b.texts);
+			if (tiny(sum)) continue;
+			const [p, q] = [asText(a), asText(b)].sort((x, y) => (x.sel < y.sel ? -1 : x.sel > y.sel ? 1 : 0));
+			pushTo(isCovered(a) || isCovered(b) ? covered : findings, "text-text", [p, q], sum);
+		}
+		for (const m of items) {
+			if (!m.media || m.el === a.el) continue;
+			if (aAnc.has(m.el) || ancestors(m.el).has(a.el)) continue;
+			// Labels inside a diagram's own svg sit on its shapes on purpose.
+			const root = svgRoot(a.el);
+			if (root && root === svgRoot(m.el)) continue;
+			const sum = pairArea(a.texts, [m.rect]);
+			if (tiny(sum)) continue;
+			pushTo(isCovered(a) ? covered : findings, "text-media", [asText(a), { sel: m.sel, rect: m.rect }], sum);
+		}
+	}
+
+	// 3: anything partly or wholly outside the canvas; only the outermost such element.
+	const off = new Set();
+	for (const i of items) {
+		const outside = area(i.rect) - inter(i.rect, canvas);
+		if (tiny(outside)) continue;
+		let inside = false;
+		for (let p = i.parent; p; p = p.parent) if (off.has(p)) inside = true;
+		if (inside) continue;
+		off.add(i);
+		push("off-canvas", [i], outside);
+	}
+
+	// 4: text cut by an ancestor (or its own box) with overflow hidden or clip.
+	const clips = (v) => v === "hidden" || v === "clip";
+	for (const t of textItems) {
+		let best = null;
+		for (let e = t.el; e; e = parentOf(e)) {
+			if (!(e instanceof HTMLElement) || e === document.body || e === document.documentElement) continue;
+			const cs = getComputedStyle(e);
+			const cx = clips(cs.overflowX);
+			const cy = clips(cs.overflowY);
+			if (!cx && !cy) continue;
+			const r = e.getBoundingClientRect();
+			const clip = {
+				left: cx ? r.left + e.clientLeft : -1e9,
+				right: cx ? r.left + e.clientLeft + e.clientWidth : 1e9,
+				top: cy ? r.top + e.clientTop : -1e9,
+				bottom: cy ? r.top + e.clientTop + e.clientHeight : 1e9,
+			};
+			let lost = 0;
+			for (const tr of t.texts) lost += area(tr) - inter(tr, clip);
+			if (!tiny(lost) && (!best || lost > best.lost)) best = { e, lost, r };
+		}
+		if (best) {
+			const parts = [asText(t)];
+			if (best.e !== t.el) parts.push({ sel: selector(best.e), rect: best.r });
+			push("clipped-text", parts, best.lost);
+		}
+	}
+
+	const order = (a, b) =>
+		a.kind !== b.kind
+			? (a.kind < b.kind ? -1 : 1)
+			: (a.selectors.join("\n") < b.selectors.join("\n") ? -1 : a.selectors.join("\n") > b.selectors.join("\n") ? 1 : 0);
+	findings.sort(order);
+	covered.sort(order);
+	return JSON.stringify({ findings, covered });
+})

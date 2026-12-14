@@ -1,5 +1,5 @@
 {
-  description = "explainer: narrated, timed, animated explainer videos from seek-only HTML scenes";
+  description = "esker: narrated, timed, animated videos from seek-only HTML scenes";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -9,7 +9,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
-    # The same tag as the belay crates in crates/explainer/Cargo.toml.
+    # The same tag as the belay crates in crates/esker/Cargo.toml.
     belay.url = "github:jeffutter/belay/v0.2.0";
   };
 
@@ -28,30 +28,30 @@
         tool = belay.lib.mkTool {
           inherit pkgs craneLib;
           src = pkgs.lib.fileset.toSource { root = ./.; fileset = ./.; };
-          pname = "explainer";
+          pname = "esker";
           clippyToml = ./clippy.toml;
           commonArgs = {
-            version = (builtins.fromTOML (builtins.readFile ./crates/explainer/Cargo.toml)).package.version;
-            cargoExtraArgs = "-p explainer";
+            version = (builtins.fromTOML (builtins.readFile ./crates/esker/Cargo.toml)).package.version;
+            cargoExtraArgs = "-p esker";
             nativeBuildInputs = [ pkgs.makeWrapper ];
             # nixpkgs defaults aws-lc-sys to a system AWS-LC that is not provided; build it from source.
             preBuild = "unset AWS_LC_SYS_USE_SYSTEM";
-            # ffmpeg and ffprobe come from PATH, the browser from EXPLAINER_BROWSER (--set-default so
+            # ffmpeg and ffprobe come from PATH, the browser from ESKER_BROWSER (--set-default so
             # a user override wins). typescript is included, as in the devShell, so `check`
             # type-checks scenes. mkTool appends the shell completions after this block.
             # crane runs postInstall for the deps-only build too, which has no binary to wrap.
             postInstall = ''
-              if [ -e $out/bin/explainer ]; then
+              if [ -e $out/bin/esker ]; then
               browser=$(echo ${browserGlob})
               test -x "$browser" || { echo "browser not found: $browser" >&2; exit 1; }
-              wrapProgram $out/bin/explainer \
+              wrapProgram $out/bin/esker \
                 --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.ffmpeg-headless pkgs.typescript ]} \
-                --set-default EXPLAINER_BROWSER "$browser"
+                --set-default ESKER_BROWSER "$browser"
               fi
             '';
           };
           # Chrome does not run in the Darwin build sandbox: every test that launches it hangs
-          # until its 30 s timeout. EXPLAINER_BROWSER is left unset in the check, so the unit tests
+          # until its 30 s timeout. ESKER_BROWSER is left unset in the check, so the unit tests
           # that need a browser skip themselves, and the integration binaries that drive one are
           # excluded. They run in the devShell (cargo test).
           nextestExtraArgs = "-E 'not (binary(init) | binary(layout) | binary(still) | binary(preview) | binary(verify))'";
@@ -60,7 +60,7 @@
       in
       {
         packages = {
-          explainer = tool.package;
+          esker = tool.package;
           default = tool.package;
           inherit (tool) skill;
         };
@@ -69,18 +69,18 @@
 
         apps.default = {
           type = "app";
-          program = "${tool.package}/bin/explainer";
+          program = "${tool.package}/bin/esker";
         };
 
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             rustc cargo clippy rustfmt rust-analyzer
             ffmpeg-headless
-            # tsc 7 (the native compiler); `explainer check` runs it when found, to type-check scenes
+            # tsc 7 (the native compiler); `esker check` runs it when found, to type-check scenes
             typescript
           ];
           shellHook = ''
-            export EXPLAINER_BROWSER="$(echo ${browserGlob})"
+            export ESKER_BROWSER="$(echo ${browserGlob})"
           '';
         };
       });

@@ -1,0 +1,341 @@
+//! Server tests for `preview`: the server runs in-process on a free port in its own runtime
+//! thread, and the tests talk to it with blocking HTTP, so none of them needs a browser.
+use crate::init;
+use crate::preview;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+struct Server {
+    url: String,
+    dir: PathBuf,
+    _tmp: tempfile::TempDir,
+}
+
+fn server() -> Server {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    init::run(&dir).unwrap();
+    // init writes many files; let the OS file-event backlog drain before the watcher starts, or
+    // late events from those writes count as an edit.
+    std::thread::sleep(Duration::from_millis(500));
+    let (tx, rx) = mpsc::channel();
+    let d = dir.clone();
+    // The thread (and with it the server and watcher) lives until the test process exits.
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            let p = preview::start(&d, 0).await.unwrap();
+            tx.send(p.url.clone()).unwrap();
+            let _ = p.serve().await;
+        });
+    });
+    let url = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    Server {
+        url: url.trim_end_matches('/').to_string(),
+        dir,
+        _tmp: tmp,
+    }
+}
+
+fn get(url: &str) -> reqwest::blocking::Response {
+    reqwest::blocking::get(url).unwrap()
+}
+
+/// Lines of the `/events` stream, read on a thread. `ready` has arrived when this returns.
+fn subscribe(s: &Server) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    let res = reqwest::blocking::get(format!("{}/events", s.url)).unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(res).lines() {
+            match line {
+                Ok(l) => {
+                    if tx.send(l).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    loop {
+        let l = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if l == "event: ready" {
+            return rx;
+        }
+    }
+}
+
+fn reloads(rx: &mpsc::Receiver<String>, wait: Duration) -> usize {
+    let deadline = std::time::Instant::now() + wait;
+    let mut n = 0;
+    while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(l) if l == "event: reload" => n += 1,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    n
+}
+
+fn touch(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut text = std::fs::read_to_string(path).unwrap_or_default();
+    text.push_str("\n// edit\n");
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn preview_project_lists_scenes_with_durations_cues_and_takes() {
+    let s = server();
+    let v: serde_json::Value = get(&format!("{}/api/project", s.url)).json().unwrap();
+    assert_eq!(v["title"], "Sample esker");
+    assert_eq!(v["size"], serde_json::json!([1280, 720]));
+    let ids: Vec<_> = v["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["intro", "kit", "outro"]);
+    let intro = &v["scenes"][0];
+    assert!(intro["duration_ms"].as_u64().unwrap() > 1000);
+    assert!(!intro["cues"].as_object().unwrap().is_empty());
+    assert_eq!(intro["take"], false);
+    std::fs::write(s.dir.join("takes/intro.wav"), b"RIFF").unwrap();
+    let v: serde_json::Value = get(&format!("{}/api/project", s.url)).json().unwrap();
+    assert_eq!(v["scenes"][0]["take"], true);
+}
+
+#[test]
+fn preview_project_error_is_reported_in_the_body() {
+    let s = server();
+    std::fs::write(s.dir.join("video.toml"), "not = [valid").unwrap();
+    let res = get(&format!("{}/api/project", s.url));
+    assert_eq!(res.status(), 200);
+    let v: serde_json::Value = res.json().unwrap();
+    assert!(v["error"].as_str().unwrap().contains("video.toml"), "{v}");
+}
+
+#[test]
+fn preview_serves_the_player_scene_files_and_takes() {
+    let s = server();
+    let page = get(&format!("{}/", s.url));
+    assert_eq!(page.status(), 200);
+    assert!(page.text().unwrap().contains("/ui/player.js"));
+    assert_eq!(get(&format!("{}/ui/player.js", s.url)).status(), 200);
+    assert_eq!(get(&format!("{}/ui/nope.js", s.url)).status(), 404);
+    assert!(
+        get(&format!("{}/scene/intro/index.html", s.url))
+            .text()
+            .unwrap()
+            .contains("/__runtime.js")
+    );
+    let js = get(&format!("{}/scene/intro/scene.ts", s.url));
+    assert_eq!(js.status(), 200);
+    assert!(
+        !js.text().unwrap().contains("SceneModule"),
+        "types stripped"
+    );
+    assert_eq!(get(&format!("{}/__runtime.js", s.url)).status(), 200);
+    assert_eq!(get(&format!("{}/__kit.js", s.url)).status(), 200);
+    assert_eq!(
+        get(&format!("{}/scene/nope/index.html", s.url)).status(),
+        404
+    );
+    std::fs::write(s.dir.join("takes/intro.wav"), b"RIFFdata").unwrap();
+    assert_eq!(
+        get(&format!("{}/takes/intro.wav", s.url)).bytes().unwrap(),
+        &b"RIFFdata"[..]
+    );
+}
+
+#[test]
+fn preview_refuses_path_traversal() {
+    let s = server();
+    std::fs::write(s.dir.join("secret.txt"), "secret").unwrap();
+    // reqwest normalizes dot segments, so send them raw over a socket.
+    let addr = s.url.trim_start_matches("http://").to_string();
+    for path in [
+        "/scene/intro/../../secret.txt",
+        "/scene/../secret.txt",
+        "/scene/intro/%2e%2e/%2e%2e/secret.txt",
+        "/takes/../secret.txt",
+        "/takes/%2e%2e/secret.txt",
+        "/ui/../Cargo.toml",
+    ] {
+        use std::io::{Read, Write};
+        let mut c = std::net::TcpStream::connect(&addr).unwrap();
+        write!(
+            c,
+            "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        assert!(!out.contains("\r\n\r\nsecret"), "{path}: {out}");
+        assert!(!out.starts_with("HTTP/1.1 200"), "{path}: {out}");
+    }
+}
+
+#[test]
+fn preview_editing_a_scene_sends_exactly_one_reload() {
+    let s = server();
+    let rx = subscribe(&s);
+    touch(&s.dir.join("scenes/intro/scene.ts"));
+    assert_eq!(reloads(&rx, Duration::from_secs(3)), 1);
+}
+
+#[test]
+fn preview_a_burst_of_edits_is_one_reload() {
+    let s = server();
+    let rx = subscribe(&s);
+    for _ in 0..5 {
+        touch(&s.dir.join("scenes/kit/scene.ts"));
+    }
+    assert_eq!(reloads(&rx, Duration::from_secs(3)), 1);
+}
+
+#[test]
+fn preview_video_toml_and_takes_reload_but_out_does_not() {
+    let s = server();
+    let rx = subscribe(&s);
+    std::fs::create_dir_all(s.dir.join("out")).unwrap();
+    touch(&s.dir.join("out/intro-0ms.png"));
+    touch(&s.dir.join("out/nested/x.txt"));
+    assert_eq!(reloads(&rx, Duration::from_secs(1)), 0);
+    touch(&s.dir.join("video.toml"));
+    assert_eq!(reloads(&rx, Duration::from_secs(2)), 1);
+    std::fs::write(s.dir.join("takes/intro.wav"), b"RIFF").unwrap();
+    assert_eq!(reloads(&rx, Duration::from_secs(2)), 1);
+}
+
+fn post(url: &str, body: serde_json::Value) -> reqwest::blocking::Response {
+    reqwest::blocking::Client::new()
+        .post(url)
+        .json(&body)
+        .send()
+        .unwrap()
+}
+
+fn post_empty(url: &str) -> reqwest::blocking::Response {
+    reqwest::blocking::Client::new().post(url).send().unwrap()
+}
+
+#[test]
+fn preview_comments_start_empty() {
+    let s = server();
+    let v: serde_json::Value = get(&format!("{}/api/comments", s.url)).json().unwrap();
+    assert_eq!(v, serde_json::json!({ "comments": [] }));
+}
+
+#[test]
+fn preview_comment_is_added_listed_and_written_to_disk() {
+    let s = server();
+    let url = format!("{}/api/comments", s.url);
+    let res = post(
+        &url,
+        serde_json::json!({ "scene": "intro", "time_ms": 1200, "text": "  too fast  " }),
+    );
+    assert_eq!(res.status(), 200);
+    let c: serde_json::Value = res.json().unwrap();
+    assert_eq!(c["id"], 1);
+    assert_eq!(c["status"], "open");
+    assert_eq!(c["text"], "too fast");
+    let on_disk = crate::comments::load(&s.dir).unwrap();
+    assert_eq!(on_disk.len(), 1);
+    assert_eq!(on_disk[0].scene, "intro");
+    assert_eq!(on_disk[0].time_ms, 1200);
+    let v: serde_json::Value = get(&url).json().unwrap();
+    assert_eq!(v["comments"][0]["id"], 1);
+}
+
+#[test]
+fn preview_comment_errors_map_to_http_statuses() {
+    let s = server();
+    let url = format!("{}/api/comments", s.url);
+    let res = post(
+        &url,
+        serde_json::json!({ "scene": "nope", "time_ms": 0, "text": "x" }),
+    );
+    assert_eq!(res.status(), 404);
+    let v: serde_json::Value = res.json().unwrap();
+    assert!(
+        v["error"].as_str().unwrap().contains("unknown scene"),
+        "{v}"
+    );
+    let res = post(
+        &url,
+        serde_json::json!({ "scene": "intro", "time_ms": 0, "text": "   " }),
+    );
+    assert_eq!(res.status(), 400);
+    assert_eq!(
+        post_empty(&format!("{url}/9/resolve")).status(),
+        404,
+        "unknown id on resolve"
+    );
+    assert_eq!(
+        post_empty(&format!("{url}/9/reopen")).status(),
+        404,
+        "unknown id on reopen"
+    );
+    std::fs::write(s.dir.join("comments.json"), "not json").unwrap();
+    assert_eq!(get(&url).status(), 422);
+}
+
+#[test]
+fn preview_comment_resolves_with_a_note_and_reopens() {
+    let s = server();
+    let url = format!("{}/api/comments", s.url);
+    post(
+        &url,
+        serde_json::json!({ "scene": "kit", "time_ms": 10, "text": "typo" }),
+    );
+    let res = post(
+        &format!("{url}/1/resolve"),
+        serde_json::json!({ "note": "fixed" }),
+    );
+    assert_eq!(res.status(), 200);
+    let c: serde_json::Value = res.json().unwrap();
+    assert_eq!(c["status"], "addressed");
+    assert_eq!(c["note"], "fixed");
+    assert_eq!(
+        crate::comments::load(&s.dir).unwrap()[0].status,
+        crate::comments::Status::Addressed
+    );
+    let c: serde_json::Value = post_empty(&format!("{url}/1/reopen")).json().unwrap();
+    assert_eq!(c["status"], "reopened");
+    // Resolving without any body is allowed.
+    let c: serde_json::Value = post_empty(&format!("{url}/1/resolve")).json().unwrap();
+    assert_eq!(c["status"], "addressed");
+}
+
+#[test]
+fn preview_writing_comments_sends_no_reload() {
+    let s = server();
+    let rx = subscribe(&s);
+    let url = format!("{}/api/comments", s.url);
+    post(
+        &url,
+        serde_json::json!({ "scene": "intro", "time_ms": 0, "text": "a" }),
+    );
+    post_empty(&format!("{url}/1/resolve"));
+    assert_eq!(reloads(&rx, Duration::from_secs(2)), 0);
+}
+
+#[test]
+fn shapes_js_includes_project_shapes_and_reports_malformed_ones() {
+    let s = server();
+    let shapes = s.dir.join("shapes");
+    std::fs::create_dir_all(&shapes).unwrap();
+    std::fs::write(shapes.join("mine.svg"), "<!-- params: --><g/>").unwrap();
+    let body = get(&format!("{}/__shapes.js", s.url)).text().unwrap();
+    assert!(body.contains("\"mine\""), "{body}");
+    assert!(body.contains("\"labelled-box\""), "built-ins remain");
+    std::fs::write(shapes.join("bad.svg"), "<g/>").unwrap();
+    let res = get(&format!("{}/__shapes.js", s.url));
+    assert_eq!(res.status(), 500);
+    assert!(res.text().unwrap().contains("shapes/bad.svg"));
+}

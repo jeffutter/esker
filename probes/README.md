@@ -2,7 +2,7 @@
 
 # Probes
 
-Small scripts that produced the measurements in ../HANDOFF-explainer-maker.md §3.
+Small scripts that produced the measurements in ../HANDOFF-esker-maker.md §3.
 Run with the Node binary named in the handoff; each prints a table of sampled states.
 
 | Script | Mechanism tested | Shows |

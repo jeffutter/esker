@@ -1,0 +1,645 @@
+//! `esker schema` and `esker docs`: the contract an author (or an agent) writes against.
+//!
+//! JSON schemas are derived from the same types the commands parse and print, so they cannot
+//! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
+
+use crate::{check, comments, doctor, init, layout, project, render, stage, still, verify, voice};
+use belay_cli::Contract;
+use schemars::{JsonSchema, schema_for};
+
+pub const SCENE_DTS: &str = include_str!("scene.d.ts");
+
+fn json_of<T: JsonSchema>() -> serde_json::Value {
+    serde_json::to_value(schema_for!(T)).expect("a schema serializes")
+}
+
+/// Every schema and docs topic `esker schema` and `esker docs` serve.
+pub fn contract() -> Contract {
+    Contract::new()
+        .schema(
+            "video",
+            "JSON schema of video.toml (parse the TOML to JSON first)",
+            json_of::<project::RawVideo>(),
+        )
+        .schema(
+            "take",
+            "JSON schema of takes/<id>.words.json",
+            json_of::<project::Take>(),
+        )
+        .schema(
+            "init",
+            "JSON schema of `init --json` output",
+            json_of::<init::InitOutput>(),
+        )
+        .schema(
+            "check",
+            "JSON schema of `check --json` output",
+            json_of::<check::CheckOutput>(),
+        )
+        .schema(
+            "layout",
+            "JSON schema of `layout --json` output",
+            json_of::<layout::LayoutOutput>(),
+        )
+        .schema(
+            "voice",
+            "JSON schema of `voice --json` output",
+            json_of::<Vec<voice::SceneReport>>(),
+        )
+        .schema(
+            "doctor",
+            "JSON schema of `doctor --json` output",
+            json_of::<doctor::DoctorSchema>(),
+        )
+        .schema(
+            "render",
+            "JSON schema of `render --json` output",
+            json_of::<render::RenderOutput>(),
+        )
+        .schema(
+            "verify",
+            "JSON schema of `verify --json` output",
+            json_of::<verify::VerifyOutput>(),
+        )
+        .schema(
+            "still",
+            "JSON schema of `still --json` output",
+            json_of::<still::StillOutput>(),
+        )
+        .schema(
+            "comments",
+            "JSON schema of `comments --json` output (comments.json is an array of its items)",
+            json_of::<comments::CommentsOutput>(),
+        )
+        .schema(
+            "timing",
+            "JSON schema of timing.toml (parse the TOML to JSON first)",
+            json_of::<render::RawTiming>(),
+        )
+        .schema_text(
+            "scene",
+            "TypeScript declarations for scene.ts (save as scene.d.ts)",
+            SCENE_DTS,
+        )
+        .schema_text(
+            "kit",
+            "TypeScript declarations for the effect kit (save as kit.d.ts)",
+            stage::KIT_DTS,
+        )
+        .doc(
+            "scene",
+            "the scene contract: mount, seek, scene.animate",
+            SCENE_DOC,
+        )
+        .doc(
+            "rules",
+            "the codes `check` reports, and what to use instead",
+            rules_doc(),
+        )
+        .doc(
+            "kit",
+            "the effect kit declarations (kit.d.ts)",
+            stage::KIT_DTS,
+        )
+        .doc("types", "how to type-check scenes with tsc", TYPES_DOC)
+        .doc(
+            "preview",
+            "the local preview server and its live reload",
+            PREVIEW_DOC,
+        )
+        .doc(
+            "timing",
+            "timing.toml: scenes, durations, [audio], transitions",
+            TIMING_DOC,
+        )
+        .doc(
+            "voice",
+            "the voice config: speech and align providers",
+            VOICE_DOC,
+        )
+        .doc(
+            "layout",
+            "`layout`: overlap, clipping and off-canvas findings, covered text, data-overlap-ok",
+            LAYOUT_DOC,
+        )
+        .doc(
+            "style",
+            "a style: tokens.css, STYLE.md, sample scenes; `docs style <name>` prints one STYLE.md",
+            STYLE_DOC,
+        )
+        .doc(
+            "shapes",
+            "the shape() presets and a project's shapes/*.svg, with their params",
+            SHAPES_DOC,
+        )
+        .doc(
+            "comments",
+            "comments.json: review comments pinned to a scene and time, and the `comments` commands",
+            COMMENTS_DOC,
+        )
+}
+
+const COMMENTS_DOC: &str = r#"Review comments live in one file, comments.json at the project root (beside video.toml).
+It is a JSON array sorted by id, pretty-printed with a trailing newline so it diffs well:
+
+  [
+    { "id": 1, "scene": "intro", "time_ms": 1500, "text": "title is too small",
+      "status": "open" }
+  ]
+
+Fields: id (integer; the largest id plus one for a new comment; never reused), scene (a scene id
+from video.toml), time_ms (scene-local milliseconds; not checked against the scene's length), text,
+status, and note (omitted until `resolve` sets one). A missing file means no comments.
+
+Status lifecycle: a new comment is `open`. `resolve` makes it `addressed` and stores a note.
+`reopen` makes it `reopened` and keeps the note. Comments are never deleted.
+
+Commands (all take --dir, default "."):
+  esker comments [--all] [--json]          open and reopened comments; --all adds addressed ones
+  esker comments add <scene> --at <ms> <text>
+  esker comments resolve <id> [--note <text>]
+  esker comments reopen <id>
+
+The default listing never shows addressed comments. An unknown scene or id exits 3 (not found).
+The file is replaced atomically, but two writers at once can lose an update.
+`esker schema comments` describes the `comments --json` document."#;
+
+const SHAPES_DOC: &str = r#"shape(scene, name, params) inserts a drawn part as real SVG elements. The presets are
+labelled-box, arrow, node, cells, cog, lock-key, card and cable; every shape also takes x, y and
+into. Run `esker docs shapes` inside a project for each shape's params and defaults, including
+the project's own shapes/<name>.svg. `esker check` reports an unknown shape or param (EX-SHAPE)
+with the nearest valid names."#;
+
+const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
+
+  styles/<name>/
+    tokens.css    CSS custom properties, the only place colours, fonts and sizes are chosen
+    STYLE.md      what the style looks like and when to use each token
+    scenes/       optional, at most three sample scenes to copy from
+
+Select it in video.toml with `style = "<name>"`. The name is lowercase letters, digits and "-".
+The project's styles/<name>/ is used first, then the styles built into esker. A project
+directory that is broken is an error; it does not fall back to a built-in of the same name.
+`esker docs style <name>` prints that style's STYLE.md and nothing else.
+The built-in style is `paper`. `esker init` names it in video.toml and writes a copy to
+styles/paper/, which you may edit; the sample scenes use its tokens, not raw colours.
+
+Validation, each failure naming the file and the fix:
+- tokens.css exists, is not empty, declares at least one custom property (`--name: value`) and
+  has balanced braces.
+- STYLE.md exists and is not empty.
+- scenes/ holds at most three entries.
+
+Token naming. Declare tokens on :root with these prefixes:
+  --color-*   text and background colours:   --color-ink, --color-paper, --color-accent
+  --fill-*    shape fills in diagrams:       --fill-node, --fill-highlight
+  --font-*    font families and sizes:       --font-body, --font-mono, --font-size-title
+  --stroke    the line width of diagram strokes (a single token)
+  --space-*   gaps and padding:              --space-1, --space-2, --space-3
+
+Tokens are written on :root in the file; scenes live in a shadow root, so esker applies them
+to the scene's :host (every element in the scene inherits them). Write plain `:root { ... }`, not
+html or body rules. @font-face blocks in tokens.css work too: esker moves them to the page
+and serves url(file) from the style directory, so keep font files beside tokens.css.
+
+Using tokens in scenes. Scene code and inline SVG refer to tokens with var(), never a literal
+value:
+
+  <rect fill="var(--fill-node)" stroke="var(--color-ink)" stroke-width="var(--stroke)"/>
+  <text style="font-family: var(--font-body); fill: var(--color-ink)">label</text>
+
+STYLE.md holds what tokens.css cannot say: the mood, which token goes with which role, what to
+avoid, and how a typical scene is laid out.
+"#;
+
+const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export:
+
+  export default {
+    // Build the DOM and every animation. Runs once, after fonts and images are ready.
+    mount(root, scene) {
+      root.innerHTML = `<h1>The differ</h1>`;
+      scene.animate(root.querySelector("h1"), [{ opacity: 0 }, { opacity: 1 }],
+                    { at: 500, duration: 400 });
+    },
+    // Optional, for anything that is not CSS or Web Animations. Must depend only on t.
+    seek(t, scene) {},
+  };
+
+- Time inside a scene starts at 0 when the scene starts and is in milliseconds.
+- Each scene mounts in its own open shadow root, so styles cannot leak between scenes.
+- scene.animate(el, keyframes, { at, duration, easing }) makes a paused Web Animation.
+  `at` is milliseconds, or a string: a cue name, `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms`.
+- Cue names come from `<mark name="x"/>` in narration.xml; each is the start of the word after
+  the mark, from the take's word times. They work in scene code (`scene.animate(el, kf,
+  { at: "x+0.3s" })`), in `esker still --at x` and in the preview. An unknown name is an
+  error that lists the known ones.
+- scene.cues is the name-to-milliseconds map. scene.at("x+0.3s") resolves a time to a number.
+  Kit effects take a cue directly: `rise(scene, el, { at: "x+0.3s" })`.
+- A new scene needs scenes/<id>/index.html as well as scene.ts. Copy it from any scene that
+  `esker init` wrote (they are identical); render fails without it.
+- scene.random() is a seeded generator: the same sequence on every run.
+- scene.onSeek(fn) runs fn(t) on every seek before the scene's own seek; a returned promise
+  is awaited.
+- The effect kit (`docs kit`) is imported from "/__kit.js".
+- Everything a scene shows must be a pure function of the time passed to seek: frames are
+  rendered in any order and in parallel. `esker check` rejects code that breaks this
+  (`docs rules`).
+"#;
+
+const TYPES_DOC: &str = r#"Type-checking scenes. Write the declarations beside your scenes:
+
+  esker schema scene > scene.d.ts
+  esker schema kit   > kit.d.ts
+
+kit.d.ts imports ./scene, so keep both in one directory. The kit is imported from
+"/__kit.js", which TypeScript cannot resolve on its own; map it with tsconfig `paths`:
+
+  {
+    "compilerOptions": {
+      "strict": true,
+      "noEmit": true,
+      "allowImportingTsExtensions": true,
+      "module": "esnext",
+      "moduleResolution": "bundler",
+      "target": "es2022",
+      "lib": ["es2022", "dom"],
+      "paths": { "/__kit.js": ["./kit.d.ts"] }
+    },
+    "include": ["scenes/**/*.ts"]
+  }
+
+A scene imports its own helper modules with the .ts extension (the browser needs the exact path), so
+allowImportingTsExtensions is required.
+
+Then run `tsc -p .` (or `tsgo -p .`). Type a scene with `const scene: SceneModule = { ... }`, using `import type { SceneModule }`
+from the relative path of scene.d.ts (e.g. "../../scene" for scenes/<id>/scene.ts).
+
+`esker check` does this for you: when tsgo or tsc is on PATH it type-checks every scene
+with these declarations (written to a temp dir, not your project) and reports each error as an
+EX-TYPE finding. Without either it warns that the type check was skipped and the exit code is
+unchanged. `esker doctor` shows which checker it would use.
+"#;
+
+const PREVIEW_DOC: &str = r#"Previewing a project in your own browser:
+
+  esker preview [DIR] [--port N] [--open]
+
+serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the URL; with
+--json it prints {"url": "..."}. It runs until SIGINT or SIGTERM. The page plays one scene at a time with its own narration take
+(takes/<id>.wav) when there is one. Pick a scene, drag the scrubber or press Play.
+
+- The page sets the scene's time by calling its window.__seek(ms); it keeps no state but that
+  time, so scrubbing in any order gives the same picture.
+- Editing anything under scenes/ or takes/, or video.toml, reloads the page at the same scene
+  and time. Files under out/ are not watched.
+- Errors in video.toml or a scene are shown on the page; the server keeps running.
+- A reviewer adds, resolves and reopens comments from the scrubber; they are served at
+  /api/comments and stored in comments.json, which is not watched and never affects render or
+  verify (`esker docs comments`).
+- This is a viewer for scenes, not the final video: transitions and music are not mixed in.
+"#;
+
+fn rules_doc() -> String {
+    let mut out = String::from(
+        "`esker check` reports these codes in scene code. Each has a replacement.\n\n",
+    );
+    for r in check::RULES {
+        out.push_str(&format!(
+            "{}\n  why: {}\n  use: {}\n",
+            r.code, r.reason, r.use_instead
+        ));
+    }
+    out
+}
+
+const TIMING_DOC: &str = r#"`esker render <dir>` and `verify <dir>` take the project directory (or its video.toml)
+and work out the timing themselves; you do not write a timing file.
+
+- A scene lasts its take (takes/<id>.wav) plus `tail_ms` (default 500, set it per scene in
+  video.toml for a last animation that outlasts the speech), rounded to whole frames. A scene with
+  no take WAV yet (the placeholder takes `init` writes) lasts its last word plus the tail, has no
+  narration, and render warns.
+- Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
+  `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
+  so the next scene starts earlier and the video is shorter by that overlap. Narration and the
+  cue times of `[[effect]]` entries move with it; you never add the overlap yourself.
+- `music` and `effect` entries in video.toml are mixed in; the sound is normalised to
+  `loudness_lufs` (default -16).
+- The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
+- A transition needs the scene to be at least as long as the overlap into it plus the overlap out
+  of it; render says so and names `tail_ms` when it is not.
+
+Caching: `render` keeps finished frames in $ESKER_CACHE/frames (default ~/.cache/esker/frames),
+one directory per scene. A frame is reused when the scene's files, its cue times (takes), the
+style, the runtime and kit, size, fps, the browser version and the esker version are all
+unchanged; a transition's frames also depend on the outgoing scene. Reused frames are the same
+bytes a fresh render produces, so the MP4 is identical. Directories unused for 14 days are
+deleted after a cached render. Installed system fonts and other things outside the project are not
+in the key: `render --no-cache` renders every frame fresh and reads and writes no cache. `verify`,
+`still` and `preview` never use the cache.
+
+timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
+`verify` also take any .toml file that is not video.toml. Paths are relative to the timing file.
+`esker schema timing` is its JSON schema. Everything below is only for that format; a project
+never needs it.
+
+  schema = 1
+  size = [1920, 1080]
+  fps = 30
+
+  [[scene]]
+  dir = "scenes/intro"        # holds index.html, scene.ts
+  duration_ms = 2000
+
+  [[scene]]
+  dir = "scenes/middle"
+  duration_ms = 4000
+  transition = "crossfade"    # or "wipe"; not allowed on the first scene
+  transition_ms = 700         # default 700; rounded to whole frames
+
+  [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)
+  target_lufs = -16           # the default
+  [[audio.narration]]
+  file = "takes/intro.wav"
+  at_ms = 0
+  [[audio.narration]]
+  file = "takes/middle.wav"
+  at_ms = 1300
+  [[audio.music]]
+  file = "bed.wav"
+  gain_db = -12
+  [[audio.effect]]
+  file = "tick.wav"
+  at_ms = 1500
+
+- A scene lasts duration_ms (frames = round(duration_ms * fps / 1000)). It must cover that
+  scene's narration and its last animation. `voice` writes takes/<id>.words.json with the word
+  times inside the scene, in milliseconds from the scene start.
+- Every at_ms is on the FINAL video timeline, not scene-local.
+- A transition overlaps the end of the previous scene with the start of this one, so each one
+  makes the video shorter by round(transition_ms * fps / 1000) frames. A scene starts at the
+  sum of the earlier duration_ms minus the sum of the earlier transitions' overlaps.
+  Example: fps 30, scene a 2000 ms, scene b with transition_ms 700 (21 frames = 700 ms). b
+  starts at 2000 - 700 = 1300 ms, so b's narration take plays at at_ms = 1300 (plus any pause
+  you want), not 2000. A word at 400 ms in b's words.json is at 1700 ms in the video.
+- narration and effect clips need at_ms. music is a bed under everything (gain_db optional).
+  Audio is mixed to target_lufs; `render --json` reports what was measured.
+"#;
+
+const VOICE_DOC: &str = r#"A voice turns narration.xml into takes/<id>.wav and takes/<id>.words.json. video.toml names it
+(`voice = "narrator"`, where `narrator` is the table key `[voice.narrator]` in the config, here and
+in the example below); the providers live in your user config, outside the project.
+
+Config file, first that applies:
+  1. $ESKER_CONFIG
+  2. $XDG_CONFIG_HOME/esker/config.toml
+  3. ~/.config/esker/config.toml
+
+  XDG_CONFIG_HOME and ESKER_CONFIG must be exported into the environment of the `esker`
+  process; a shell variable that is set but not exported is not seen. A relative XDG_CONFIG_HOME
+  or HOME is ignored (the next step applies), and an empty value counts as unset. To try a config without
+  touching your own, use a sandbox:
+    mkdir -p /tmp/sbx/esker && cp config.toml /tmp/sbx/esker/config.toml
+    export XDG_CONFIG_HOME=/tmp/sbx && esker voice <dir>
+  or `ESKER_CONFIG=/tmp/sbx/c.toml esker voice <dir>` (the path is used as given, not
+  relative to HOME).
+
+  The API key named by `api_key_env` is read from the same environment.
+
+  `esker doctor --install` puts the browser in the cache directory, first that applies:
+    $ESKER_CACHE/browser, $XDG_CACHE_HOME/esker/browser, ~/.cache/esker/browser
+  (ESKER_BROWSER_URL and ESKER_BROWSER_SHA256 together select a mirror; ESKER_BROWSER
+  names a browser to use instead.) Earlier versions installed under ~/Library/Caches/esker;
+  such a browser is not found and is downloaded again.
+
+  [voice.narrator]
+  speech = { kind = "openai-speech", base_url = "http://localhost:8080", model = "kokoro", voice = "af_heart" }
+  align  = { kind = "audiocpp-align", base_url = "http://localhost:8080", model = "qwen3-align" }
+
+- Each voice has a `speech` table (required) and an `align` table (optional). Each table has a
+  `kind`: command (run = ["program", "arg"...], JSON on stdin), file (dir = "recordings", speech
+  only), openai-speech (POST /v1/audio/speech; base_url and model required, other keys are sent
+  as is), audiocpp-align (POST /v1/audio/alignments; base_url and model required, language
+  defaults to "en").
+- The align table is needed when the speech provider returns no word times.
+- The align model id is sent as written and must match the server's id exactly. For the audio.cpp
+  aligner behind llama-swap it is `qwen3-align`; an alias such as `align` is rejected.
+- `base_url` is used literally: no $VAR or ~ expansion. Only `api_key_env` names an environment variable.
+- A key is named by `api_key_env = "OPENAI_API_KEY"` (the variable's name, never the value).
+- With no config or no voice in video.toml, `esker voice` exits 2 (usage). The placeholder takes that
+  `init` writes still render; say that no real narration was produced.
+"#;
+
+const LAYOUT_DOC: &str = r#"`esker layout [DIR] [--scene ID] [--min-area PX2]` measures what `check` cannot see: where
+things end up on the canvas. Run it after `check` and before `render`. It needs a browser.
+
+Each scene is drawn alone at its start, at every narration mark, at its midpoint and at its last
+frame. At each time it measures the boxes of every visible element, in the page and in open
+shadow roots, and reports:
+
+  text-text     two pieces of text overlap (an element and its own ancestor never count)
+  text-media    text overlaps an <img>, <canvas>, <video> or an svg shape (rect, circle, ellipse,
+                path, polygon, polyline, image, use). Text and shapes inside the same <svg> are
+                not compared. Only the element's box is measured, not what a canvas draws.
+  off-canvas    an element is partly or wholly outside the video size (the outermost one only)
+  clipped-text  text is cut off by its own or an ancestor's overflow: hidden or clip
+
+Covered: a text-text or text-media overlap where one text is hidden completely behind an opaque
+element is not a finding. It goes in a separate `covered` list (same fields, a `covered  ` prefix in
+text output) and does not set the exit code. "Completely" means a 3x3 grid of points over each of
+its text rects all have, topmost, an element with opacity 1 and a non-transparent background (HTML)
+or fill (svg shape or text) that is not an <img>, <canvas> or <video>; the browser's own hit test
+(elementsFromPoint) decides, so svg text counts by its glyph box and an element with
+pointer-events: none is never a cover. Semi-transparent, partial and picture covers stay findings.
+A covered element is still in the page: delete it if it is not meant to be there.
+
+Text is measured by its own line boxes, so a wide block with a short line does not count as
+wide. Elements that are display: none, visibility: hidden or fully transparent at that time are
+skipped, so an element that has not faded in yet is not reported until it shows.
+
+Each finding has the scene, the times it was seen at (scene-local ms), CSS selectors (`>>>`
+crosses a shadow root), one rect {x,y,w,h} per selector and `overlap_area` in square pixels
+(for off-canvas the part outside, for clipped-text the part cut off). Text output is one line
+per finding:  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
+
+Reading and silencing findings:
+- Look at a still at the reported time first (`esker still <scene> --at <ms>`). Fix real
+  overlaps by moving or resizing elements.
+- Intentional overlaps (a label on a picture, stacked layers) are marked with the attribute
+  data-overlap-ok on the element. It silences the element and everything inside it, for every
+  kind of finding.
+- Slivers are ignored below --min-area (default 100 square pixels, about a 10 by 10 box); raise
+  it to ignore more. For off-canvas it applies to the part outside the canvas.
+- Elements animating in (rise, fade, build) can overlap or sit off-canvas at time 0 or mid-way
+  through an animation; the finding's times say when. Mark intended ones with data-overlap-ok.
+  Transitions between scenes are not measured, only each scene alone.
+
+Exit codes: 0 clean (covered entries do not count), 1 findings, 3 unknown --scene, 4 the project cannot load, 6 no browser. With --json the document is `esker schema layout`. The same project gives the same
+output on one machine, run after run; text widths depend on installed fonts, so other machines
+may differ slightly.
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(reply: belay_cli::ContractReply) -> String {
+        match reply {
+            belay_cli::ContractReply::Body(t) => t,
+            other => panic!("expected a body, got {other:?}"),
+        }
+    }
+
+    fn schema(name: &str) -> Option<String> {
+        contract().schema_reply(Some(name)).ok().map(body)
+    }
+
+    fn docs(topic: &str) -> Option<String> {
+        contract().docs_reply(Some(topic)).ok().map(body)
+    }
+
+    #[test]
+    fn every_schema_name_resolves_and_json_ones_parse() {
+        let c = contract();
+        let belay_cli::ContractReply::Index(entries) = c.schema_reply(None).unwrap() else {
+            panic!("no name lists the index");
+        };
+        assert_eq!(entries.len(), 14);
+        for e in entries {
+            let text = schema(&e.name).expect(&e.name);
+            if e.name != "scene" && e.name != "kit" {
+                let v: serde_json::Value = serde_json::from_str(&text).expect(&e.name);
+                assert!(v.is_object(), "{}", e.name);
+            }
+        }
+        assert!(schema("nope").is_none());
+    }
+
+    #[test]
+    fn declaration_schemas_are_the_dts_text_unchanged() {
+        use belay_core::Render;
+        for (name, dts) in [("scene", SCENE_DTS), ("kit", stage::KIT_DTS)] {
+            let reply = contract().schema_reply(Some(name)).unwrap();
+            let mut want = dts.to_owned();
+            if !want.ends_with('\n') {
+                want.push('\n');
+            }
+            // `raw` is what `finish` writes under both --text and --json.
+            assert_eq!(reply.raw(), Some(want.as_bytes()), "{name}");
+        }
+    }
+
+    #[test]
+    fn video_schema_rejects_unknown_keys() {
+        let v: serde_json::Value = serde_json::from_str(&schema("video").unwrap()).unwrap();
+        assert_eq!(v["additionalProperties"], false);
+    }
+
+    #[test]
+    fn rules_doc_lists_every_code() {
+        let t = docs("rules").unwrap();
+        for r in check::RULES {
+            assert!(t.contains(r.code) && t.contains(r.reason), "{}", r.code);
+        }
+    }
+
+    #[test]
+    fn timing_and_voice_docs_cover_what_the_trial_missed() {
+        let t = docs("timing").unwrap();
+        for w in [
+            "[[audio.narration]]",
+            "at_ms",
+            "transition_ms",
+            "[audio]",
+            "tail_ms",
+            "out/video.mp4",
+        ] {
+            assert!(t.contains(w), "{w}");
+        }
+        let v = docs("voice").unwrap();
+        for w in [
+            "qwen3-align",
+            "XDG_CONFIG_HOME",
+            "audiocpp-align",
+            "exported",
+            "ESKER_CONFIG",
+            "no $VAR or ~ expansion",
+            "ESKER_CACHE",
+            "XDG_CACHE_HOME",
+            "~/.cache/esker/browser",
+            "relative XDG_CONFIG_HOME",
+        ] {
+            assert!(v.contains(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn skill_covers_the_trial_gaps() {
+        let skill = include_str!("../../../skills/esker/SKILL.md");
+        for w in [
+            "index.html",
+            "tail_ms",
+            "[[effect]]",
+            "docs voice",
+            "docs timing",
+            "schema timing",
+            "XDG_CONFIG_HOME",
+            "run `esker voice`",
+        ] {
+            assert!(skill.contains(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn skill_has_layout_guidance() {
+        let skill = include_str!("../../../skills/esker/SKILL.md");
+        for w in [
+            "## Layout",
+            "64px",
+            "figcaption",
+            "position: absolute",
+            "data-overlap-ok",
+        ] {
+            assert!(skill.contains(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn scene_doc_promises_cue_names_in_scene_code() {
+        let t = docs("scene").unwrap();
+        for w in ["scene.cues", "scene.at(", "\"x+0.3s\""] {
+            assert!(t.contains(w), "{w}");
+        }
+        assert!(!t.contains("named cues are not supported"));
+    }
+
+    #[test]
+    fn timing_schema_rejects_unknown_keys() {
+        let v: serde_json::Value = serde_json::from_str(&schema("timing").unwrap()).unwrap();
+        assert_eq!(v["additionalProperties"], false);
+    }
+
+    #[test]
+    fn layout_doc_and_skill_name_the_opt_out_and_threshold() {
+        let t = docs("layout").unwrap();
+        let skill = include_str!("../../../skills/esker/SKILL.md");
+        for w in ["data-overlap-ok", "--min-area", "100", "covered"] {
+            assert!(t.contains(w), "doc {w}");
+        }
+        for w in ["esker layout", "data-overlap-ok", "--min-area", "covered"] {
+            assert!(skill.contains(w), "skill {w}");
+        }
+    }
+
+    #[test]
+    fn every_topic_resolves() {
+        let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
+            panic!("no topic lists the index");
+        };
+        assert_eq!(entries.len(), 11);
+        for e in entries {
+            assert!(docs(&e.name).is_some(), "{}", e.name);
+        }
+        assert!(docs("nope").is_none());
+    }
+}

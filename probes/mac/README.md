@@ -1,6 +1,6 @@
 # Mac probes (M1 Pro, macOS 27, 2026-11)
 
-Evidence for `PLAN-explainer-maker.md`. These are throwaway scripts: several expect to run
+Evidence for `PLAN-esker-maker.md`. These are throwaway scripts: several expect to run
 from the directory that holds their inputs, and paths to browsers are machine-specific.
 
 | File | Question | Run |

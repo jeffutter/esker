@@ -1,0 +1,17 @@
+schema = 1
+style = "paper"
+title = "Sample esker"
+size = [1280, 720]
+fps = 30
+# Name a voice from your voice config to run `esker voice`:
+# voice = "narrator"
+
+[[scene]]
+id = "intro"
+
+[[scene]]
+id = "kit"
+transition = "crossfade"
+
+[[scene]]
+id = "outro"
