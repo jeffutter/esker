@@ -36,7 +36,7 @@ Without Nix, build with `cargo build -p esker` (the binary is `target/debug/eske
 
 `esker doctor` reports what is found and what is missing, and starts the browser once to prove it can run here (a sandbox can block that). Check it first.
 
-Tested: macOS on Apple Silicon (aarch64) with the Nix flake and with the downloaded browser. Linux x86_64 passed the test suite at an earlier commit (40bf8eb) and was not run again for this release. Intel macOS and Linux on ARM are built by the flake and were not run.
+Tested: macOS on Apple Silicon (aarch64) with the Nix flake and with the downloaded browser. Linux x86_64 (Ubuntu) runs the whole test suite, browser tests included, in CI on every push to `main`. Intel macOS and Linux on ARM are built by the flake and were not run.
 
 ## Quick start
 
@@ -120,7 +120,6 @@ HTTP providers and the browser download honour `HTTP_PROXY`, `HTTPS_PROXY`, `ALL
 ## Known limits
 
 - Frames are identical on one machine and one browser build. Across machines they differ: a macOS and a Linux render of the same project did not match frame for frame.
-- Linux was last fully tested at an earlier commit, not at this one.
 - A long render takes minutes. The frame cache makes a re-render after a small edit much faster, and `--workers` sets how many browsers run in parallel.
 - `doctor --install` downloads the browser on macOS only.
 
