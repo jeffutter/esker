@@ -20,6 +20,8 @@
 //! scene that is not seek-pure. A scene with a single sampled frame is still
 //! covered, because the two renderings run at different wall-clock times.
 //!
+//! Scenes are verified several at a time, each with its own pair of browsers.
+//!
 //! Input is a timing file, the same as `render`. The plan has verify take a
 //! project directory; that waits on page assembly (nothing builds a scene's
 //! index.html from `scenes/<id>/scene.ts` yet).
@@ -29,12 +31,17 @@ use crate::stage::Stage;
 use belay_core::Progress;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
 /// Frames sampled per scene unless every frame is requested.
 const SAMPLES_PER_SCENE: u32 = 8;
 /// Real time that passes between frames of the perturbed rendering.
-const GAP: Duration = Duration::from_millis(150);
+const GAP: Duration = Duration::from_millis(20);
+/// Scenes verified at the same time, matching `render`'s default worker count.
+const WORKERS: usize = 6;
 /// Fixed so a failure reproduces.
 const SHUFFLE_SEED: u64 = 0x005E_ED0F_7E57;
 
@@ -118,7 +125,38 @@ async fn render_hashes(
     Ok(out)
 }
 
+/// One scene's verdict: the frames sampled and those that differ.
+async fn verify_scene(
+    browser: &Path,
+    timing: &Timing,
+    scene: usize,
+    all: bool,
+) -> Result<(usize, Vec<Difference>), RenderError> {
+    let sc = &timing.scenes[scene];
+    let indices = sample_indices(sc.frames, all);
+    let reference = render_hashes(browser, timing, scene, &indices, None).await?;
+
+    tokio::time::sleep(GAP).await;
+    let order = perturbed_order(&indices);
+    let perturbed = render_hashes(browser, timing, scene, &order, Some(GAP)).await?;
+
+    let mut differing = Vec::new();
+    for (pos, &frame) in indices.iter().enumerate() {
+        let k = order.iter().position(|&o| o == frame).expect("permutation");
+        if reference[pos] != perturbed[k] {
+            differing.push(Difference {
+                scene,
+                dir: sc.dir.clone(),
+                frame,
+                ms: frame as f64 * 1000.0 / timing.fps as f64,
+            });
+        }
+    }
+    Ok((indices.len(), differing))
+}
+
 /// Compare the reference and the perturbed rendering of every scene's sample.
+/// Scenes are verified `WORKERS` at a time; each finished scene reports progress.
 pub async fn verify(
     timing: Timing,
     opts: &Options,
@@ -134,28 +172,29 @@ pub async fn verify(
         sampled: 0,
         differing: Vec::new(),
     };
-    for (scene, sc) in timing.scenes.iter().enumerate() {
-        let indices = sample_indices(sc.frames, opts.all);
-        let reference = render_hashes(&opts.browser, &timing, scene, &indices, None).await?;
-
-        tokio::time::sleep(GAP).await;
-        let order = perturbed_order(&indices);
-        let perturbed = render_hashes(&opts.browser, &timing, scene, &order, Some(GAP)).await?;
-
-        report.sampled += indices.len();
-        progress.report(report.sampled as u64, Some(total), "frames");
-        for (pos, &frame) in indices.iter().enumerate() {
-            let k = order.iter().position(|&o| o == frame).expect("permutation");
-            if reference[pos] != perturbed[k] {
-                report.differing.push(Difference {
-                    scene,
-                    dir: sc.dir.clone(),
-                    frame,
-                    ms: frame as f64 * 1000.0 / timing.fps as f64,
-                });
-            }
-        }
+    let timing = Arc::new(timing);
+    let limit = Arc::new(Semaphore::new(WORKERS));
+    let mut set = JoinSet::new();
+    for scene in 0..timing.scenes.len() {
+        let (browser, timing, limit, all) = (
+            opts.browser.clone(),
+            timing.clone(),
+            limit.clone(),
+            opts.all,
+        );
+        set.spawn(async move {
+            let _permit = limit.acquire_owned().await.expect("semaphore is open");
+            verify_scene(&browser, &timing, scene, all).await
+        });
     }
+    // Dropping `set` on an early return aborts the scenes still running.
+    while let Some(joined) = set.join_next().await {
+        let (sampled, differing) = joined.expect("verify task panicked")?;
+        report.sampled += sampled;
+        report.differing.extend(differing);
+        progress.report(report.sampled as u64, Some(total), "frames");
+    }
+    report.differing.sort_by_key(|d| (d.scene, d.frame));
     Ok(report)
 }
 
