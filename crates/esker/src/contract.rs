@@ -216,11 +216,17 @@ Validation, each failure naming the file and the fix:
 - scenes/ holds at most three entries.
 
 Token naming. Declare tokens on :root with these prefixes:
-  --color-*   text and background colours:   --color-ink, --color-paper, --color-accent
-  --fill-*    shape fills in diagrams:       --fill-node, --fill-highlight
-  --font-*    font families and sizes:       --font-body, --font-mono, --font-size-title
+  --color-*   text and background colours:   --color-bg, --color-fg, --color-muted, --color-accent
+  --fill-*    shape fills, one per concept:  --fill-blue, --fill-pink
+  --font-*    font families:                 --font-display, --font-body, --font-mono
+  --size-*    type sizes:                    --size-title, --size-heading, --size-body, --size-label
   --stroke    the line width of diagram strokes (a single token)
   --space-*   gaps and padding:              --space-1, --space-2, --space-3
+  --margin-safe  the distance content keeps from every edge
+
+page() of the kit (`docs kit`) reads --color-bg, --color-fg, --color-muted, --color-accent, the
+three --font-*, the four --size-*, --space-3, --margin-safe and --stroke, and makes a
+.fill-<name> class for every --fill-<name>. Declare them all, so that scenes built on it look right.
 
 Tokens are written on :root in the file; scenes live in a shadow root, so esker applies them
 to the scene's :host (every element in the scene inherits them). Write plain `:root { ... }`, not
@@ -230,8 +236,8 @@ and serves url(file) from the style directory, so keep font files beside tokens.
 Using tokens in scenes. Scene code and inline SVG refer to tokens with var(), never a literal
 value:
 
-  <rect fill="var(--fill-node)" stroke="var(--color-ink)" stroke-width="var(--stroke)"/>
-  <text style="font-family: var(--font-body); fill: var(--color-ink)">label</text>
+  <rect fill="var(--fill-blue)" stroke="var(--color-fg)" stroke-width="var(--stroke)"/>
+  <text style="font-family: var(--font-body); fill: var(--color-fg)">label</text>
 
 STYLE.md holds what tokens.css cannot say: the mood, which token goes with which role, what to
 avoid, and how a typical scene is laid out.
@@ -239,11 +245,15 @@ avoid, and how a typical scene is laid out.
 
 const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export:
 
+  import { page } from "/__kit.js";
+
   export default {
     // Build the DOM and every animation. Runs once, after fonts and images are ready.
     mount(root, scene) {
-      root.innerHTML = `<h1>The differ</h1>`;
-      scene.animate(root.querySelector("h1"), [{ opacity: 0 }, { opacity: 1 }],
+      // A titled full-canvas page in the style; draw your own HTML, SVG and CSS into it.
+      const content = page(scene, "The differ");
+      content.innerHTML = `<p class="label">old against new</p>`;
+      scene.animate(content.querySelector("p"), [{ opacity: 0 }, { opacity: 1 }],
                     { at: 500, duration: 400 });
     },
     // Optional, for anything that is not CSS or Web Animations. Must depend only on t.

@@ -113,3 +113,39 @@ export interface ConnectOptions {
  * Call it from mount.
  */
 export function connect(scene: SceneLike, fromEl: Element, toEl: Element, o?: ConnectOptions): SVGGElement;
+
+/**
+ * The starting point of a scene: a titled full-canvas page in the project's style. Appends
+ *
+ *   <div class="page">
+ *     <h1 class="heading">heading</h1>      only when `heading` is given
+ *     <div class="content"></div>           returned
+ *   </div>
+ *
+ * to scene.root. Draw into the returned element with your own HTML, SVG and CSS:
+ *
+ *   const content = page(scene, "How it heats");
+ *   content.innerHTML = `<svg viewBox="0 0 1152 460">
+ *     <rect class="fill-pink" x="40" y="40" width="240" height="120"/>
+ *     <text class="label" x="40" y="220">element</text>
+ *   </svg>`;
+ *
+ * Setting scene.root.innerHTML after page() would remove the page. Call it from mount.
+ *
+ * The page covers the canvas with --color-bg, keeps --margin-safe from every edge and sets body
+ * text in --color-fg. `.content` is a centred column that takes the rest of the height, and an
+ * <svg> directly in it with no width or height fills it. In an <svg>, shapes are unfilled with a
+ * --color-fg outline of --stroke, and text is --color-fg at the label size.
+ *
+ * Classes, for HTML and for SVG elements (a class on a <g> applies to what is in it):
+ *   .title, .heading    display font at --size-title, --size-heading
+ *   .body, .label       body font at --size-body, --size-label
+ *   .mono               --font-mono
+ *   .muted, .accent     --color-muted, --color-accent: text and svg outlines
+ *   .fill-<name>        one for each --fill-<name> token of the style: svg fill, HTML background
+ *
+ * Your own CSS overrides all of it: any rule in the scene's <style> and any style="" wins, and
+ * an SVG attribute such as fill="..." wins over the defaults (a class on the element beats it).
+ * With no heading, a title card is your own <h1 class="title"> in the content.
+ */
+export function page(scene: SceneLike, heading?: string): HTMLDivElement;

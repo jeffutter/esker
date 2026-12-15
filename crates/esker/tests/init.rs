@@ -4,7 +4,7 @@
     reason = "tests gate on ESKER_BROWSER/ffmpeg from the environment and report skips on stderr; there is no adapter in test code"
 )]
 //! Runs the real binary: `init`, then `check`, `voice --dry-run`, and (with a browser and
-//! ffmpeg) `render` and `verify` on what it wrote.
+//! ffmpeg) `render`, `verify` and `layout` on what it wrote.
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -139,7 +139,7 @@ fn placeholder_takes_do_not_pass_as_fresh() {
 }
 
 #[test]
-fn init_then_render_and_verify() {
+fn init_then_render_verify_and_layout() {
     if !on_path("ffmpeg") || std::env::var_os("ESKER_BROWSER").is_none() {
         eprintln!("needs ffmpeg and ESKER_BROWSER: skipping");
         return;
@@ -168,12 +168,14 @@ fn render_and_verify(flags: &[&str]) {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(std::fs::metadata(&mp4).unwrap().len() > 0);
-    let out = bin().arg("verify").arg(&timing).output().unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    for gate in ["verify", "layout"] {
+        let out = bin().arg(gate).arg(&timing).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{gate}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

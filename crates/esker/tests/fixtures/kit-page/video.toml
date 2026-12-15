@@ -1,0 +1,9 @@
+schema = 1
+title = "Page fixture"
+size = [1280, 720]
+fps = 30
+voice = "narrator"
+style = "paper"
+
+[[scene]]
+id = "main"

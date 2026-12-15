@@ -510,6 +510,120 @@ async fn several_animations_on_one_element_apply_in_start_order() {
     stage.close().await.unwrap();
 }
 
+/// The computed `properties` of the element `selector`, joined with "|".
+async fn computed(stage: &Stage, selector: &str, properties: &[&str]) -> String {
+    stage
+        .eval_string(&format!(
+            "(() => {{ const s = getComputedStyle(document.getElementById('scene-root').shadowRoot.querySelector('{selector}')); \
+             return {properties:?}.map((p) => s.getPropertyValue(p)).join('|') }})()"
+        ))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn page_styles_a_titled_canvas_that_the_scene_can_override() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-page/scenes/main"), (1280, 720))
+        .await
+        .unwrap();
+    // The paper style: --color-fg #2b2b2e, --color-accent #2f5fa8, --fill-pink #f7cfd6.
+    let (fg, accent, pink) = ("rgb(43, 43, 46)", "rgb(47, 95, 168)", "rgb(247, 207, 214)");
+
+    let frame = stage
+        .eval_string(
+            "(() => { const r = document.getElementById('scene-root').shadowRoot; \
+             const b = r.querySelector('.page').getBoundingClientRect(); \
+             return [b.x, b.y, b.width, b.height, r.querySelector('h1').textContent, \
+             r.querySelectorAll('.page > .content > svg').length].join('|') })()",
+        )
+        .await
+        .unwrap();
+    assert_eq!(frame, "0|0|1280|720|Heading|1");
+
+    let font = ["font-family", "font-size", "font-weight"];
+    for (selector, properties, want) in [
+        (
+            ".page",
+            &["background-color", "color", "padding-left"][..],
+            format!("rgb(250, 246, 236)|{fg}|64px"),
+        ),
+        ("h1", &font, "Caveat, cursive|72px|700".into()),
+        (
+            "#html-label",
+            &["font-size", "color", "background-color"],
+            format!("32px|{fg}|{pink}"),
+        ),
+        ("#svg-label", &["font-size", "fill"], format!("32px|{pink}")),
+        (
+            "#plain-text",
+            &["fill", "stroke", "font-family", "font-size"],
+            format!("{fg}|none|Nunito, sans-serif|32px"),
+        ),
+        (
+            "#plain",
+            &["fill", "stroke", "stroke-width", "stroke-linecap"],
+            format!("none|{fg}|4px|round"),
+        ),
+        ("#classed", &["fill", "stroke"], format!("{pink}|{fg}")),
+        // Attributes beat the defaults, and the scene's own rule beats a class.
+        ("#attr", &["fill"], "rgb(4, 5, 6)".into()),
+        (
+            "#attr-text",
+            &["fill", "font-size"],
+            "rgb(7, 8, 9)|20px".into(),
+        ),
+        ("#html-own", &["color"], "rgb(1, 2, 3)".into()),
+        ("#own-text", &["fill"], "rgb(1, 2, 3)".into()),
+        // Classes on a <g>.
+        ("#grouped-title", &font, "Caveat, cursive|120px|700".into()),
+        ("#grouped-rect", &["fill"], pink.into()),
+        ("#caption", &["fill"], fg.into()),
+        (
+            "#accent-rect",
+            &["fill", "stroke"],
+            format!("none|{accent}"),
+        ),
+        (
+            "#accent-text",
+            &["fill", "stroke"],
+            format!("{accent}|none"),
+        ),
+    ] {
+        assert_eq!(
+            computed(&stage, selector, properties).await,
+            want,
+            "{selector}"
+        );
+    }
+    stage.close().await.unwrap();
+}
+
+/// Without a style no token is defined, and drawings must still be visible.
+#[tokio::test]
+async fn page_keeps_drawings_visible_without_a_style() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("style-none/scenes/main"), SIZE)
+        .await
+        .unwrap();
+    stage
+        .eval_string(
+            "(async () => { const k = await import('/__kit.js'); const root = document.getElementById('scene-root').shadowRoot; \
+             root.innerHTML = ''; k.page({ root }).innerHTML = \
+             '<svg><rect width=\"9\" height=\"9\"/><text class=\"muted\">a</text><text>b</text></svg>'; return '' })()",
+        )
+        .await
+        .unwrap();
+    let color = computed(&stage, ".page", &["color"]).await;
+    assert_eq!(computed(&stage, "rect", &["stroke"]).await, color);
+    assert_eq!(computed(&stage, "text.muted", &["fill"]).await, color);
+    assert_eq!(
+        computed(&stage, "text:not([class])", &["fill"]).await,
+        color
+    );
+    stage.close().await.unwrap();
+}
+
 #[test]
 fn kit_d_ts_declares_every_kit_export() {
     let ts = include_str!("kit.ts");
@@ -527,8 +641,8 @@ fn kit_d_ts_declares_every_kit_export() {
         found += 1;
     }
     assert_eq!(
-        found, 12,
-        "kit.ts should export the ten effects, shape and connect"
+        found, 13,
+        "kit.ts should export the ten effects, shape, connect and page"
     );
 }
 

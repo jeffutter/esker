@@ -408,3 +408,95 @@ export function connect(
 	svg.appendChild(g);
 	return g;
 }
+
+/**
+ * The class sheet of page(). All of it is in one cascade layer, so any rule of the scene's own wins
+ * over it, although adopted sheets come after the scene's <style>. SVG presentation attributes lose
+ * to every author rule, so each default for svg content is skipped where the attribute is set and
+ * has no specificity (:where), which lets the classes win. The svg font is set on the outermost
+ * <svg>, not on <text>, so that a class on a <g> reaches the text inside it. The var() fallbacks
+ * keep drawings visible in a project without a style.
+ */
+const PAGE_CSS = `@layer esker {
+	.page {
+		position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column;
+		gap: var(--space-3); padding: var(--margin-safe); background-color: var(--color-bg);
+		color: var(--color-fg); font: 400 var(--size-body) var(--font-body);
+	}
+	:where(.page) :where(h1, h2, h3, p, figure) { margin: 0 }
+	.page > .content {
+		flex: 1; min-height: 0; display: flex; flex-direction: column;
+		align-items: center; justify-content: center; gap: var(--space-3);
+	}
+	.page > .content > svg:not([width]):not([height]) { width: 100%; flex: 1; min-height: 0 }
+
+	:where(.page svg:not(svg svg):not([fill])) { fill: none }
+	:where(.page svg:not(svg svg):not([stroke])) { stroke: var(--color-fg, currentColor) }
+	:where(.page svg:not(svg svg):not([stroke-width])) { stroke-width: var(--stroke) }
+	:where(.page svg:not(svg svg):not([stroke-linecap])) { stroke-linecap: round }
+	:where(.page svg:not(svg svg):not([stroke-linejoin])) { stroke-linejoin: round }
+	:where(.page svg:not(svg svg):not([font-family])) { font-family: var(--font-body) }
+	:where(.page svg:not(svg svg):not([font-size])) { font-size: var(--size-label) }
+	:where(.page text:not([fill])) { fill: var(--color-fg, currentColor) }
+	:where(.page text:not([stroke])) { stroke: none }
+
+	.title { font: 700 var(--size-title) var(--font-display) }
+	.heading { font: 700 var(--size-heading) var(--font-display) }
+	.body { font: 400 var(--size-body) var(--font-body) }
+	.label { font: 400 var(--size-label) var(--font-body) }
+	.mono { font-family: var(--font-mono) }
+	.muted { color: var(--color-muted, currentColor); stroke: var(--color-muted, currentColor) }
+	:is(text, tspan).muted, .muted :is(text, tspan) { fill: var(--color-muted, currentColor); stroke: none }
+	.accent { color: var(--color-accent, currentColor); stroke: var(--color-accent, currentColor) }
+	:is(text, tspan).accent, .accent :is(text, tspan) { fill: var(--color-accent, currentColor); stroke: none }
+}`;
+
+/** One `.fill-<name>` class for each --fill-<name> token the style's sheets declare. */
+function fillClasses(root: ShadowRoot): string {
+	const names = new Set<string>();
+	const collect = (rules: CSSRuleList) => {
+		for (const rule of rules) {
+			for (const property of (rule as CSSStyleRule).style ?? []) {
+				if (property.startsWith("--fill-")) names.add(property.slice("--fill-".length));
+			}
+			const nested = (rule as CSSGroupingRule).cssRules;
+			if (nested) collect(nested);
+		}
+	};
+	for (const sheet of root.adoptedStyleSheets) collect(sheet.cssRules);
+	return [...names]
+		.map((name) => {
+			const value = `var(--fill-${CSS.escape(name)})`;
+			return `.fill-${CSS.escape(name)} { fill: ${value}; background-color: ${value} }`;
+		})
+		.join("\n");
+}
+
+const paged = new WeakSet<ShadowRoot>();
+
+/**
+ * Appends a full-canvas page to the scene, with an optional heading, adopts the class sheet and
+ * returns the empty content element to draw into.
+ */
+export function page(scene: SceneLike, heading?: string): HTMLDivElement {
+	const root = scene.root;
+	if (!paged.has(root)) {
+		paged.add(root);
+		const sheet = new CSSStyleSheet();
+		sheet.replaceSync(`${PAGE_CSS}\n@layer esker {\n${fillClasses(root)}\n}`);
+		root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+	}
+	const frame = document.createElement("div");
+	frame.className = "page";
+	if (heading !== undefined) {
+		const h1 = document.createElement("h1");
+		h1.className = "heading";
+		h1.textContent = heading;
+		frame.append(h1);
+	}
+	const content = document.createElement("div");
+	content.className = "content";
+	frame.append(content);
+	root.append(frame);
+	return content;
+}

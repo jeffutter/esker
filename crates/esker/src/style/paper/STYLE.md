@@ -14,6 +14,8 @@ uses `--font-body`. Both fonts ship inside the style, so rendering needs no netw
 
 ## Tokens
 
+The kit's `page()` and its classes (`esker docs kit`) apply these; start a scene there.
+
 - Colour: `--color-bg`, `--color-fg`, `--color-muted` (captions, leader lines), `--color-accent`.
 - Fills, pastel only: `--fill-yellow`, `--fill-pink`, `--fill-green`, `--fill-blue`, `--fill-lilac`.
   Each stands for one concept; see below.

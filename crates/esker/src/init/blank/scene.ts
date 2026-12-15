@@ -1,14 +1,17 @@
 // The viewer should understand ... (say what this scene shows).
 import type { SceneModule } from "../../scene";
+import { page } from "/__kit.js";
 
 const scene: SceneModule = {
-  mount(root) {
-    // Draw inside .frame. Use the style's tokens, var(--token), never a raw colour.
-    root.innerHTML = `
-      <style>
-        .frame { position: absolute; inset: 0; background: var(--color-bg) }
-      </style>
-      <div class="frame"></div>`;
+  mount(_root, scene) {
+    // A titled full-canvas page in the style. Draw into `content` with your own HTML, SVG and CSS:
+    //   content.innerHTML = `<svg viewBox="0 0 1152 460">
+    //     <rect class="fill-blue" x="40" y="40" width="240" height="120"/>
+    //     <text class="label" x="40" y="220">name the part</text>
+    //   </svg>`;
+    // Classes: title, heading, body, label, mono, muted, accent and fill-<name> (`esker docs kit`).
+    // For anything else use the style's tokens, var(--token), never a raw colour.
+    const content = page(scene, "Heading");
   },
 };
 

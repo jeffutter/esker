@@ -255,7 +255,7 @@ fn blank_writes_one_empty_scene_and_refuses_a_second_run() {
     assert!(video.scenes[0].cues.is_empty());
     assert_eq!(video.style.as_ref().unwrap().name, "paper");
     let ts = std::fs::read_to_string(dir.join("scenes/main/scene.ts")).unwrap();
-    assert!(ts.contains("var(--color-bg)"));
+    assert!(ts.contains("page(scene, "), "starts from the kit's page");
     assert!(!ts.contains('#'), "a raw colour");
     let again = init::run(&dir, true).unwrap_err();
     assert_eq!(again.category, Category::Refused);

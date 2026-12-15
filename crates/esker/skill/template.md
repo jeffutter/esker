@@ -34,16 +34,33 @@ Fixed values:
    - Add a directory under `scenes/` for each further scene and list it in `video.toml`.
    - `scenes/<id>/index.html`: copy it unchanged from the first scene. `render` fails without it.
    - `scenes/<id>/narration.xml`: a `<speak>` element. `<mark name="x"/>` names a cue.
-   - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`. Draw inline SVG and
-     animate the part that changes.
+   - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`. Start from the kit's
+     page and draw your own HTML, SVG and CSS into the element it returns, mostly inline SVG.
+     Animate the part that changes.
+
+     ```ts
+     import { page } from "/__kit.js";
+
+     export default {
+       mount(root, scene) {
+         const content = page(scene, "How it heats"); // no heading: page(scene)
+         content.innerHTML = `<svg viewBox="0 0 1152 460">
+           <rect class="fill-pink" x="40" y="40" width="240" height="120"/>
+           <text class="label" x="40" y="220">element</text>
+         </svg>`;
+       },
+     };
+     ```
    - `lib/<file>.ts`: code that scenes share. Import it with the full name, `"../lib/x.ts"`.
      A scene imports only from its own directory and `lib/`.
 6. Animate by time alone. Start animations in `mount` with `scene.animate` or a kit effect, with `at`
    in milliseconds or a cue such as `"x+0.3s"`. Use `scene.random()` for randomness. Timers, the
    clock, autoplay and animation frame loops fail `check`.
 7. Arrange each scene by the rules under Layout.
-8. Style each scene with tokens such as `var(--color-fg)`, `var(--fill-blue)`, `var(--font-display)`
-   and `var(--stroke)`, never raw colors or fonts.
+8. Style each scene with the classes of `page()` first: `title`, `heading`, `body`, `label`,
+   `mono`, `muted`, `accent` and `fill-<name>`, one per `--fill-*` token. For anything else use
+   tokens such as `var(--color-fg)`, `var(--fill-blue)`, `var(--font-display)` and `var(--stroke)`,
+   never raw colors or fonts. Your own CSS overrides the classes.
    - Follow the style's meaning for each fill colour.
    - For a dense video, set `density = "compact"` in `video.toml`.
    - To change the look everywhere, edit `styles/<name>/tokens.css`.
@@ -92,7 +109,8 @@ Fixed values:
 
 ## Layout
 
-- Keep text and media 64px inside every edge.
+- Keep text and media 64px inside every edge. `page()` gives that margin and puts the heading in
+  normal flow.
 - Put a drawing's label in its `svg` as `<text>`, after the shapes, next to the part it names.
 - Put text beside media in one flex or grid container, in normal flow.
 - Keep a caption in that flow, such as a `figure` with a `figcaption`.

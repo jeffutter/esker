@@ -267,3 +267,29 @@ fn the_paper_style_md_states_the_type_sizes_of_both_densities() {
         assert!(md.contains(&stated), "STYLE.md does not say `{stated}`");
     }
 }
+
+/// The kit's page() reads tokens by name, so a built-in style that lacks one renders wrong.
+#[test]
+fn every_built_in_style_declares_the_tokens_page_reads() {
+    let sheet = include_str!("kit.ts")
+        .split_once("const PAGE_CSS = `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .unwrap()
+        .0;
+    let tokens: std::collections::BTreeSet<&str> = sheet
+        .split("var(")
+        .skip(1)
+        .map(|use_| use_.split([',', ')']).next().unwrap())
+        .collect();
+    assert!(tokens.contains("--color-bg"), "{tokens:?}");
+    let empty = tempfile::tempdir().unwrap();
+    for name in available(empty.path()) {
+        let style = Style::resolve(empty.path(), &name, Density::Normal).unwrap();
+        for token in &tokens {
+            assert!(
+                style.tokens_css().contains(&format!("{token}:")),
+                "{name} does not declare {token}"
+            );
+        }
+    }
+}
