@@ -467,17 +467,16 @@ fn leftover_take_with_no_scene_warns_without_failing() {
     );
 }
 
-/// Two scenes with take WAVs: `a` fades by 1 dB a second, `b` holds steady at the level `a`
-/// started at.
-#[test]
-fn check_reports_take_loudness_and_warns_about_a_jump() {
+/// Two scenes with take WAVs: `a` fades by `fade` dB a second, `b` holds steady at the level `a`
+/// started at. `None` when ffmpeg is missing.
+fn two_takes(fade: f64) -> Option<(tempfile::TempDir, PathBuf)> {
     let path = std::env::var_os("PATH").unwrap();
     let Some(ffmpeg) = std::env::split_paths(&path)
         .map(|d| d.join("ffmpeg"))
         .find(|p| p.is_file())
     else {
         eprintln!("ffmpeg missing: skipping take loudness test");
-        return;
+        return None;
     };
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -488,9 +487,9 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
     for (id, source) in [
         (
             "a",
-            "anoisesrc=d=10:c=pink:a=0.3:seed=1,volume='pow(10,-t/20)':eval=frame",
+            format!("anoisesrc=d=10:c=pink:a=0.3:seed=1,volume='pow(10,-t*{fade}/20)':eval=frame"),
         ),
-        ("b", "anoisesrc=d=10:c=pink:a=0.3:seed=2"),
+        ("b", "anoisesrc=d=10:c=pink:a=0.3:seed=2".to_string()),
     ] {
         toml.push_str(&format!("[[scene]]\nid = \"{id}\"\n"));
         let scene = dir.join("scenes").join(id);
@@ -508,7 +507,7 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
         )
         .unwrap();
         let ok = std::process::Command::new(&ffmpeg)
-            .args(["-v", "error", "-f", "lavfi", "-i", source])
+            .args(["-v", "error", "-f", "lavfi", "-i", &source])
             .args(["-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le"])
             .arg(dir.join(format!("takes/{id}.wav")))
             .status()
@@ -517,7 +516,16 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
         assert!(ok);
     }
     std::fs::write(dir.join("video.toml"), toml).unwrap();
+    Some((tmp, ffmpeg))
+}
 
+#[test]
+fn check_reports_take_loudness_and_warns_about_a_jump() {
+    // A jump too big for the mix to close.
+    let Some((tmp, ffmpeg)) = two_takes(2.0) else {
+        return;
+    };
+    let dir = tmp.path();
     let out = check_with_path(dir, true, ffmpeg.parent().unwrap());
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -542,8 +550,12 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
     );
     assert!(all.contains("scene b: speech level jumps"), "{all}");
 
-    // With no voice to run, the way out is another recording.
-    assert!(all.contains("takes/b.wav or takes/a.wav"), "{all}");
+    // With no voice to run, the way out is another recording, and the old one is not offered.
+    assert!(
+        all.contains("record takes/b.wav or takes/a.wav again"),
+        "{all}"
+    );
+    assert!(!all.contains("--force"), "{all}");
     assert!(all.contains("speech_leveller = false"), "{all}");
 
     let text = check_with_path(dir, false, ffmpeg.parent().unwrap());
@@ -556,14 +568,32 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
     std::fs::write(&video, format!("voice = \"x\"\n{toml}")).unwrap();
     let out = check_with_path(dir, false, ffmpeg.parent().unwrap());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("--scene b --force"), "{err}");
-    assert!(err.contains("--scene a`"), "{err}");
+    // A new take of the same text sounds the same, so the warning does not offer one.
+    assert!(err.contains("change the narration of b or a"), "{err}");
+    assert!(err.contains("would sound the same"), "{err}");
+    assert!(!err.contains("make one of the two takes again"), "{err}");
 
     // Takes but no ffmpeg: said, and not a failure.
     let out = check(dir, true);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(v["takes"].as_array().unwrap().is_empty(), "{v}");
+}
+
+/// A jump over the threshold that the mix can close is closed: no warning, and `jump_db` is
+/// the level change that plays.
+#[test]
+fn check_does_not_warn_about_a_jump_the_mix_closes() {
+    let Some((tmp, ffmpeg)) = two_takes(1.0) else {
+        return;
+    };
+    let out = check_with_path(tmp.path(), true, ffmpeg.parent().unwrap());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let jump = v["takes"][1]["jump_db"].as_f64().unwrap();
+    assert!(jump.abs() <= 3.0, "{v}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("speech level jumps"), "{stderr}");
 }
 
 /// The `check-import-lib` project with the given files written over it, run through the real

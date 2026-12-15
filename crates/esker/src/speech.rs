@@ -20,6 +20,12 @@ use std::path::Path;
 const TAKE_LUFS: f64 = -20.0;
 /// A scene-start jump above this (dB, either way) is worth a warning.
 pub const JUMP_WARN_DB: f64 = 3.0;
+/// Extra correction (dB) beyond the excess over `JUMP_WARN_DB`, so a corrected jump is clearly
+/// under the threshold and not on it.
+const JUMP_MARGIN_DB: f64 = 0.25;
+/// The most gain (dB, either way) one take is given to close a jump. A bigger jump keeps its
+/// remainder and is warned about.
+const MAX_JUMP_GAIN_DB: f64 = 3.0;
 /// ebur128 needs 400 ms of audio, so a shorter take is repeated to at least this many seconds
 /// to measure it.
 const MEASURE_SECONDS: u64 = 3;
@@ -62,6 +68,53 @@ pub struct TakeReport {
     /// Level change in the mix from the end of the previous scene's speech to the start of this
     /// one's. Null for the first scene and next to a scene with no take.
     pub jump_db: Option<f64>,
+}
+
+/// What the mix does at the start of one take to close its level jump.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct JumpFix {
+    /// Gain (dB) applied to the whole take; 0 when the jump is within `JUMP_WARN_DB`.
+    pub gain_db: f64,
+    /// Level change from the previous take's end to this take's start once `gain_db` is
+    /// applied. `None` for the first take, after a gap, or when either end has too little speech.
+    pub jump_db: Option<f64>,
+}
+
+/// The gain each take gets so that the level change into it is within `JUMP_WARN_DB`, for takes
+/// in scene order. A `None` is a scene with no take: it breaks the chain, so the take after it
+/// has no jump. A jump over the threshold is closed by its excess plus `JUMP_MARGIN_DB`, towards
+/// the previous take's end, but by at most `MAX_JUMP_GAIN_DB`; a bigger jump keeps the rest.
+/// Each boundary uses the previous take's end after its own gain, so the fixes add up along the
+/// scenes. `report` and the mix both call this, so `check` shows what plays.
+pub fn jump_fixes(levels: &[Option<&TakeLevel>]) -> Vec<JumpFix> {
+    let mut previous_end: Option<f64> = None;
+    let mut fixes = Vec::with_capacity(levels.len());
+    for level in levels {
+        let Some(l) = level else {
+            previous_end = None;
+            fixes.push(JumpFix {
+                gain_db: 0.0,
+                jump_db: None,
+            });
+            continue;
+        };
+        let raw = l
+            .first_db
+            .zip(previous_end)
+            .map(|(first, last)| first - last);
+        let gain_db = match raw {
+            Some(jump) if jump.abs() > JUMP_WARN_DB => {
+                -jump.signum() * (jump.abs() - JUMP_WARN_DB + JUMP_MARGIN_DB).min(MAX_JUMP_GAIN_DB)
+            }
+            _ => 0.0,
+        };
+        fixes.push(JumpFix {
+            gain_db,
+            jump_db: raw.map(|j| j + gain_db),
+        });
+        previous_end = l.last_db.map(|last| last + gain_db);
+    }
+    fixes
 }
 
 /// Write `out` as `take` at the common speech loudness (48 kHz stereo float WAV, so a peak over
@@ -150,33 +203,49 @@ fn repeated_loudness(ffmpeg: &Path, raw: &Path) -> Result<f64, MixError> {
     Ok(loudness_summary(&run(ffmpeg, &args)?)?.0)
 }
 
+/// Write `out` as `src` with `gain_db` applied (48 kHz stereo float WAV, like `level` writes).
+pub fn apply_gain(ffmpeg: &Path, src: &Path, gain_db: f64, out: &Path) -> Result<(), MixError> {
+    let mut args = vec!["-i".to_string(), src.display().to_string()];
+    args.extend(["-af".into(), format!("volume={gain_db}dB")]);
+    args.extend(BITEXACT.map(String::from));
+    args.extend(["-c:a".into(), "pcm_f32le".into(), out.display().to_string()]);
+    run(ffmpeg, &args).map(|_| ())
+}
+
 /// Level every take of `video` under project directory `dir`, with the project's leveller
 /// setting, and report each one. Nothing is written to the project.
 pub fn report(ffmpeg: &Path, dir: &Path, video: &Video) -> Result<Vec<TakeReport>, MixError> {
     let tmp = tempfile::tempdir()
         .map_err(|e| MixError::Environment(format!("cannot create a temp dir: {e}")))?;
     let out = tmp.path().join("take.wav");
-    let mut reports = Vec::new();
-    let mut previous_end = None;
+    let mut scenes = Vec::new();
+    let mut levels = Vec::new();
     for scene in &video.scenes {
         let take = take_audio_path(dir, &scene.id);
-        if !take.is_file() {
-            previous_end = None;
-            continue;
+        if take.is_file() {
+            scenes.push(&scene.id);
+            levels.push(Some(level(ffmpeg, &take, video.speech_leveller, &out)?));
+        } else {
+            levels.push(None);
         }
-        let l = level(ffmpeg, &take, video.speech_leveller, &out)?;
-        reports.push(TakeReport {
-            scene: scene.id.clone(),
+    }
+    let fixes = jump_fixes(&levels.iter().map(Option::as_ref).collect::<Vec<_>>());
+    let reports = scenes
+        .into_iter()
+        .zip(
+            levels
+                .iter()
+                .zip(&fixes)
+                .filter_map(|(l, f)| Some((l.as_ref()?, f))),
+        )
+        .map(|(scene, (l, fix))| TakeReport {
+            scene: scene.clone(),
             integrated_lufs: l.source_lufs,
             source_drift_db: l.source_drift_db,
             drift_db: l.drift_db,
-            jump_db: l
-                .first_db
-                .zip(previous_end)
-                .map(|(first, last)| first - last),
-        });
-        previous_end = l.last_db;
-    }
+            jump_db: fix.jump_db,
+        })
+        .collect();
     Ok(reports)
 }
 

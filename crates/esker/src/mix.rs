@@ -468,10 +468,20 @@ pub fn mix(plan: &AudioPlan, ffmpeg: &Path, out_wav: &Path) -> Result<MixReport,
     let takes = tempfile::tempdir()
         .map_err(|e| MixError::Environment(format!("cannot create a temp dir: {e}")))?;
     let mut levelled = plan.clone();
+    let mut measured = Vec::new();
     for (i, n) in levelled.narration.iter_mut().enumerate() {
         let out = takes.path().join(format!("take{i}.wav"));
-        speech::level(ffmpeg, &n.path, plan.level_speech, &out)?;
+        measured.push(speech::level(ffmpeg, &n.path, plan.level_speech, &out)?);
         n.path = out;
+    }
+    // Close level jumps between neighbouring takes, as `check` reports them.
+    let fixes = speech::jump_fixes(&measured.iter().map(Some).collect::<Vec<_>>());
+    for (i, (n, fix)) in levelled.narration.iter_mut().zip(&fixes).enumerate() {
+        if fix.gain_db != 0.0 {
+            let out = takes.path().join(format!("take{i}-fixed.wav"));
+            speech::apply_gain(ffmpeg, &n.path, fix.gain_db, &out)?;
+            n.path = out;
+        }
     }
 
     // Mix down to float PCM first. Loudness work then reads one input with steady frame sizes

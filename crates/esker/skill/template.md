@@ -87,8 +87,10 @@ Fixed values:
    - Run it again after every narration change. `check` does not report an outdated take.
 10. Run `esker check <dir>` after every edit. Fix each finding with its `use:` text. Exit 4 for a
     `<mark>` word missing from the take means run `esker voice` again.
-    - For a `speech level jumps` warning, run the command it names once or twice, then run
-      `check` again. If the jump remains, report it.
+    - A `speech level jumps` warning is a jump over 6 dB, which the mix cannot close. A new take of
+      the same text does not remove it. Do what the warning names (change the narration near the
+      boundary and run `esker voice`, or record again), then run `check` again. If the jump
+      remains, report it.
 11. Run `esker review <dir>`. It runs `check` and `layout` and writes `<dir>/out/sheet.png`, a
     tile of every scene at its start, every cue, midpoint and last frame. Open the sheet.
     - Look at the frames at the reported times with one call,

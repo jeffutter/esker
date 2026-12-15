@@ -4,7 +4,7 @@
 use crate::doctor;
 use crate::mix::{AudioPlan, Narration, TRUE_PEAK_DBTP, measure, mix};
 use crate::project::Video;
-use crate::speech::level;
+use crate::speech::{JUMP_WARN_DB, TakeLevel, jump_fixes, level};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -292,4 +292,86 @@ fn the_limiter_does_not_delay_the_audio() {
         .0
         / 2;
     assert!(peak.abs_diff(48_000) <= 1, "click moved to sample {peak}");
+}
+
+fn ends(first_db: Option<f64>, last_db: Option<f64>) -> TakeLevel {
+    TakeLevel {
+        source_lufs: -20.0,
+        source_drift_db: None,
+        drift_db: None,
+        first_db,
+        last_db,
+    }
+}
+
+#[test]
+fn jump_fixes_close_the_excess_with_a_margin_and_cap_the_gain() {
+    let take = |first, last| Some(ends(Some(first), Some(last)));
+    let levels = [
+        take(-20.0, -20.0),
+        // 4 dB louder than the end before: 1 dB over plus the margin comes off.
+        take(-16.0, -16.0),
+        // 2.9 dB under the corrected end (-16.0 - 1.25 = -17.25): within the threshold.
+        take(-20.15, -20.0),
+        // 9 dB over the end before: the gain stops at the cap and 6 dB stay.
+        take(-11.0, -11.0),
+        // No take in between: nothing to compare to.
+        None,
+        take(-5.0, -5.0),
+        // Too little speech to measure the start.
+        Some(ends(None, None)),
+    ];
+    let fixes = jump_fixes(&levels.iter().map(Option::as_ref).collect::<Vec<_>>());
+    let gains: Vec<f64> = fixes.iter().map(|f| f.gain_db).collect();
+    let jumps: Vec<Option<f64>> = fixes.iter().map(|f| f.jump_db).collect();
+    assert_eq!(gains, [0.0, -1.25, 0.0, -3.0, 0.0, 0.0, 0.0]);
+    let expected = [None, Some(2.75), Some(-2.9), Some(6.0), None, None, None];
+    for (got, want) in jumps.iter().zip(expected) {
+        match (got, want) {
+            (Some(g), Some(w)) => assert!((g - w).abs() < 1e-9, "{jumps:?}"),
+            (g, w) => assert_eq!(*g, w, "{jumps:?}"),
+        }
+    }
+}
+
+/// A take that fades 1 dB a second, then one that holds steady: the second starts louder than
+/// the first ends, by more than the threshold and less than twice it.
+#[test]
+fn a_jump_the_mix_can_close_is_closed_in_the_report_and_in_the_audio() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let (fading, steady) = (tmp.path().join("a.wav"), tmp.path().join("b.wav"));
+    synth(
+        &ff,
+        &fading,
+        "anoisesrc=d=10:c=pink:r=44100:a=0.3:seed=3,volume='pow(10,-t/20)':eval=frame",
+    );
+    synth(&ff, &steady, "anoisesrc=d=10:c=pink:r=44100:a=0.3:seed=4");
+
+    let scratch = tmp.path().join("level.wav");
+    let a = level(&ff, &fading, false, &scratch).unwrap();
+    let b = level(&ff, &steady, false, &scratch).unwrap();
+    let raw = b.first_db.unwrap() - a.last_db.unwrap();
+    assert!(
+        raw > JUMP_WARN_DB && raw < 2.0 * JUMP_WARN_DB,
+        "the test takes jump {raw:.1} dB"
+    );
+
+    let fixes = jump_fixes(&[Some(&a), Some(&b)]);
+    let reported = fixes[1].jump_db.unwrap();
+    assert!(reported.abs() <= JUMP_WARN_DB, "reported {reported:.2}");
+    assert!((reported - raw).abs() > 0.2, "nothing was corrected");
+
+    let mut plan = narration_plan(&[(&fading, 0), (&steady, 10_000)], 20_000);
+    plan.level_speech = false;
+    let out = tmp.path().join("mix.wav");
+    mix(&plan, &ff, &out).unwrap();
+    let mixed = decode(&ff, &out);
+    // The same 4 s windows `end_levels` compares.
+    let heard = rms_db(&mixed, 10.5, 13.5) - rms_db(&mixed, 6.0, 9.5);
+    let uncorrected = raw;
+    assert!(
+        (heard - reported).abs() < (heard - uncorrected).abs(),
+        "mix {heard:.2} dB, report {reported:.2} dB, without the fix {uncorrected:.2} dB"
+    );
 }

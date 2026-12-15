@@ -586,8 +586,10 @@ fn take_levels(
     Ok(takes)
 }
 
-/// What can remove the level jump at the start of `scene`: a new take on either side of it. A
-/// jump is only measured when the scene before has a take, so there is one to name.
+/// What can remove the level jump at the start of `scene`, which is left only when it is too big
+/// for the mix to close (`speech::jump_fixes`). The same text read again comes back at nearly the
+/// same levels, so a new take of unchanged text is no remedy. A jump is only measured when the
+/// scene before has a take, so there is one to name.
 fn jump_remedy(dir: &Path, video: &project::Video, scene: &str) -> String {
     let previous = video
         .scenes
@@ -597,14 +599,18 @@ fn jump_remedy(dir: &Path, video: &project::Video, scene: &str) -> String {
         .expect("a scene with a jump follows another");
     let mut remedy = if video.voice.is_some() {
         format!(
-            "make one of the two takes again with `esker voice {} --scene {scene} --force` \
-             (or `--scene {previous}`), then run check again",
+            "the mix already closes part of it, and a new take of the same text would sound the \
+             same; change the narration of {scene} or {previous} near their boundary and run \
+             `esker voice {}`, or record takes/{scene}.wav or takes/{previous}.wav again (then \
+             `esker voice {} --scene {scene} --force` if the voice provider is `file`), then run \
+             check again",
+            dir.display(),
             dir.display()
         )
     } else {
         format!(
-            "replace takes/{scene}.wav or takes/{previous}.wav with a new recording (and its \
-             .words.json), then run check again"
+            "the mix already closes part of it; record takes/{scene}.wav or takes/{previous}.wav \
+             again (with its .words.json) at a level closer to its neighbour, then run check again"
         )
     };
     if !video.speech_leveller {

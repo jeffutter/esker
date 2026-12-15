@@ -501,8 +501,11 @@ and work out the timing themselves; you do not write a timing file.
     file = "sounds/tick.wav"
     at = "intro:subtitle+0.3s"
 - `check` reports each take's loudness and warns when a scene starts more than 3 dB louder or
-  quieter than the previous one ended. The warning says how to remove the jump: with a voice,
-  `esker voice <dir> --scene ID --force` on either of the two scenes. `check --json` also gives
+  quieter than the previous one ended. The mix closes a jump of up to 6 dB itself, by raising or
+  lowering the later take by the excess over 3 dB plus a small margin (at most 3 dB), so `jump_db`
+  is the change that plays and there is no warning. A bigger jump is warned about; a new take of
+  the same text gives nearly the same levels and does not remove it, so change the narration near
+  the boundary and run `esker voice <dir>`, or record the take again. `check --json` also gives
   each take's drift (last 4 s of speech minus first 4 s, dB); it has no threshold.
 - The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
 - The transition into a scene must fit inside that scene's take plus `tail_ms`; render says so
