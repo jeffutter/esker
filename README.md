@@ -6,7 +6,9 @@ It is for people and for AI coding agents. Every command prints text on a termin
 
 ## Demo
 
-A narrated, minute-long video made with esker: Claude Code reads the esker skill, writes a project, runs the checks and renders it. [`demo/exports/esker-demo.mp4`](demo/exports/esker-demo.mp4), and [`demo/`](demo/README.md) says how it is rebuilt.
+https://github.com/user-attachments/assets/78f09140-a6f5-41b4-b8a2-f7c0c07ce566
+
+A narrated, minute-long video made with esker: Claude Code reads the esker skill, writes a project, runs the checks and renders it. [`demo/`](demo/README.md) says how it is rebuilt.
 
 ## Features
 
