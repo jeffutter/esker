@@ -405,7 +405,7 @@ fn shapes_js_includes_project_shapes_and_reports_malformed_ones() {
     std::fs::write(shapes.join("mine.svg"), "<!-- params: --><g/>").unwrap();
     let body = get(&format!("{}/__shapes.js", s.url)).text().unwrap();
     assert!(body.contains("\"mine\""), "{body}");
-    assert!(body.contains("\"labelled-box\""), "built-ins remain");
+    assert!(body.contains("\"card\""), "built-ins remain");
     std::fs::write(shapes.join("bad.svg"), "<g/>").unwrap();
     let res = get(&format!("{}/__shapes.js", s.url));
     assert_eq!(res.status(), 500);

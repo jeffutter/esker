@@ -129,7 +129,7 @@ fn fingerprint_covers_everything_the_server_serves() {
             "a project shape overriding a built-in",
             Box::new(|p| {
                 std::fs::create_dir_all(p.join("shapes")).unwrap();
-                std::fs::write(p.join("shapes/arrow.svg"), "<!-- params: --><g/>").unwrap();
+                std::fs::write(p.join("shapes/cog.svg"), "<!-- params: --><g/>").unwrap();
             }),
         ),
         (

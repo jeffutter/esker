@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 
 /// (name, source) of every built-in shape.
 const BUILT_IN: &[(&str, &str)] = &[
-    ("labelled-box", include_str!("shapes/labelled-box.svg")),
-    ("arrow", include_str!("shapes/arrow.svg")),
     ("node", include_str!("shapes/node.svg")),
     ("cells", include_str!("shapes/cells.svg")),
     ("cog", include_str!("shapes/cog.svg")),
@@ -293,16 +291,7 @@ mod tests {
     #[test]
     fn module_exports_all_presets_as_json_strings() {
         let v = module_json(&shapes_module(None).unwrap());
-        for name in [
-            "labelled-box",
-            "arrow",
-            "node",
-            "cells",
-            "cog",
-            "lock-key",
-            "card",
-            "cable",
-        ] {
+        for name in ["node", "cells", "cog", "lock-key", "card", "cable"] {
             let src = v[name].as_str().unwrap_or_else(|| panic!("{name} missing"));
             assert!(
                 src.starts_with("<!-- params:"),
@@ -322,12 +311,12 @@ mod tests {
     fn project_shape_is_added_and_overrides_a_built_in() {
         let t = project_with(&[
             ("mine.svg", "<!-- params: r=5 --><circle r=\"{{r}}\"/>"),
-            ("arrow.svg", "<!-- params: --><g/>"),
+            ("cog.svg", "<!-- params: --><g/>"),
             ("notes.txt", "ignored"),
         ]);
         let v = module_json(&shapes_module(Some(t.path())).unwrap());
         assert!(v["mine"].as_str().unwrap().contains("circle"));
-        assert_eq!(v["arrow"], "<!-- params: --><g/>");
+        assert_eq!(v["cog"], "<!-- params: --><g/>");
         assert!(v["card"].is_string(), "other built-ins remain");
     }
 
@@ -364,7 +353,7 @@ mod tests {
     fn catalog_lists_presets_and_project_shapes_with_params() {
         let t = project_with(&[
             ("dot.svg", "<!-- params: r=5 fill= --><circle r=\"{{r}}\"/>"),
-            ("arrow.svg", "<!-- params: len=9 --><g/>"),
+            ("cog.svg", "<!-- params: len=9 --><g/>"),
         ]);
         let c = catalog(Some(t.path())).unwrap();
         let get = |n: &str| c.iter().find(|s| s.name == n).unwrap();
@@ -374,8 +363,8 @@ mod tests {
             [("r".into(), "5".into()), ("fill".into(), "".into())]
         );
         // A project shape replaces the preset of the same name.
-        assert!(get("arrow").project);
-        assert_eq!(c.iter().filter(|s| s.name == "arrow").count(), 1);
+        assert!(get("cog").project);
+        assert_eq!(c.iter().filter(|s| s.name == "cog").count(), 1);
         let text = docs_text(&c);
         assert!(text.contains("dot (project): r [5], fill"), "{text}");
         assert!(text.contains("node (preset): r [28]"), "{text}");

@@ -369,7 +369,7 @@ fn docs_shapes_lists_presets_and_project_shapes_with_params() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("labelled-box (preset): w [240]"), "{text}");
+    assert!(text.contains("card (preset): w [200]"), "{text}");
     assert!(text.contains("dot (project): r [5], tint [red]"), "{text}");
     assert!(stdout(&["docs"]).contains("shapes"));
 }

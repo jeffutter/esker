@@ -260,7 +260,7 @@ async fn shape_inserts_real_svg_that_draw_and_build_act_on() {
         .unwrap();
     assert_eq!(
         info,
-        "http://www.w3.org/2000/svg|1|1|0|http://www.w3.org/2000/svg|A & B|translate(20 40)|2"
+        "http://www.w3.org/2000/svg|1|1|0|http://www.w3.org/2000/svg|A & B|translate(20 40)|1"
     );
     // draw on group a: outline offset changes across seek times; fill waits for it to close.
     assert_eq!(shape_rect_state(&stage, "a", 0.0).await, (1.0, 0.0));
@@ -411,14 +411,12 @@ async fn shape_presets_resolve_style_tokens_under_paper() {
     let s = stage
         .eval_string(
             "(() => { const r = document.getElementById('scene-root').shadowRoot; \
-             const rect = getComputedStyle(r.querySelector('#box rect')); \
-             const p = getComputedStyle(r.querySelector('#arrow path')); \
-             return [rect.fill, rect.strokeWidth, p.strokeWidth, \
-             getComputedStyle(r.querySelector('#node circle')).fill, \
+             return [getComputedStyle(r.querySelector('#node circle')).fill, \
              getComputedStyle(r.querySelector('#cells rect')).strokeWidth, \
              getComputedStyle(r.querySelector('#cog polygon')).fill, \
              getComputedStyle(r.querySelector('#lock polygon, #lock rect')).fill, \
              getComputedStyle(r.querySelector('#card rect')).fill, \
+             getComputedStyle(r.querySelector('#card rect')).strokeWidth, \
              getComputedStyle(r.querySelector('#cable path')).strokeWidth, \
              r.querySelectorAll('#cells rect')[7].getBBox().x, \
              getComputedStyle(r.querySelector('#cells rect')).fill, \
@@ -430,7 +428,7 @@ async fn shape_presets_resolve_style_tokens_under_paper() {
     // no fill, so it is unfilled by default.
     assert_eq!(
         s,
-        "rgb(251, 233, 166)|4px|4px|rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px|280|rgb(207, 232, 198)|none"
+        "rgb(203, 224, 243)|4px|rgb(247, 207, 214)|rgb(251, 233, 166)|rgb(221, 211, 239)|4px|4px|280|rgb(207, 232, 198)|none"
     );
     stage.close().await.unwrap();
 }

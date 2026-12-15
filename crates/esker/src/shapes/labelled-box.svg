@@ -1,7 +1,0 @@
-<!-- params: w=240 h=120 fill=none label= -->
-<svg width="{{w}}" height="{{h}}" overflow="visible">
-  <rect x="0" y="0" width="100%" height="100%" rx="16"
-        style="fill: var(--fill-{{fill}}, none); stroke: var(--color-fg); stroke-width: var(--stroke)"/>
-  <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central"
-        style="font: 400 var(--size-label) var(--font-body); fill: var(--color-fg); stroke: none">{{label}}</text>
-</svg>

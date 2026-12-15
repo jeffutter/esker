@@ -355,10 +355,10 @@ mod shape_rule {
 
     #[test]
     fn unknown_shape_names_the_nearest() {
-        let m = messages("shape(scene, \"labeled-box\", { x: 1 });");
+        let m = messages("shape(scene, \"cabel\", { x: 1 });");
         assert_eq!(m.len(), 1, "{m:?}");
-        assert!(m[0].contains("unknown shape \"labeled-box\""), "{m:?}");
-        assert!(m[0].contains("nearest: labelled-box"), "{m:?}");
+        assert!(m[0].contains("unknown shape \"cabel\""), "{m:?}");
+        assert!(m[0].contains("nearest: cable"), "{m:?}");
     }
 
     #[test]
@@ -376,7 +376,7 @@ mod shape_rule {
     fn valid_and_unknowable_calls_are_clean() {
         let ok = [
             "shape(scene, \"node\", { x: 1, y: 2, into: svg, r: 3, label: 'a' });",
-            "shape(scene, \"arrow\");",
+            "shape(scene, \"cog\");",
             "const n = 'nope'; shape(scene, n, { zzz: 1 });",
             "shape(scene, \"node\", { [k]: 1, ...rest });",
             "obj.shape(scene, \"nope\");",

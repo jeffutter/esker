@@ -202,8 +202,8 @@ markup for your <svg> string, flow() keeps marks moving along a path, and connec
 between two elements. `esker check` reports an unknown literal side of connect() (EX-CONNECT).
 
 shape(scene, name, params) inserts a drawn part as real SVG elements. The presets are
-labelled-box, arrow, node, cells, cog, lock-key, card and cable; every shape also takes x, y and
-into. For a box or an arrow prefer box() and arrow(). Run `esker docs shapes` inside a project for
+node, cells, cog, lock-key, card and cable; every shape also takes x, y and into. For a labelled
+box or an arrow use box() and arrow(). Run `esker docs shapes` inside a project for
 each shape's params and defaults, including the project's own shapes/<name>.svg. `esker check`
 reports an unknown shape or param (EX-SHAPE) with the nearest valid names. A preset is unfilled
 unless you pass a fill (fill=, or c1= to c8= for cells), which names a --fill-* token."#;
