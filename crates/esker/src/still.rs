@@ -6,6 +6,7 @@
 //! The page is `scenes/<id>/index.html`, the same interim layout `render` and
 //! `verify` use until page assembly exists.
 
+use crate::atomic;
 use crate::project::Video;
 use crate::stage::{Stage, StageError};
 use belay_core::{Categorize, Category};
@@ -96,7 +97,7 @@ pub async fn still(target: &Target, browser: &Path) -> Result<StillOutput, Still
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, &png)
+        atomic::write(path, &png)
     };
     write(&target.out).map_err(|source| StillError::Write {
         path: target.out.clone(),

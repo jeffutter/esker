@@ -28,6 +28,7 @@ use sha2::{Digest, Sha256};
 
 use belay_core::{Categorize, Category, Env};
 
+use crate::atomic::Staged;
 use crate::doctor;
 use crate::project::{
     Ms, SceneScript, Script, Segment, Take, TakeWord, take_audio_path, take_words_path,
@@ -629,27 +630,6 @@ pub fn wav_info(path: &Path) -> Result<(u32, u16, Ms), String> {
     Err(bad())
 }
 
-/// Writes `path` by temp file and rename, so a failure never leaves half a file.
-fn write_atomic(
-    path: &Path,
-    write: impl FnOnce(&Path) -> Result<(), VoiceError>,
-) -> Result<(), VoiceError> {
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("")
-    ));
-    let result = write(&tmp).and_then(|()| {
-        std::fs::rename(&tmp, path).map_err(|e| VoiceError {
-            category: Category::Storage,
-            message: format!("{}: {e}", path.display()),
-        })
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
-}
-
 fn io_err(path: &Path, e: std::io::Error) -> VoiceError {
     VoiceError {
         category: Category::Storage,
@@ -743,13 +723,11 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice, env: &Env) -> Result
 
     let takes = dir.join("takes");
     std::fs::create_dir_all(&takes).map_err(|e| io_err(&takes, e))?;
-    let wav = take_audio_path(dir, &scene.id);
+    // Both files are written in full before either replaces the old take.
+    let wav_path = take_audio_path(dir, &scene.id);
+    let wav = Staged::new(&wav_path).map_err(|e| io_err(&wav_path, e))?;
     if done.len() == 1 && scene.segments[0].pause_before_ms == 0 {
-        write_atomic(&wav, |tmp| {
-            std::fs::copy(&done[0].audio, tmp)
-                .map(|_| ())
-                .map_err(|e| io_err(tmp, e))
-        })?;
+        std::fs::copy(&done[0].audio, wav.path()).map_err(|e| io_err(&wav_path, e))?;
     } else {
         let (rate, channels, _) = wav_info(&done[0].audio).map_err(|m| VoiceError {
             category: Category::Unavailable,
@@ -780,20 +758,20 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice, env: &Env) -> Result
         cmd.arg("-filter_complex")
             .arg(format!("{labels}concat=n={inputs}:v=0:a=1[out]"))
             .args(["-map", "[out]", "-c:a", "pcm_s16le", "-f", "wav"]);
-        write_atomic(&wav, |tmp| {
-            let out = cmd.arg(tmp).output().map_err(|e| io_err(tmp, e))?;
-            if !out.status.success() {
-                return fail(
-                    Category::Unavailable,
-                    format!(
-                        "scene \"{}\": ffmpeg could not join the segments: {}",
-                        scene.id,
-                        String::from_utf8_lossy(&out.stderr).trim()
-                    ),
-                );
-            }
-            Ok(())
-        })?;
+        let out = cmd
+            .arg(wav.path())
+            .output()
+            .map_err(|e| io_err(&wav_path, e))?;
+        if !out.status.success() {
+            return fail(
+                Category::Unavailable,
+                format!(
+                    "scene \"{}\": ffmpeg could not join the segments: {}",
+                    scene.id,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+            );
+        }
     }
 
     let take = Take {
@@ -801,10 +779,18 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice, env: &Env) -> Result
         voice_hash: voice.voice_hash.clone(),
         words,
     };
-    write_atomic(&take_words_path(dir, &scene.id), |tmp| {
-        let body = serde_json::to_string_pretty(&take).unwrap();
-        std::fs::write(tmp, body).map_err(|e| io_err(tmp, e))
-    })
+    let json_path = take_words_path(dir, &scene.id);
+    let json = Staged::new(&json_path).map_err(|e| io_err(&json_path, e))?;
+    let body = serde_json::to_string_pretty(&take).unwrap();
+    std::fs::write(json.path(), body).map_err(|e| io_err(&json_path, e))?;
+
+    // Another run on this project must not commit between the two renames, or one run's audio
+    // would sit beside the other's word times under matching hashes. The lock is on the
+    // directory itself, so it adds no file to the project, and drops with the handle.
+    let lock = std::fs::File::open(&takes).map_err(|e| io_err(&takes, e))?;
+    lock.lock().map_err(|e| io_err(&takes, e))?;
+    wav.commit().map_err(|e| io_err(&wav_path, e))?;
+    json.commit().map_err(|e| io_err(&json_path, e))
 }
 
 /// What `esker voice` did for one scene.

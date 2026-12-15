@@ -430,6 +430,98 @@ async fn mp4_has_the_right_shape_and_identical_pixels_for_any_worker_count() {
 }
 
 #[tokio::test]
+async fn two_renders_to_one_path_at_once_both_succeed_and_leave_a_whole_mp4() {
+    let Some(env) = env() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("video.mp4");
+    let timing = fixtures().join("small.toml");
+    let opts = options(&env, 2, Output::Mp4(out.clone()), None, 4);
+    let one = || {
+        render(
+            Timing::load(&timing).unwrap(),
+            &opts,
+            &belay_core::NoProgress,
+        )
+    };
+    let (a, b) = tokio::join!(one(), one());
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(framehash(&env.ffmpeg, &out).lines().count(), 30);
+    assert_eq!(names(tmp.path()), ["video.mp4"]);
+}
+
+#[tokio::test]
+async fn a_failed_render_leaves_the_earlier_output_intact() {
+    let Some(ffmpeg) = doctor::find_on_path("ffmpeg", &crate::runtime_tests::process_env()) else {
+        eprintln!("ffmpeg missing: skipping failed render test");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("video.mp4");
+    std::fs::write(&out, "earlier render").unwrap();
+    let mut opts = mp4_options(out.clone());
+    opts.ffmpeg = ffmpeg;
+    let t = Timing::load(&fixtures().join("small.toml")).unwrap();
+    let err = render(t, &opts, &belay_core::NoProgress).await.unwrap_err();
+    assert!(err.message.contains("scene"), "{err}");
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "earlier render");
+    assert_eq!(names(tmp.path()), ["video.mp4"]);
+}
+
+/// Unlike the test above, this fails after ffmpeg has received frames and started the file.
+#[tokio::test]
+async fn a_render_that_fails_midway_leaves_the_earlier_output_intact() {
+    let Some(env) = env() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir(tmp.path().join("scene-a")).unwrap();
+    for f in ["index.html", "scene.ts"] {
+        let from = fixtures().join("scene-a").join(f);
+        std::fs::copy(from, tmp.path().join("scene-a").join(f)).unwrap();
+    }
+    let throws = tmp.path().join("throws");
+    std::fs::create_dir(&throws).unwrap();
+    std::fs::copy(
+        fixtures().join("scene-a/index.html"),
+        throws.join("index.html"),
+    )
+    .unwrap();
+    std::fs::write(
+        throws.join("scene.ts"),
+        "export default { mount() {}, seek(t: number) { if (t > 0) throw new Error(\"boom\") } };\n",
+    )
+    .unwrap();
+    let timing = tmp.path().join("timing.toml");
+    std::fs::write(
+        &timing,
+        "schema = 1\nsize = [320, 180]\nfps = 10\n\n[[scene]]\ndir = \"scene-a\"\nduration_ms = 6000\n\
+         [[scene]]\ndir = \"throws\"\nduration_ms = 1000\n",
+    )
+    .unwrap();
+    let out_dir = tmp.path().join("out");
+    std::fs::create_dir(&out_dir).unwrap();
+    let out = out_dir.join("video.mp4");
+    std::fs::write(&out, "earlier render").unwrap();
+    let opts = options(&env, 1, Output::Mp4(out.clone()), None, 4);
+    let err = render(
+        Timing::load(&timing).unwrap(),
+        &opts,
+        &belay_core::NoProgress,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.message.contains("boom"), "{err}");
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "earlier render");
+    assert_eq!(names(&out_dir), ["video.mp4"]);
+}
+
+fn names(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect()
+}
+
+#[tokio::test]
 async fn a_failing_browser_fails_the_render_without_hanging() {
     let Some(env) = env() else { return };
     let tmp = tempfile::tempdir().unwrap();

@@ -9,17 +9,16 @@
 //! trailing newline so it diffs well. A missing file is an empty list. Ids only grow (new id is the
 //! largest present plus one) and comments are never removed, so an id never means two comments.
 
+use crate::atomic;
 use crate::project::Video;
 use belay_core::{Categorize, Category};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Serializes every load-modify-save in this process (the preview server handles each request on
-/// its own thread). Other processes writing the same file are not excluded: the tmp name is unique
-/// per process, so they cannot corrupt the file, but two processes can still lose an update.
+/// its own thread). Other processes writing the same file are not excluded: `atomic::write` keeps
+/// the file whole, but two processes can still lose an update.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The file name, at the project root.
 pub const FILE: &str = "comments.json";
@@ -127,16 +126,7 @@ fn save(dir: &Path, comments: &[Comment]) -> Result<(), CommentsError> {
     sorted.sort_by_key(|c| c.id);
     let mut text = serde_json::to_string_pretty(&sorted).expect("comments serialize");
     text.push('\n');
-    let tmp = dir.join(format!(
-        ".{FILE}.{}.{}.tmp",
-        std::process::id(),
-        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let write = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path));
-    write.map_err(|source| {
-        let _ = std::fs::remove_file(&tmp);
-        CommentsError::Write { path, source }
-    })
+    atomic::write(&path, text.as_bytes()).map_err(|source| CommentsError::Write { path, source })
 }
 
 /// Appends an open comment on `scene` at `time_ms`. The time is not checked against the scene's

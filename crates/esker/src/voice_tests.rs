@@ -3,7 +3,7 @@
 //! so the tests can count provider calls. Needs ffmpeg; skipped with a message without it.
 
 use crate::doctor;
-use crate::project::{Video, take_audio_path, take_words_path};
+use crate::project::{Take, Video, take_audio_path, take_words_path};
 use crate::voice::{self, VoiceError};
 use belay_core::Category;
 use std::fs;
@@ -169,6 +169,47 @@ fn generating_reports_scenes_done_of_scenes_to_generate() {
     let again = crate::runtime_tests::Recorder::default();
     run(None, false, &again);
     again.assert_silent();
+}
+
+#[test]
+fn two_runs_on_one_project_started_together_leave_whole_takes() {
+    let Some(s) = Setup::new() else { return };
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    s.run(false)
+                })
+            })
+            .collect();
+        for run in runs {
+            run.join().unwrap().unwrap();
+        }
+    });
+    let mut takes: Vec<String> = fs::read_dir(s.dir.join("takes"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    takes.sort();
+    assert_eq!(
+        takes,
+        [
+            "intro.wav",
+            "intro.words.json",
+            "middle.wav",
+            "middle.words.json",
+            "outro.wav",
+            "outro.words.json",
+        ]
+    );
+    for id in ["intro", "middle", "outro"] {
+        voice::wav_info(&take_audio_path(&s.dir, id)).unwrap();
+        let words = fs::read_to_string(take_words_path(&s.dir, id)).unwrap();
+        serde_json::from_str::<Take>(&words).unwrap();
+    }
+    Video::load(&s.dir).expect("load");
 }
 
 #[test]

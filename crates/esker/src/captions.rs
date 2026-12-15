@@ -5,6 +5,7 @@
 //! wrapping is inserted; the player or libass wraps. Times are the aligner's word times plus the
 //! scene start.
 
+use crate::atomic;
 use crate::mix::{overlaps_ms, scene_durations, scene_starts};
 use crate::project::{Ms, Video, take_audio_path};
 use std::path::Path;
@@ -178,7 +179,7 @@ pub fn write(dir: &Path, format: Format, out: &Path) -> Result<usize, CaptionsEr
         std::fs::create_dir_all(parent)
             .map_err(|e| CaptionsError::Write(format!("{}: {e}", parent.display())))?;
     }
-    std::fs::write(out, text)
+    atomic::write(out, text.as_bytes())
         .map_err(|e| CaptionsError::Write(format!("{}: {e}", out.display())))?;
     Ok(cues.len())
 }

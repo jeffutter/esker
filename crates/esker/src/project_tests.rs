@@ -145,6 +145,9 @@ fn orphan_takes_lists_takes_without_a_scene_sorted() {
         "z.wav",
         "old.words.json",
         "notes.txt",
+        // A take `voice` is still writing.
+        ".intro.wav.Ab12Cd.wav",
+        ".new.words.json.Ab12Cd.json",
     ] {
         std::fs::write(takes.join(f), "").unwrap();
     }

@@ -51,6 +51,7 @@
 //! previous scene and the first of this one, played together, so the video is that many frames
 //! shorter per transition. See `transition.rs` for the composite.
 
+use crate::atomic::{self, Staged};
 use crate::cache::{CacheStats, FrameCache};
 use crate::mix::{self, AudioPlan, Bed, Cue, MixError, MixReport, Narration};
 use crate::profile::{Lap, PhaseTimes, Profile, SceneLabel};
@@ -742,9 +743,12 @@ pub fn filter_path(p: &Path) -> String {
 
 enum Sink {
     Ffmpeg {
-        child: tokio::process::Child,
+        child: Box<tokio::process::Child>,
         stdin: Option<tokio::process::ChildStdin>,
         stderr: tokio::task::JoinHandle<String>,
+        /// What ffmpeg writes. Declared after `child`, so ffmpeg is killed before an
+        /// unfinished file is removed.
+        staged: Staged,
     },
     Dir(PathBuf),
 }
@@ -770,6 +774,8 @@ impl Sink {
                         storage_err(format!("cannot create {}: {e}", parent.display()))
                     })?;
                 }
+                let staged = Staged::new(out)
+                    .map_err(|e| storage_err(format!("cannot write {}: {e}", out.display())))?;
                 let mut cmd = tokio::process::Command::new(&opts.ffmpeg);
                 cmd.args(["-v", "error", "-y", "-f", "image2pipe", "-framerate"])
                     .arg(timing.fps.to_string())
@@ -791,7 +797,7 @@ impl Sink {
                 }
                 let mut child = cmd
                     .args(["-movflags", "+faststart"])
-                    .arg(out)
+                    .arg(staged.path())
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped())
@@ -806,9 +812,10 @@ impl Sink {
                     s
                 });
                 Ok(Sink::Ffmpeg {
-                    child,
+                    child: Box::new(child),
                     stdin,
                     stderr,
+                    staged,
                 })
             }
         }
@@ -818,8 +825,11 @@ impl Sink {
         match self {
             Sink::Dir(dir) => {
                 let path = dir.join(format!("{i:06}.png"));
-                tokio::fs::write(&path, png)
+                let (dest, data) = (path.clone(), png.to_vec());
+                tokio::task::spawn_blocking(move || atomic::write(&dest, &data))
                     .await
+                    .map_err(std::io::Error::other)
+                    .flatten()
                     .map_err(|e| storage_err(format!("cannot write {}: {e}", path.display())))
             }
             Sink::Ffmpeg { stdin, .. } => {
@@ -841,6 +851,7 @@ impl Sink {
             child,
             stdin,
             stderr,
+            ..
         } = self
         else {
             unreachable!("only ffmpeg sinks fail this way");
@@ -855,13 +866,20 @@ impl Sink {
         ))
     }
 
-    async fn finish(mut self) -> Result<(), RenderError> {
+    /// Publishes the MP4 once ffmpeg has succeeded; on any other path the sink is dropped and
+    /// an earlier file at the destination stays as it was.
+    async fn finish(mut self, output: &Output) -> Result<(), RenderError> {
         if let Sink::Ffmpeg { child, stdin, .. } = &mut self {
             drop(stdin.take());
             let status = child.wait().await;
             if !status.as_ref().is_ok_and(|s| s.success()) {
                 return Err(self.ffmpeg_failure("finishing the file".into()).await);
             }
+        }
+        if let Sink::Ffmpeg { staged, .. } = self {
+            staged.commit().map_err(|e| {
+                storage_err(format!("cannot write {}: {e}", output.path().display()))
+            })?;
         }
         Ok(())
     }
@@ -871,6 +889,7 @@ async fn write_frames(
     mut rx: mpsc::Receiver<Frame>,
     total: usize,
     mut sink: Sink,
+    output: &Output,
     progress: &dyn Progress,
     profile: Option<(&Profile, &[usize])>,
 ) -> Result<(), RenderError> {
@@ -899,7 +918,7 @@ async fn write_frames(
         )));
     }
     let mut lap = Lap::start(profile.is_some());
-    let done = sink.finish().await;
+    let done = sink.finish(output).await;
     if let Some((p, _)) = profile {
         p.add_finish(lap.lap());
     }
@@ -986,6 +1005,7 @@ pub async fn render(
         rx,
         total,
         sink,
+        &opts.output,
         progress,
         profile.as_deref().map(|p| (p, scene_of.as_slice())),
     );

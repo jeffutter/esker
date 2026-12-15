@@ -51,6 +51,7 @@ pub(crate) fn err(file: &Path, line: usize, message: impl Into<String>) -> Proje
 }
 
 /// `takes/*.words.json` and `takes/*.wav` files whose stem is not one of `scene_ids`, sorted.
+/// Hidden files are skipped: a take being written has such a name (see `atomic`).
 pub fn orphan_takes(dir: &Path, scene_ids: &[String]) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir.join("takes")) else {
         return Vec::new();
@@ -59,6 +60,9 @@ pub fn orphan_takes(dir: &Path, scene_ids: &[String]) -> Vec<PathBuf> {
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
+            if name.starts_with('.') {
+                return None;
+            }
             let stem = name
                 .strip_suffix(".words.json")
                 .or_else(|| name.strip_suffix(".wav"))?;
