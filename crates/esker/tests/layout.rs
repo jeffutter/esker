@@ -255,6 +255,52 @@ fn a_shape_painted_over_text_in_one_svg_is_found_and_the_other_arrangements_are_
 }
 
 #[test]
+fn a_stroke_crossing_text_is_found_and_outlines_around_labels_are_not() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "stroke-over-text"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert!(v["covered"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        [
+            "stroke-text p#framed | div#frame",
+            "stroke-text p#html | svg#layer > line#cross",
+            "stroke-text svg#main > text#after-label | svg#main > rect#after",
+            "stroke-text svg#main > text#before-label | svg#main > rect#before",
+            "stroke-text svg#main > text#ruled | svg#main > line#rule",
+            "stroke-text svg#main > text#snowed | svg#main > path#flake",
+        ]
+    );
+    let (code, v) = json(&["--scene", "stroke-clean", "--min-area", "0"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+    assert!(v["covered"].as_array().unwrap().is_empty(), "{v}");
+}
+
+#[test]
+fn text_spilling_out_of_its_box_is_found_and_text_that_fits_is_not() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "spill"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        [
+            "clipped-text div#scroll",
+            "overflowing-text div#short",
+            "overflowing-text pre#code",
+            "overflowing-text svg > text#long | svg > rect#bar",
+        ]
+    );
+    let (code, v) = json(&["--scene", "spill-clean"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+}
+
+#[test]
 fn a_gradient_filled_shape_painted_over_text_is_found() {
     if !has_browser() {
         return;

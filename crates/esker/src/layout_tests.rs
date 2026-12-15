@@ -202,7 +202,11 @@ fn plan_uses_the_marks_of_each_scene_and_can_pick_one_scene() {
             ("shape-edge", &[0, 700, 1367][..]),
             ("shape-over-text", &[0, 700, 1367][..]),
             ("label-on-box", &[0, 700, 1367][..]),
-            ("gradient-over-text", &[0, 700, 1367][..])
+            ("gradient-over-text", &[0, 700, 1367][..]),
+            ("stroke-over-text", &[0, 700, 1367][..]),
+            ("stroke-clean", &[0, 700, 1367][..]),
+            ("spill", &[0, 700, 1367][..]),
+            ("spill-clean", &[0, 700, 1367][..])
         ]
     );
     let one = plan(&video, &dir, Some("clean"), DEFAULT_MIN_AREA).unwrap();

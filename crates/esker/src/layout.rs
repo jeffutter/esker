@@ -1,7 +1,7 @@
 //! Layout: measure each scene's boxes at sampled times and report overlaps.
 //!
 //! Callers see `plan`, `run`, `format_text`, `LayoutOutput`, `LayoutFinding` and `LayoutError`.
-//! Text hidden entirely behind an opaque element is not an overlap: it goes in `covered`, which
+//! Text hidden entirely behind an opaque element is not a finding: it goes in `covered`, which
 //! has the same shape as `findings` but never sets the exit code.
 //! The sample times, the in-page measurement (`layout.js`) and the merging of one finding seen
 //! at several times into one are hidden here.
@@ -33,7 +33,8 @@ pub struct LayoutRect {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
 pub struct LayoutFinding {
     pub scene: String,
-    /// `text-text`, `text-media`, `off-canvas`, `clipped-text` or `clipped-shape`.
+    /// `text-text`, `text-media`, `stroke-text`, `off-canvas`, `overflowing-text`,
+    /// `clipped-text` or `clipped-shape`.
     pub kind: String,
     /// Scene-local times at which it was seen, ascending.
     pub times_ms: Vec<Ms>,

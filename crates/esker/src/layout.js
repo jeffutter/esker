@@ -1,12 +1,15 @@
 // Layout probe for `esker layout`. Evaluated in the page as a function expression and called
 // with {minArea, w, h}; returns a JSON string, {findings, covered}, both arrays of
 //   { kind, selectors: [..], rects: [{x,y,w,h}, ..], overlap_area }
-// A text-text or text-media overlap where one text is fully hidden behind an opaque element goes
+// A finding between two elements where the text is fully hidden behind an opaque element goes
 // in `covered` instead of `findings`: every point of a 3x3 grid over each of its text rects has an
 // opaque, non-media element painted above it (root.elementsFromPoint, so pointer-events: none
 // elements are never covers).
 // Text and shapes in the same svg are compared only when the shape is painted after the text
 // (later in tree order), paints a visible fill or stroke, and is above the text at a sampled point.
+// A `stroke-text` finding is an outline (an svg stroke, or the border of an HTML element with no
+// background) that runs through a text box; only the stroke is measured, so the outline around a
+// label is clean. An `overflowing-text` finding is text that leaves its visual box.
 // A `clipped-shape` finding is an svg shape (stroke included) cut by the svg that holds it.
 // A text box is one line fragment, as wide as the line and as tall as the glyph ink of its
 // string, not the taller font box, so normally spaced lines do not overlap.
@@ -143,6 +146,9 @@
 	});
 
 	const items = [];
+	// Everything whose outline may cross text. Kept apart from items: a horizontal line has a box
+	// of zero height and is still painted.
+	const outlines = [];
 	const visit = (el, inherited) => {
 		if (SKIP.has(el.localName.toLowerCase())) return;
 		const cs = getComputedStyle(el);
@@ -152,7 +158,9 @@
 		const optOut = inherited.optOut || el.hasAttribute("data-overlap-ok");
 		const rect = el.getBoundingClientRect();
 		let self = null;
-		if (!optOut && cs.visibility !== "hidden" && rect.width > 0 && rect.height > 0) {
+		const visible = !optOut && cs.visibility !== "hidden";
+		if (visible) outlines.push({ el, parent: inherited.item });
+		if (visible && rect.width > 0 && rect.height > 0) {
 			const tag = el.localName;
 			const media = MEDIA.has(tag) || (SHAPES.has(tag) && el instanceof SVGElement);
 			self = { el, rect, texts: textRects(el), media, parent: inherited.item, sel: selector(el) };
@@ -250,12 +258,28 @@
 		return false;
 	};
 
+	// An svg shape that paints no fill: its bounding box says nothing about what it covers.
+	const strokeOnly = (el) => {
+		if (!(el instanceof SVGGeometryElement)) return false;
+		if (el.localName === "line") return true;
+		const cs = getComputedStyle(el);
+		return !paints(cs.fill) || !(parseFloat(cs.fillOpacity) > 0);
+	};
+
 	const textItems = items.filter((i) => i.texts.length);
 	const asText = (i) => ({ sel: i.sel, rect: bbox(i.texts), rects: i.texts });
 	const pairArea = (as, bs) => {
 		let sum = 0;
 		for (const a of as) for (const b of bs) sum += inter(a, b);
 		return sum;
+	};
+
+	// Text element -> the other elements it already has a finding with, so that one collision is
+	// not reported as two kinds.
+	const paired = new Map();
+	const pair = (text, other) => {
+		if (!paired.has(text)) paired.set(text, new Set());
+		paired.get(text).add(other);
 	};
 
 	// 1 and 2: text over text, text over pictures.
@@ -271,7 +295,7 @@
 			pushTo(isCovered(a) || isCovered(b) ? covered : findings, "text-text", [p, q], sum);
 		}
 		for (const m of items) {
-			if (!m.media || m.el === a.el) continue;
+			if (!m.media || m.el === a.el || strokeOnly(m.el)) continue;
 			if (aAnc.has(m.el) || ancestors(m.el).has(a.el)) continue;
 			// Inside one svg only a shape painted after the text (later in tree order) that really
 			// paints and sits above a sampled point of the text is compared; labels on their own
@@ -280,11 +304,194 @@
 			if (root && root === svgRoot(m.el) && !paintedOver(a, m)) continue;
 			const sum = pairArea(a.texts, [m.rect]);
 			if (tiny(sum)) continue;
+			pair(a.el, m.el);
 			pushTo(isCovered(a) ? covered : findings, "text-media", [asText(a), { sel: m.sel, rect: m.rect }], sum);
 		}
 	}
 
-	// 3: anything partly or wholly outside the canvas; only the outermost such element.
+	// The outlines, as points along the middle of each painted line: {x, y} on screen, the length
+	// `len` of line the point stands for and the line's `width`, all in screen pixels.
+	const STEP = 2;
+	const MAX_POINTS = 5000;
+	const svgOutline = (el) => {
+		const cs = getComputedStyle(el);
+		const sw = parseFloat(cs.strokeWidth);
+		if (!paints(cs.stroke) || !(parseFloat(cs.strokeOpacity) > 0) || !(sw > 0)) return null;
+		const m = el.getScreenCTM();
+		if (!m) return null;
+		const scale = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+		const width = cs.vectorEffect === "non-scaling-stroke" ? sw : sw * scale;
+		const r = el.getBoundingClientRect();
+		const half = width / 2;
+		return {
+			rect: new DOMRect(r.left - half, r.top - half, r.width + width, r.height + width),
+			points: () => {
+				const total = el.getTotalLength();
+				const n = Math.min(Math.ceil((total * scale) / STEP), MAX_POINTS);
+				return Array.from({ length: n }, (_, i) => {
+					const p = el.getPointAtLength(((i + 0.5) * total) / n).matrixTransform(m);
+					return { x: p.x, y: p.y, len: (total * scale) / n, width };
+				});
+			},
+		};
+	};
+	// The visible border sides of an element, as {side: width}.
+	const borders = (cs) => {
+		const out = {};
+		for (const side of ["Top", "Right", "Bottom", "Left"]) {
+			const width = parseFloat(cs[`border${side}Width`]);
+			const style = cs[`border${side}Style`];
+			if (width > 0 && style !== "none" && style !== "hidden" && alpha(cs[`border${side}Color`]) > 0) {
+				out[side] = width;
+			}
+		}
+		return out;
+	};
+	const hasBackground = (cs) => cs.backgroundImage !== "none" || alpha(cs.backgroundColor) > 0;
+	// A border is an outline only without a background; with one the element is a box.
+	const htmlOutline = (el) => {
+		const cs = getComputedStyle(el);
+		const sides = Object.entries(borders(cs));
+		if (!sides.length || hasBackground(cs) || !upright(el)) return null;
+		return {
+			rect: el.getBoundingClientRect(),
+			points: () => {
+				const out = [];
+				for (const r of el.getClientRects()) {
+					for (const [side, width] of sides) {
+						const across = side === "Top" || side === "Bottom";
+						const total = across ? r.width : r.height;
+						const at = {
+							Top: r.top + width / 2,
+							Bottom: r.bottom - width / 2,
+							Left: r.left + width / 2,
+							Right: r.right - width / 2,
+						}[side];
+						const n = Math.min(Math.ceil(total / STEP), MAX_POINTS);
+						for (let i = 0; i < n; i++) {
+							const along = (across ? r.left : r.top) + ((i + 0.5) * total) / n;
+							out.push({ x: across ? along : at, y: across ? at : along, len: total / n, width });
+						}
+					}
+				}
+				return out;
+			},
+		};
+	};
+
+	// 3: outlines through text. The browser's hit test decides whether a point of an outline is
+	// painted there (dash gaps are not) and whether something opaque is on top of it. Whether the
+	// outline is above or below the text does not matter.
+	// TEXT_INSET lets an outline that only grazes the edge of a text box pass.
+	const TEXT_INSET = 2;
+	const painted = (el, x, y) => {
+		const hit = el.getRootNode().elementsFromPoint(x, y);
+		const at = hit.indexOf(el);
+		return at >= 0 && !hit.slice(0, at).some((e) => !el.contains(e) && opaque(e));
+	};
+	for (const { el } of outlines) {
+		const line = el instanceof SVGGeometryElement ? svgOutline(el) : el instanceof HTMLElement ? htmlOutline(el) : null;
+		if (!line) continue;
+		let points;
+		let sel;
+		for (const t of textItems) {
+			if (t.el === el || ancestors(t.el).has(el) || paired.get(t.el)?.has(el)) continue;
+			const rects = t.texts
+				.map((r) => ({
+					left: r.left + TEXT_INSET,
+					top: r.top + TEXT_INSET,
+					right: r.right - TEXT_INSET,
+					bottom: r.bottom - TEXT_INSET,
+				}))
+				.filter((r) => inter(r, line.rect) > 0);
+			if (!rects.length) continue;
+			points ??= line.points().filter((p) => p.x >= 0 && p.y >= 0 && p.x < w && p.y < h);
+			let crossed = 0;
+			let areaPx = 0;
+			for (const p of points) {
+				if (!rects.some((r) => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom)) continue;
+				if (!painted(el, p.x, p.y)) continue;
+				crossed += p.len;
+				areaPx += p.len * p.width;
+			}
+			// A length, not an area: a thin line through a whole word covers very little.
+			if (!(crossed > 0) || crossed < Math.sqrt(minArea)) continue;
+			pair(t.el, el);
+			sel ??= selector(el);
+			pushTo(isCovered(t) ? covered : findings, "stroke-text", [asText(t), { sel, rect: line.rect }], areaPx);
+		}
+	}
+
+	// 4: text that leaves its visual box. A tight line height alone puts ink a little past the box,
+	// more for larger type, so each side may be passed by BOX_SLACK, and top and bottom by
+	// BOX_SLACK_EM of the ink height when that is more.
+	const BOX_SLACK = 4;
+	const BOX_SLACK_EM = 0.15;
+	const lostFrom = (t, r) => {
+		let lost = 0;
+		for (const tr of t.texts) {
+			const slack = Math.max(BOX_SLACK, tr.height * BOX_SLACK_EM);
+			const grown = {
+				left: r.left - BOX_SLACK,
+				top: r.top - slack,
+				right: r.right + BOX_SLACK,
+				bottom: r.bottom + slack,
+			};
+			lost += area(tr) - inter(tr, grown);
+		}
+		return lost;
+	};
+	const spill = (t, el, rect, lost) => {
+		const parts = [asText(t)];
+		if (el !== t.el) parts.push({ sel: selector(el), rect });
+		pushTo(isCovered(t) ? covered : findings, "overflowing-text", parts, lost);
+	};
+	const scrollsOrClips = (cs) => cs.overflowX !== "visible" || cs.overflowY !== "visible";
+	// The box of HTML text is the nearest ancestors (or itself) with a background or a full
+	// border; the one it leaves furthest is reported.
+	for (const t of textItems) {
+		let worst = null;
+		for (let e = t.el; e && e !== document.body && e !== document.documentElement; e = parentOf(e)) {
+			if (!(e instanceof HTMLElement)) continue;
+			const cs = getComputedStyle(e);
+			// A clipping element cuts the text off instead; clipped-text reports that.
+			if (scrollsOrClips(cs)) break;
+			const r = e.getBoundingClientRect();
+			if (area(r) > 0 && (hasBackground(cs) || Object.keys(borders(cs)).length === 4)) {
+				const lost = lostFrom(t, r);
+				if (!tiny(lost) && !paired.get(t.el)?.has(e) && (!worst || lost > worst.lost)) worst = { e, r, lost };
+			}
+			// Placed on purpose, so the boxes further out are not meant to hold it.
+			if (cs.position === "absolute" || cs.position === "fixed") break;
+		}
+		if (worst) spill(t, worst.e, worst.r, worst.lost);
+	}
+	// The box of svg text is the smallest filled rect drawn before it, in its svg, that holds its
+	// centre.
+	const filledRects = items.filter((i) => {
+		if (i.el.localName !== "rect" || !(i.el instanceof SVGElement)) return false;
+		const cs = getComputedStyle(i.el);
+		return paints(cs.fill) && parseFloat(cs.fillOpacity) > 0;
+	});
+	for (const t of textItems) {
+		const root = t.el instanceof SVGElement && svgRoot(t.el);
+		if (!root) continue;
+		const { left, right, top, bottom } = bbox(t.texts);
+		const x = (left + right) / 2;
+		const y = (top + bottom) / 2;
+		let box = null;
+		for (const r of filledRects) {
+			if (svgRoot(r.el) !== root) continue;
+			if (!(r.el.compareDocumentPosition(t.el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+			if (x < r.rect.left || x > r.rect.right || y < r.rect.top || y > r.rect.bottom) continue;
+			if (!box || area(r.rect) < area(box.rect)) box = r;
+		}
+		if (!box || paired.get(t.el)?.has(box.el)) continue;
+		const lost = lostFrom(t, box.rect);
+		if (!tiny(lost)) spill(t, box.el, box.rect, lost);
+	}
+
+	// 5: anything partly or wholly outside the canvas; only the outermost such element.
 	const off = new Set();
 	for (const i of items) {
 		const outside = area(i.rect) - inter(i.rect, canvas);
@@ -296,8 +503,9 @@
 		push("off-canvas", [i], outside);
 	}
 
-	// 4: text cut by an ancestor (or its own box) with overflow hidden or clip.
-	const clips = (v) => v === "hidden" || v === "clip";
+	// 6: text cut by an ancestor (or its own box) whose overflow is not visible. A scrolling box
+	// counts, since a rendered frame cannot scroll.
+	const clips = (v) => v !== "visible";
 	for (const t of textItems) {
 		let best = null;
 		for (let e = t.el; e; e = parentOf(e)) {
@@ -324,7 +532,7 @@
 		}
 	}
 
-	// 5: an svg shape whose geometry, stroke included, falls outside an outermost svg that clips
+	// 7: an svg shape whose geometry, stroke included, falls outside an outermost svg that clips
 	// (esker sets overflow visible, so this needs a scene to turn clipping back on). The stroke is
 	// estimated as half the stroke width times the CTM scale on every side; miter spikes, markers
 	// and vector-effect non-scaling-stroke are not modelled. Nested svg elements are not checked.

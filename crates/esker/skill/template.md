@@ -60,6 +60,8 @@ Fixed values:
     - Mark an intended overlap `data-overlap-ok`. An element that is still animating in can be
       reported early, so read the times.
     - Delete anything listed as `covered` that should not be in the scene.
+    - For `stroke-text`, move the line or the label. For `overflowing-text`, widen the box,
+      shorten the text or wrap it.
     - `--min-area` (default 100 square pixels) sets the smallest overlap reported.
 12. Run `esker still <scene> --at <time> --dir <dir>` at the start, middle and end of every scene, and
     open each PNG. `<time>` is a cue, `cue+0.3s`, `1.5s` or milliseconds. The picture alone

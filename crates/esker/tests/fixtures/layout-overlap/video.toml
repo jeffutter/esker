@@ -35,3 +35,15 @@ id = "label-on-box"
 
 [[scene]]
 id = "gradient-over-text"
+
+[[scene]]
+id = "stroke-over-text"
+
+[[scene]]
+id = "stroke-clean"
+
+[[scene]]
+id = "spill"
+
+[[scene]]
+id = "spill-clean"

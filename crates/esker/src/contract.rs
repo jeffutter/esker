@@ -493,12 +493,27 @@ shadow roots, and reports:
                 path, polygon, polyline, image, use). Inside one <svg> a shape is compared with
                 text only when it is painted after the text (later in the document), has a visible
                 fill or stroke, and is above the text at a sampled point (the 3x3 grid below).
-                A shape before the text (a box the label sits on), beside it, or a ring with
-                fill none is never reported; neither is a shape with pointer-events: none, which
-                the hit test cannot see. Mark an intentional shape on top `data-overlap-ok`. Only
-                the element's box is measured, not what a canvas draws.
+                A shape before the text (a box the label sits on) or beside it is never reported;
+                neither is a shape with pointer-events: none, which the hit test cannot see. A
+                shape that paints no fill, and every <line>, is judged by stroke-text alone, in
+                any <svg>. Mark an intentional shape on top `data-overlap-ok`. Only the element's
+                box is measured, not what a canvas draws.
+  stroke-text   an outline runs through text: the stroke of an svg rect, circle, ellipse, line,
+                polyline, polygon or path, or a CSS border of an element with no background,
+                above or below the text. Only the outline counts, so a box or ring around its own
+                label is clean, as are dash gaps (a stroke not yet drawn) and a stroke under an
+                opaque box. A crossing shorter than the square root of --min-area (10px), or
+                within 2px of the edge of the text, is ignored; `overlap_area` is the crossed
+                length times the stroke width.
+  overflowing-text
+                text leaves its visual box. For HTML text that is itself or an ancestor with a
+                background or a border on all four sides; the search stops at the first
+                position: absolute or fixed element. For svg text it is the smallest filled <rect>
+                drawn before it that holds its centre. Each side may be passed by 4px, top and
+                bottom by 15% of the text's height when that is more.
   off-canvas    an element is partly or wholly outside the video size (the outermost one only)
-  clipped-text  text is cut off by its own or an ancestor's overflow: hidden or clip
+  clipped-text  text is cut off by its own or an ancestor's overflow: hidden, clip, auto or
+                scroll (a rendered frame cannot scroll)
   clipped-shape an svg shape (rect, circle, ellipse, path, polygon, polyline, image, use) reaches
                 outside the outermost <svg> that holds it, stroke included, and that svg clips
 
@@ -509,7 +524,11 @@ stroke width, scaled by the svg's transform, on every side of the shape's box; m
 markers and vector-effect non-scaling-stroke are not modelled, and nested svg elements are not
 checked. A thin stroke cut off a small shape can fall below --min-area.
 
-Covered: a text-text or text-media overlap where one text is hidden completely behind an opaque
+Not checked by stroke-text: <use> and <symbol> artwork, canvas drawings, strokes with
+pointer-events: none, and the borders of rotated or skewed elements. For overflowing-text a box is an
+ancestor of the text, so a sibling positioned behind HTML text is not one.
+
+Covered: a finding between two elements where the text is hidden completely behind an opaque
 element is not a finding. It goes in a separate `covered` list (same fields, a `covered  ` prefix in
 text output) and does not set the exit code. "Completely" means a 3x3 grid of points over each of
 its text rects all have, topmost, an element with opacity 1 and a non-transparent background (HTML)
@@ -526,7 +545,8 @@ skipped, so an element that has not faded in yet is not reported until it shows.
 
 Each finding has the scene, the times it was seen at (scene-local ms), CSS selectors (`>>>`
 crosses a shadow root), one rect {x,y,w,h} per selector and `overlap_area` in square pixels
-(for off-canvas the part outside, for clipped-text and clipped-shape the part cut off). Text output is one line
+(for off-canvas the part outside, for clipped-text and clipped-shape the part cut off, for
+overflowing-text the text outside its box). Text output is one line
 per finding:  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
 
 Reading and silencing findings:
@@ -718,6 +738,8 @@ mod tests {
             "100",
             "covered",
             "clipped-shape",
+            "stroke-text",
+            "overflowing-text",
             "overflow: visible",
         ] {
             assert!(t.contains(w), "doc {w}");
@@ -728,6 +750,8 @@ mod tests {
             "--min-area",
             "covered",
             "clipped-shape",
+            "stroke-text",
+            "overflowing-text",
             "overflow",
         ] {
             assert!(skill.contains(w), "skill {w}");
