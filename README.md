@@ -4,6 +4,10 @@ Esker turns a project directory into a narrated, timed, animated MP4. You write 
 
 It is for people and for AI coding agents. Every command prints text on a terminal and JSON in a pipe or an agent session, and the tool documents itself, so an agent can author a video by reading `esker`'s own output.
 
+## Demo
+
+A narrated, minute-long video made with esker: Claude Code reads the esker skill, writes a project, runs the checks and renders it. [`demo/exports/esker-demo.mp4`](demo/exports/esker-demo.mp4), and [`demo/`](demo/README.md) says how it is rebuilt.
+
 ## Features
 
 - A project is a directory: `video.toml` lists the scenes, each scene has a `scene.ts`, an `index.html` and a `narration.xml` with timed cues.

@@ -1,0 +1,6 @@
+captures/
+out/
+scenes/session/frames/
+scenes/session/frames.ts
+scenes/result/frames/
+scenes/result/count.ts

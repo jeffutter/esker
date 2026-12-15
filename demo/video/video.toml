@@ -1,0 +1,25 @@
+schema = 1
+style = "terminal"
+title = "esker demo"
+voice = "narrator"
+size = [1280, 720]
+fps = 30
+
+[[scene]]
+id = "title"
+tail_ms = 1000
+
+[[scene]]
+id = "session"
+transition = "crossfade"
+tail_ms = 1500
+
+[[scene]]
+id = "result"
+transition = "crossfade"
+tail_ms = 7000
+
+[[scene]]
+id = "outro"
+transition = "crossfade"
+tail_ms = 1500

@@ -1,0 +1,116 @@
+{
+  "text_hash": "d5c565eed79e8cc325889d785508157cd8ab7be64f24918ec0f968e728edc7a0",
+  "voice_hash": "6f647ea5f924198bd3232a8832d1c761dfe274503a2ccfaa9b1a881bb8eef971",
+  "words": [
+    {
+      "word": "Esker",
+      "start_ms": 160,
+      "end_ms": 560
+    },
+    {
+      "word": "makes",
+      "start_ms": 560,
+      "end_ms": 880
+    },
+    {
+      "word": "narrated",
+      "start_ms": 880,
+      "end_ms": 1360
+    },
+    {
+      "word": "videos",
+      "start_ms": 1360,
+      "end_ms": 1840
+    },
+    {
+      "word": "from",
+      "start_ms": 1840,
+      "end_ms": 2080
+    },
+    {
+      "word": "HTML",
+      "start_ms": 2080,
+      "end_ms": 2560
+    },
+    {
+      "word": "scenes",
+      "start_ms": 2640,
+      "end_ms": 3200
+    },
+    {
+      "word": "You",
+      "start_ms": 3520,
+      "end_ms": 3680
+    },
+    {
+      "word": "write",
+      "start_ms": 3680,
+      "end_ms": 3920
+    },
+    {
+      "word": "a",
+      "start_ms": 3920,
+      "end_ms": 4000
+    },
+    {
+      "word": "script",
+      "start_ms": 4000,
+      "end_ms": 4560
+    },
+    {
+      "word": "and",
+      "start_ms": 4720,
+      "end_ms": 4880
+    },
+    {
+      "word": "esker",
+      "start_ms": 4960,
+      "end_ms": 5280
+    },
+    {
+      "word": "speaks",
+      "start_ms": 5280,
+      "end_ms": 5680
+    },
+    {
+      "word": "it",
+      "start_ms": 5680,
+      "end_ms": 6000
+    },
+    {
+      "word": "and",
+      "start_ms": 6240,
+      "end_ms": 6400
+    },
+    {
+      "word": "times",
+      "start_ms": 6400,
+      "end_ms": 6800
+    },
+    {
+      "word": "every",
+      "start_ms": 6880,
+      "end_ms": 7200
+    },
+    {
+      "word": "animation",
+      "start_ms": 7200,
+      "end_ms": 7840
+    },
+    {
+      "word": "to",
+      "start_ms": 7840,
+      "end_ms": 7920
+    },
+    {
+      "word": "the",
+      "start_ms": 7920,
+      "end_ms": 8000
+    },
+    {
+      "word": "words",
+      "start_ms": 8000,
+      "end_ms": 8640
+    }
+  ]
+}

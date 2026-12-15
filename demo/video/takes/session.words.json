@@ -1,0 +1,326 @@
+{
+  "text_hash": "809bfe6da69698b5d4739b5c1a79838a8e594dccdb85bce7dc97a0b33cf994ea",
+  "voice_hash": "6f647ea5f924198bd3232a8832d1c761dfe274503a2ccfaa9b1a881bb8eef971",
+  "words": [
+    {
+      "word": "Here",
+      "start_ms": 240,
+      "end_ms": 720
+    },
+    {
+      "word": "I",
+      "start_ms": 800,
+      "end_ms": 880
+    },
+    {
+      "word": "ask",
+      "start_ms": 880,
+      "end_ms": 1120
+    },
+    {
+      "word": "Claude",
+      "start_ms": 1200,
+      "end_ms": 1440
+    },
+    {
+      "word": "Code",
+      "start_ms": 1440,
+      "end_ms": 1840
+    },
+    {
+      "word": "with",
+      "start_ms": 1920,
+      "end_ms": 2080
+    },
+    {
+      "word": "the",
+      "start_ms": 2080,
+      "end_ms": 2160
+    },
+    {
+      "word": "esker",
+      "start_ms": 2160,
+      "end_ms": 2480
+    },
+    {
+      "word": "skill",
+      "start_ms": 2480,
+      "end_ms": 2720
+    },
+    {
+      "word": "installed",
+      "start_ms": 2720,
+      "end_ms": 3280
+    },
+    {
+      "word": "to",
+      "start_ms": 3520,
+      "end_ms": 3680
+    },
+    {
+      "word": "make",
+      "start_ms": 3680,
+      "end_ms": 3840
+    },
+    {
+      "word": "a",
+      "start_ms": 3840,
+      "end_ms": 3920
+    },
+    {
+      "word": "ten",
+      "start_ms": 3920,
+      "end_ms": 4240
+    },
+    {
+      "word": "second",
+      "start_ms": 4240,
+      "end_ms": 4640
+    },
+    {
+      "word": "video",
+      "start_ms": 4640,
+      "end_ms": 5120
+    },
+    {
+      "word": "It",
+      "start_ms": 5440,
+      "end_ms": 5520
+    },
+    {
+      "word": "reads",
+      "start_ms": 5520,
+      "end_ms": 5920
+    },
+    {
+      "word": "the",
+      "start_ms": 5920,
+      "end_ms": 6000
+    },
+    {
+      "word": "skill",
+      "start_ms": 6000,
+      "end_ms": 6400
+    },
+    {
+      "word": "and",
+      "start_ms": 6480,
+      "end_ms": 6560
+    },
+    {
+      "word": "the",
+      "start_ms": 6560,
+      "end_ms": 6640
+    },
+    {
+      "word": "builtin",
+      "start_ms": 6640,
+      "end_ms": 7200
+    },
+    {
+      "word": "docs",
+      "start_ms": 7200,
+      "end_ms": 7600
+    },
+    {
+      "word": "then",
+      "start_ms": 7840,
+      "end_ms": 8080
+    },
+    {
+      "word": "writes",
+      "start_ms": 8080,
+      "end_ms": 8400
+    },
+    {
+      "word": "each",
+      "start_ms": 8480,
+      "end_ms": 8720
+    },
+    {
+      "word": "scene",
+      "start_ms": 8720,
+      "end_ms": 9040
+    },
+    {
+      "word": "as",
+      "start_ms": 9040,
+      "end_ms": 9280
+    },
+    {
+      "word": "plain",
+      "start_ms": 9280,
+      "end_ms": 9680
+    },
+    {
+      "word": "HTML",
+      "start_ms": 9680,
+      "end_ms": 10320
+    },
+    {
+      "word": "and",
+      "start_ms": 10400,
+      "end_ms": 10640
+    },
+    {
+      "word": "type",
+      "start_ms": 10640,
+      "end_ms": 10960
+    },
+    {
+      "word": "script",
+      "start_ms": 11120,
+      "end_ms": 11600
+    },
+    {
+      "word": "Before",
+      "start_ms": 11840,
+      "end_ms": 12240
+    },
+    {
+      "word": "it",
+      "start_ms": 12240,
+      "end_ms": 12320
+    },
+    {
+      "word": "renders",
+      "start_ms": 12320,
+      "end_ms": 12880
+    },
+    {
+      "word": "check",
+      "start_ms": 12960,
+      "end_ms": 13440
+    },
+    {
+      "word": "layout",
+      "start_ms": 13680,
+      "end_ms": 14160
+    },
+    {
+      "word": "and",
+      "start_ms": 14240,
+      "end_ms": 14400
+    },
+    {
+      "word": "verify",
+      "start_ms": 14400,
+      "end_ms": 14880
+    },
+    {
+      "word": "catch",
+      "start_ms": 14880,
+      "end_ms": 15200
+    },
+    {
+      "word": "forbidden",
+      "start_ms": 15200,
+      "end_ms": 15600
+    },
+    {
+      "word": "code",
+      "start_ms": 15600,
+      "end_ms": 16080
+    },
+    {
+      "word": "overlapping",
+      "start_ms": 16240,
+      "end_ms": 16800
+    },
+    {
+      "word": "text",
+      "start_ms": 16800,
+      "end_ms": 17360
+    },
+    {
+      "word": "and",
+      "start_ms": 17680,
+      "end_ms": 17760
+    },
+    {
+      "word": "frames",
+      "start_ms": 17760,
+      "end_ms": 18160
+    },
+    {
+      "word": "that",
+      "start_ms": 18160,
+      "end_ms": 18320
+    },
+    {
+      "word": "differ",
+      "start_ms": 18320,
+      "end_ms": 18640
+    },
+    {
+      "word": "between",
+      "start_ms": 18640,
+      "end_ms": 19040
+    },
+    {
+      "word": "two",
+      "start_ms": 19040,
+      "end_ms": 19280
+    },
+    {
+      "word": "render",
+      "start_ms": 19280,
+      "end_ms": 19600
+    },
+    {
+      "word": "paths",
+      "start_ms": 19600,
+      "end_ms": 20160
+    },
+    {
+      "word": "Then",
+      "start_ms": 20560,
+      "end_ms": 20640
+    },
+    {
+      "word": "it",
+      "start_ms": 20640,
+      "end_ms": 20720
+    },
+    {
+      "word": "renders",
+      "start_ms": 20800,
+      "end_ms": 21120
+    },
+    {
+      "word": "the",
+      "start_ms": 21120,
+      "end_ms": 21280
+    },
+    {
+      "word": "M",
+      "start_ms": 21280,
+      "end_ms": 21520
+    },
+    {
+      "word": "P",
+      "start_ms": 21520,
+      "end_ms": 21760
+    },
+    {
+      "word": "four",
+      "start_ms": 21760,
+      "end_ms": 22240
+    },
+    {
+      "word": "and",
+      "start_ms": 22400,
+      "end_ms": 22560
+    },
+    {
+      "word": "reports",
+      "start_ms": 22560,
+      "end_ms": 22960
+    },
+    {
+      "word": "back",
+      "start_ms": 22960,
+      "end_ms": 23440
+    }
+  ]
+}

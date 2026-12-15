@@ -1,0 +1,7 @@
+<speak>
+<mark name="ask"/> Here, I ask Claude Code, with the esker skill installed, to make a ten second video.
+<mark name="docs"/> It reads the skill and the built-in docs,
+<mark name="write"/> then writes each scene as plain HTML and type script.
+<mark name="check"/> Before it renders, check, layout and verify catch forbidden code, overlapping text, and frames that differ between two render paths.
+<mark name="report"/> Then it renders the M P four, and reports back.
+</speak>

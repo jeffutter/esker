@@ -1,0 +1,56 @@
+{
+  "text_hash": "a9cdeaaa5723f0d229264c5a5d786414a2557b3e4970967ba95e31ba759d45ce",
+  "voice_hash": "6f647ea5f924198bd3232a8832d1c761dfe274503a2ccfaa9b1a881bb8eef971",
+  "words": [
+    {
+      "word": "And",
+      "start_ms": 240,
+      "end_ms": 320
+    },
+    {
+      "word": "here",
+      "start_ms": 320,
+      "end_ms": 640
+    },
+    {
+      "word": "is",
+      "start_ms": 640,
+      "end_ms": 800
+    },
+    {
+      "word": "the",
+      "start_ms": 800,
+      "end_ms": 880
+    },
+    {
+      "word": "video",
+      "start_ms": 880,
+      "end_ms": 1280
+    },
+    {
+      "word": "it",
+      "start_ms": 1280,
+      "end_ms": 1360
+    },
+    {
+      "word": "made",
+      "start_ms": 1360,
+      "end_ms": 1840
+    },
+    {
+      "word": "rendered",
+      "start_ms": 2000,
+      "end_ms": 2560
+    },
+    {
+      "word": "by",
+      "start_ms": 2800,
+      "end_ms": 3040
+    },
+    {
+      "word": "esker",
+      "start_ms": 3120,
+      "end_ms": 3600
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 examples/
 target/
 out/
-result
+/result
 .direnv
