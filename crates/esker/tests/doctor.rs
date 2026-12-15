@@ -170,21 +170,59 @@ fn sleep_program() -> PathBuf {
 
 /// The DevTools line is not the end of what a browser has to say: if connecting then fails, what
 /// it writes while dying is the reason.
+///
+/// The order is fixed by the test, not by timing. The DevTools address is a listener here that
+/// drops the connection; only then does the test release the fake browser's second line, which
+/// waits for a byte on a FIFO. The wait is not a program the script starts (`sleep`): starting
+/// one can take longer than the launch grace period on a busy runner.
 #[test]
 fn stderr_written_after_a_refused_devtools_url_is_reported() {
+    use std::io::Write;
     let env = Env::new(true, false, true);
+    let fifo = env.dir.path().join("go");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
     let browser = common::browser_script(
         env.dir.path(),
         &format!(
-            "echo 'DevTools listening on ws://127.0.0.1:1/devtools/browser/x' >&2\n'{}' 0.05\necho 'mach port denied' >&2\nexit 1",
-            sleep_program().display()
+            "echo 'DevTools listening on ws://127.0.0.1:{port}/devtools/browser/x' >&2\nread line < '{}'\necho 'mach port denied' >&2\nexit 1",
+            fifo.display()
         ),
     );
     let env = Env {
         browser: Some(browser),
         ..env
     };
-    let out = env.run(&["doctor", "--json"]);
+    // Open for reading and writing, which does not block on a FIFO: the byte waits in the pipe
+    // until the browser reads it.
+    let mut go = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .unwrap();
+    let out = std::thread::scope(|s| {
+        s.spawn(|| {
+            // Bounded, so that a run that never connects fails on its assertions, not by hanging.
+            let give_up = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while std::time::Instant::now() < give_up {
+                if let Ok((connection, _)) = listener.accept() {
+                    drop(connection);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            go.write_all(b"go\n").unwrap();
+        });
+        env.run(&["doctor", "--json"])
+    });
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let problem = v["problems"][0].as_str().unwrap();
     assert!(problem.contains("cannot connect to it"), "{problem}");
