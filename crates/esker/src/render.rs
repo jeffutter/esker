@@ -749,6 +749,8 @@ enum Sink {
         /// What ffmpeg writes. Declared after `child`, so ffmpeg is killed before an
         /// unfinished file is removed.
         staged: Staged,
+        /// Where the picture-only encode goes when the audio is added afterwards.
+        video_only: Option<PathBuf>,
     },
     Dir(PathBuf),
 }
@@ -757,7 +759,7 @@ impl Sink {
     async fn open(
         timing: &Timing,
         opts: &Options,
-        audio: Option<&Path>,
+        video_only: Option<&Path>,
     ) -> Result<Sink, RenderError> {
         match &opts.output {
             Output::Frames(dir) => {
@@ -780,9 +782,6 @@ impl Sink {
                 cmd.args(["-v", "error", "-y", "-f", "image2pipe", "-framerate"])
                     .arg(timing.fps.to_string())
                     .args(["-c:v", "png", "-i", "-"]);
-                if let Some(wav) = audio {
-                    cmd.arg("-i").arg(wav);
-                }
                 if let Some(srt) = &opts.captions {
                     cmd.arg("-vf")
                         .arg(format!("subtitles={}", filter_path(srt)));
@@ -790,14 +789,16 @@ impl Sink {
                 cmd.args(["-c:v", "libx264"])
                     .args(["-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "18"])
                     .args(["-fflags", "+bitexact", "-flags:v", "+bitexact"]);
-                if audio.is_some() {
-                    // The mix is exactly as long as the video; -shortest only guards rounding.
-                    cmd.args(["-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "192k"])
-                        .args(["-flags:a", "+bitexact", "-shortest"]);
+                // With audio, this pass writes the picture alone and `Sink::finish` adds the
+                // mix once it exists, so the encode need not wait for it.
+                let target = video_only.unwrap_or(staged.path());
+                if video_only.is_some() {
+                    cmd.arg("-an");
+                } else {
+                    cmd.args(["-movflags", "+faststart"]);
                 }
                 let mut child = cmd
-                    .args(["-movflags", "+faststart"])
-                    .arg(staged.path())
+                    .arg(target)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(Stdio::piped())
@@ -816,6 +817,7 @@ impl Sink {
                     stdin,
                     stderr,
                     staged,
+                    video_only: video_only.map(Path::to_path_buf),
                 })
             }
         }
@@ -868,12 +870,56 @@ impl Sink {
 
     /// Publishes the MP4 once ffmpeg has succeeded; on any other path the sink is dropped and
     /// an earlier file at the destination stays as it was.
-    async fn finish(mut self, output: &Output) -> Result<(), RenderError> {
+    async fn finish(
+        mut self,
+        output: &Output,
+        ffmpeg: &Path,
+        wav: Option<&Path>,
+    ) -> Result<(), RenderError> {
         if let Sink::Ffmpeg { child, stdin, .. } = &mut self {
             drop(stdin.take());
             let status = child.wait().await;
             if !status.as_ref().is_ok_and(|s| s.success()) {
                 return Err(self.ffmpeg_failure("finishing the file".into()).await);
+            }
+        }
+        if let (
+            Sink::Ffmpeg {
+                staged,
+                video_only: Some(video),
+                ..
+            },
+            Some(wav),
+        ) = (&self, wav)
+        {
+            // The picture is copied as encoded; the mix is exactly as long as the video, so
+            // -shortest only guards rounding.
+            let out = tokio::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-y", "-i"])
+                .arg(video)
+                .arg("-i")
+                .arg(wav)
+                .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac"])
+                .args([
+                    "-b:a",
+                    "192k",
+                    "-flags:a",
+                    "+bitexact",
+                    "-fflags",
+                    "+bitexact",
+                ])
+                .args(["-shortest", "-movflags", "+faststart"])
+                .arg(staged.path())
+                .stdin(Stdio::null())
+                .output()
+                .await
+                .map_err(|e| err(Category::Unavailable, format!("cannot run ffmpeg: {e}")))?;
+            if !out.status.success() {
+                return Err(failure_err(format!(
+                    "ffmpeg failed adding the audio ({}): {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )));
             }
         }
         if let Sink::Ffmpeg { staged, .. } = self {
@@ -885,17 +931,36 @@ impl Sink {
     }
 }
 
+/// The audio mix running on a blocking thread, and the wav it writes.
+struct PendingMix {
+    wav: PathBuf,
+    task: tokio::task::JoinHandle<Result<MixReport, RenderError>>,
+}
+
 async fn write_frames(
     mut rx: mpsc::Receiver<Frame>,
     total: usize,
     mut sink: Sink,
-    output: &Output,
+    mut mix: Option<PendingMix>,
+    opts: &Options,
     progress: &dyn Progress,
     profile: Option<(&Profile, &[usize])>,
-) -> Result<(), RenderError> {
+) -> Result<Option<MixReport>, RenderError> {
     let mut reorder = Reorder::new();
+    let mut report = None;
     progress.report(0, Some(total as u64), "frames");
-    while let Some((i, png)) = rx.recv().await {
+    loop {
+        let (i, png) = tokio::select! {
+            biased;
+            r = async { (&mut mix.as_mut().expect("guarded").task).await }, if report.is_none() && mix.is_some() => {
+                report = Some(r.map_err(|e| failure_err(format!("audio mix task failed: {e}")))??);
+                continue;
+            }
+            f = rx.recv() => match f {
+                Some(f) => f,
+                None => break,
+            },
+        };
         for (j, data) in reorder.push(i, png) {
             let mut lap = Lap::start(profile.is_some());
             sink.write(j, &data).await?;
@@ -917,12 +982,18 @@ async fn write_frames(
             reorder.next
         )));
     }
+    if let (Some(m), None) = (&mut mix, &report) {
+        let r = (&mut m.task).await;
+        report = Some(r.map_err(|e| failure_err(format!("audio mix task failed: {e}")))??);
+    }
     let mut lap = Lap::start(profile.is_some());
-    let done = sink.finish(output).await;
+    let wav = mix.as_ref().map(|m| m.wav.as_path());
+    let done = sink.finish(&opts.output, &opts.ffmpeg, wav).await;
     if let Some((p, _)) = profile {
         p.add_finish(lap.lap());
     }
-    done
+    done?;
+    Ok(report)
 }
 
 /// The MP4 sink encodes libx264 with yuv420p, which halves chroma and so needs even
@@ -967,26 +1038,40 @@ pub async fn render(
         .flat_map(|s| std::iter::repeat_n(s, scene_output_frames(&timing.scenes, s) as usize))
         .collect();
 
-    // Mix first so a bad audio file fails before any browser starts. The wav lives
-    // until the ffmpeg encode has read it.
-    let mixed = match (&timing.audio, &opts.output) {
-        (Some(plan), Output::Mp4(_)) => {
-            let dir = tempfile::tempdir()
-                .map_err(|e| storage_err(format!("cannot create a temp dir: {e}")))?;
-            let wav = dir.path().join("mix.wav");
+    // The mix runs while the browsers render and the video encodes; the writer adds it to the
+    // file at the end. Its failure ends the render and its workers as a worker failure does,
+    // and nothing is published before then.
+    let mix_dir = match (&timing.audio, &opts.output) {
+        (Some(_), Output::Mp4(_)) => Some(
+            tempfile::tempdir()
+                .map_err(|e| storage_err(format!("cannot create a temp dir: {e}")))?,
+        ),
+        _ => None,
+    };
+    let mix = mix_dir.as_ref().map(|dir| {
+        let wav = dir.path().join("mix.wav");
+        let (timing, profile, ffmpeg, wav_out) = (
+            timing.clone(),
+            profile.clone(),
+            opts.ffmpeg.clone(),
+            wav.clone(),
+        );
+        let task = tokio::task::spawn_blocking(move || {
             let mut lap = Lap::start(profile.is_some());
-            let report = mix::mix(plan, &opts.ffmpeg, &wav).map_err(|e| match e {
+            let plan = timing.audio.as_ref().expect("checked above");
+            let report = mix::mix(plan, &ffmpeg, &wav_out).map_err(|e| match e {
                 MixError::Input(m) => input_err(m),
                 MixError::Environment(m) => err(Category::Unavailable, m),
             })?;
             if let Some(p) = &profile {
                 p.add_audio(lap.lap());
             }
-            Some((dir, wav, report))
-        }
-        _ => None,
-    };
-    let sink = Sink::open(&timing, opts, mixed.as_ref().map(|m| m.1.as_path())).await?;
+            Ok(report)
+        });
+        PendingMix { wav, task }
+    });
+    let video_only = mix_dir.as_ref().map(|dir| dir.path().join("video.mp4"));
+    let sink = Sink::open(&timing, opts, video_only.as_deref()).await?;
     let (tx, rx) = mpsc::channel(workers * 4);
     let mut set = JoinSet::new();
     for _ in 0..workers {
@@ -1005,7 +1090,8 @@ pub async fn render(
         rx,
         total,
         sink,
-        &opts.output,
+        mix,
+        opts,
         progress,
         profile.as_deref().map(|p| (p, scene_of.as_slice())),
     );
@@ -1013,17 +1099,18 @@ pub async fn render(
     tokio::pin!(writer, supervisor);
     // A worker failure ends the render at once (dropping the writer kills
     // ffmpeg); otherwise wait for both halves.
-    tokio::select! {
+    let audio = tokio::select! {
         biased;
         r = &mut supervisor => {
             r?;
-            writer.await?;
+            writer.await?
         }
         r = &mut writer => {
-            r?;
+            let audio = r?;
             supervisor.await?;
+            audio
         }
-    }
+    };
     let wall = started.elapsed();
     let labels: Vec<SceneLabel> = timing
         .scenes
@@ -1052,7 +1139,7 @@ pub async fn render(
         frames: total,
         workers,
         seconds: wall.as_secs_f64(),
-        audio: mixed.map(|m| m.2),
+        audio,
         profile: table,
         cache: cache_stats,
     })

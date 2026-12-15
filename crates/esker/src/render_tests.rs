@@ -823,6 +823,22 @@ fn a_timing_with_takes_but_no_audio_table_warns_naming_the_scene() {
     assert!(w.contains("silent"), "{w}");
 }
 
+#[tokio::test]
+async fn a_bad_audio_file_fails_the_render_and_publishes_nothing() {
+    let Some(env) = env() else { return };
+    let (_tmp, dir) = crate::project_timing_tests::project();
+    let timing = Timing::resolve(&dir).unwrap();
+    // The mix runs while the frames render, so a file that only the mix reads breaks it late.
+    std::fs::write(dir.join("tick.wav"), b"not audio").unwrap();
+    let out = dir.join("out/video.mp4");
+    let opts = options(&env, 2, Output::Mp4(out.clone()), None, 8);
+    let e = render(timing, &opts, &belay_core::NoProgress)
+        .await
+        .expect_err("the mix cannot read the cue");
+    assert!(!e.to_string().is_empty());
+    assert!(!out.exists(), "no output after a failed mix");
+}
+
 #[test]
 fn no_silent_warning_with_an_audio_table_or_without_takes() {
     assert_eq!(silent_fixture(true, true).silent_audio_warning(), None);
