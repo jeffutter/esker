@@ -2,16 +2,15 @@
 
 ## Goal
 
-`esker` ships one style, `paper`, which its `STYLE.md` calls a poor fit for code walkthroughs,
-data-heavy scenes and cinematic video. Add styles for code, systems diagrams, numbers and
-announcements, and put the rules that make any scene readable in one shared place.
+`esker` has one built-in style, `paper`, which its `STYLE.md` calls a poor fit for code walkthroughs,
+data-heavy scenes and cinematic video. Add four styles for other kinds of video, and put the rules that make any scene readable in one shared place.
 
 ## Readability rules
 
 A new `esker docs readability` topic holds the rules every style follows:
 
 - A heading states the claim ("Heat starts at the bottom"), and the scene shows the evidence.
-- On-screen labels are short and sit next to what they name. The voice carries the sentences.
+- On-screen labels are short and sit next to what they name. The narration supplies the sentences.
 - One accent marks what the narration is about, when it says it.
 - Cut anything that does not serve the point.
 - Compare amounts by position or length, not area or colour.
@@ -28,7 +27,7 @@ samples, disputed).
   viewBox scaling and transforms, not the CSS value.
 - `low-contrast`: text below 4.5:1 against its background, or 3:1 for large text. Confirm the
   thresholds and the definition of large text against WCAG before building. Where the background
-  cannot be resolved to one colour (an image, a gradient), report nothing.
+  cannot be resolved to one colour (an image, a gradient), don't report a finding.
 
 Each finding has an opt-out attribute, like `data-overlap-ok`, for intended exceptions.
 
@@ -41,8 +40,8 @@ Existing projects may see new findings.
 
 `terminal`, `blueprint`, `ledger` and `poster` become built-ins beside `paper`. `paper` stays
 the style `esker init` writes. Each has `tokens.css`, `compact.css`, `STYLE.md`, bundled OFL
-fonts with their licenses, and up to three animated sample scenes. `STYLE.md` holds only what is
-specific to its style. Compact sizes must respect the 24px floor.
+fonts with their licenses, and up to three animated sample scenes. `STYLE.md` contains only the
+guidance specific to its style. Compact sizes must respect the 24px floor.
 
 Starting values, from the approved mockups:
 
@@ -54,17 +53,17 @@ Starting values, from the approved mockups:
 | `poster` | talks and announcements | Anton / Archivo | `#e0431f` `#141414` `#fff4e0` | 144 / 44px |
 
 - `terminal`: code on a panel (`#1c212c`), added lines on `#1f3d2f`, removed on `#4a2630`, a bar
-  in the accent colour beside the current line. No font ligatures. No footnote under the code.
-- `blueprint`: a 40px grid (`#1d426e`), outlined boxes filled `#163d6c`, 3px lines.
-- `ledger`: horizontal bars, context in `#c3c7cd`, the subject in the accent, values labelled on
-  the bars.
+  in the accent colour beside the current line. Turn font ligatures off, and leave out the footnote under the code.
+- `blueprint`: outlined boxes (3px lines, filled `#163d6c`) on a 40px grid in `#1d426e`.
+- `ledger`: horizontal bars with labelled values. The subject takes the accent colour and the
+  other bars are `#c3c7cd`.
 - `poster`: huge uppercase lines for title and closing scenes. It also needs a content layout,
   not yet designed. The `#fff4e0` accent is about 3.5:1 on the background, so large text only.
 
 ## Testing
 
 - Every built-in sample scene passes `check`, `layout` and `verify`.
-- Each new finding has a fixture that trips it and one that uses the opt-out.
+- Each new finding has a fixture that produces it and one that uses the opt-out.
 
 ## Later
 
