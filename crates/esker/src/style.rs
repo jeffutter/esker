@@ -54,6 +54,36 @@ struct BuiltIn {
 
 const BUILT_IN: &[BuiltIn] = &[
     BuiltIn {
+        name: "blueprint",
+        tokens_css: include_str!("style/blueprint/tokens.css"),
+        compact_css: include_str!("style/blueprint/compact.css"),
+        style_md: include_str!("style/blueprint/STYLE.md"),
+        scenes: &[
+            (
+                "layers",
+                include_str!("style/blueprint/scenes/layers/scene.ts"),
+            ),
+            (
+                "pipeline",
+                include_str!("style/blueprint/scenes/pipeline/scene.ts"),
+            ),
+        ],
+        files: &[
+            (
+                "fonts/ibm-plex-sans-400.woff2",
+                include_bytes!("style/blueprint/fonts/ibm-plex-sans-400.woff2"),
+            ),
+            (
+                "fonts/ibm-plex-sans-700.woff2",
+                include_bytes!("style/blueprint/fonts/ibm-plex-sans-700.woff2"),
+            ),
+            (
+                "fonts/ibm-plex-sans-condensed-700.woff2",
+                include_bytes!("style/blueprint/fonts/ibm-plex-sans-condensed-700.woff2"),
+            ),
+        ],
+    },
+    BuiltIn {
         name: "paper",
         tokens_css: include_str!("style/paper/tokens.css"),
         compact_css: include_str!("style/paper/compact.css"),

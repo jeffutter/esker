@@ -39,7 +39,7 @@ fn missing_style_names_the_directory_and_lists_available() {
     good(tmp.path(), "ink");
     let e = err(tmp.path(), "ghost");
     assert!(
-        e.contains("styles/ghost") && e.contains("available: ink"),
+        e.contains("styles/ghost") && e.contains("available: blueprint, ink, paper, terminal"),
         "{e}"
     );
     assert!(e.contains("tokens.css and STYLE.md"), "{e}");
@@ -286,10 +286,13 @@ fn every_built_in_style_md_states_the_type_sizes_of_both_densities() {
 }
 
 #[test]
-fn the_terminal_style_resolves_with_no_project_styles_and_keeps_type_at_24px_or_more() {
+fn every_built_in_style_resolves_with_no_project_styles_and_keeps_type_at_24px_or_more() {
     let empty = tempfile::tempdir().unwrap();
-    for density in [Density::Normal, Density::Compact] {
-        let style = Style::resolve(empty.path(), "terminal", density).unwrap();
+    for (name, density) in available(empty.path())
+        .into_iter()
+        .flat_map(|n| [(n.clone(), Density::Normal), (n, Density::Compact)])
+    {
+        let style = Style::resolve(empty.path(), &name, density).unwrap();
         // The compact overlay comes last, so its declaration is the one in force.
         let css = style.tokens_css();
         let mut sizes = 0;
@@ -304,7 +307,7 @@ fn the_terminal_style_resolves_with_no_project_styles_and_keeps_type_at_24px_or_
                 .trim()
                 .parse()
                 .unwrap();
-            assert!(px >= 24, "{density:?} {role} is {px}px");
+            assert!(px >= 24, "{name} {density:?} {role} is {px}px");
             sizes += 1;
         }
         assert_eq!(sizes, 4);
@@ -329,35 +332,52 @@ fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
 }
 
 #[test]
-fn the_terminal_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
+fn the_built_in_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
     let empty = tempfile::tempdir().unwrap();
-    let style = Style::resolve(empty.path(), "terminal", Density::Normal).unwrap();
-    let tokens = style.color_tokens();
-    let rgb = |name: &str| tokens.iter().find(|t| t.name == name).unwrap().rgb;
-    for (text, on) in [
+    // Per style: the surfaces each text colour is used on. Muted is kept off the coloured fills
+    // of terminal, where it does not reach 4.5:1.
+    type Uses<'a> = Vec<(&'a str, Vec<&'a str>)>;
+    let cases: [(&str, Uses); 2] = [
         (
-            "--color-fg",
+            "terminal",
             vec![
-                "--color-bg",
-                "--fill-panel",
-                "--fill-added",
-                "--fill-removed",
+                (
+                    "--color-fg",
+                    vec![
+                        "--color-bg",
+                        "--fill-panel",
+                        "--fill-added",
+                        "--fill-removed",
+                    ],
+                ),
+                (
+                    "--color-accent",
+                    vec![
+                        "--color-bg",
+                        "--fill-panel",
+                        "--fill-added",
+                        "--fill-removed",
+                    ],
+                ),
+                ("--color-muted", vec!["--color-bg", "--fill-panel"]),
             ],
         ),
         (
-            "--color-accent",
-            vec![
-                "--color-bg",
-                "--fill-panel",
-                "--fill-added",
-                "--fill-removed",
-            ],
+            "blueprint",
+            ["--color-fg", "--color-accent", "--color-muted"]
+                .map(|text| (text, vec!["--color-bg", "--fill-box"]))
+                .into(),
         ),
-        ("--color-muted", vec!["--color-bg", "--fill-panel"]),
-    ] {
-        for surface in on {
-            let ratio = contrast(rgb(text), rgb(surface));
-            assert!(ratio >= 4.5, "{text} on {surface} is {ratio:.2}:1");
+    ];
+    for (name, texts) in cases {
+        let style = Style::resolve(empty.path(), name, Density::Normal).unwrap();
+        let tokens = style.color_tokens();
+        let rgb = |token: &str| tokens.iter().find(|t| t.name == token).unwrap().rgb;
+        for (text, on) in texts {
+            for surface in on {
+                let ratio = contrast(rgb(text), rgb(surface));
+                assert!(ratio >= 4.5, "{name}: {text} on {surface} is {ratio:.2}:1");
+            }
         }
     }
 }
