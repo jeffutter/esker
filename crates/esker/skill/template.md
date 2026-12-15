@@ -118,7 +118,13 @@ Fixed values:
 
 14. Run `esker render <dir>`. If a frame looks stale, add `--no-cache`.
     - Raise a scene's `tail_ms` (default 700) when the scene is dense or an animation outlasts speech.
-    - For music or sound effects, read `esker docs timing` for `[[music]]` and `[[effect]]`.
+    - Music and sound effects are optional. A video with narration alone is complete. If the
+      project suits them (a long talk, or a demo with a bed or a cue sound), esker can play a
+      music bed under the whole video and place effects: add `[[music]]` (a `file` and an optional
+      `gain_db`) and `[[effect]]` (a `file` and `at = "scene:cue+offset"`) entries to video.toml,
+      with the audio files in the project. The bed loops for the video's length and ducks under
+      narration. `esker preview` does not play it. `esker render` mixes it. Read
+      `esker docs timing` for the fields. Use only audio the user supplied or has the rights to.
     - With real takes, `esker captions <dir>` writes subtitles.
 15. When the user has review comments, run `esker comments --dir <dir>`. For each one:
     1. Run `esker still <scene>@<ms>` at the comment's scene and time.
