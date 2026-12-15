@@ -63,7 +63,13 @@ fn assert_clean(command: &str, dir: &Path) {
     assert_eq!(
         out.status.code(),
         Some(0),
-        "{command}: {}{}",
+        "{command} ({}): {}{}",
+        std::fs::read_to_string(dir.join("video.toml"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.starts_with("style") || l.starts_with("density"))
+            .collect::<Vec<_>>()
+            .join(", "),
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
