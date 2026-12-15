@@ -20,6 +20,9 @@ uses `--font-body`. Both fonts ship inside the style, so rendering needs no netw
 - Line width: `--stroke` for every outline, arrow and leader line.
 - Type: `--font-display`, `--font-body`, `--font-mono`; sizes `--size-title`, `--size-heading`,
   `--size-body`, `--size-label`.
+- Sizes (normal / compact): title 120 / 80px, heading 72 / 48px, body 36 / 28px, label 32 / 24px.
+- Set lines at least 1.2 x the font size apart: svg `<text>` `y` steps of 44 for body and 88 for
+  heading (compact 34 and 58).
 - Dense scene: `density = "compact"` in video.toml shrinks all four sizes; do not edit tokens.
 - Space: `--space-1` to `--space-4`; keep content inside `--margin-safe` from every edge.
 

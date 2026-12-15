@@ -347,3 +347,90 @@ fn schema_and_docs_topics_exist() {
     assert_eq!(docs.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&docs.stdout).contains("data-overlap-ok"));
 }
+
+/// Pairs of stacked lines in the paper fonts, each pair in its own column, `spacing` x the font
+/// size apart. The upper line has descenders over the lower line's ascenders and accented capital.
+fn spaced_lines_scene(spacing: f64) -> String {
+    let svg: String = [
+        ("title", 120.0, 0),
+        ("heading", 72.0, 660),
+        ("body", 36.0, 1060),
+    ]
+    .iter()
+    .map(|(role, size, x)| {
+        let second = 200.0 + size * spacing;
+        format!(
+            r#"<text class="{role}" id="{role}-a" x="{x}" y="200">gypsy quay</text>
+               <text class="{role}" id="{role}-b" x="{x}" y="{second}">\u00c1 bold kid</text>"#
+        )
+    })
+    .collect();
+    format!(
+        r#"import type {{ SceneModule }} from "../../scene";
+
+const scene: SceneModule = {{
+  mount(root) {{
+    root.innerHTML = `
+      <style>
+        svg {{ position: absolute; inset: 0; fill: var(--color-fg) }}
+        .title {{ font: 700 var(--size-title) var(--font-display) }}
+        .heading {{ font: 700 var(--size-heading) var(--font-display) }}
+        .body, div {{ font: 400 var(--size-body) var(--font-body) }}
+        div {{ position: absolute; left: 100px; line-height: {spacing};
+              color: var(--color-fg) }}
+      </style>
+      <svg width="1280" height="720" viewBox="0 0 1280 720">{svg}</svg>
+      <div id="html-a" style="top: 500px">gypsy quay</div>
+      <div id="html-b" style="top: calc(500px + {spacing} * var(--size-body))">\u00c1 bold kid</div>`;
+  }},
+}};
+
+export default scene;
+"#
+    )
+}
+
+#[test]
+fn normally_spaced_lines_are_clean_and_colliding_lines_are_found() {
+    if !has_browser() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    let o = common::esker().arg("init").arg(&dir).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let config = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    let run = |spacing: f64| {
+        std::fs::write(
+            dir.join("scenes/intro/scene.ts"),
+            spaced_lines_scene(spacing),
+        )
+        .unwrap();
+        let o = common::esker()
+            .args(["--json", "layout"])
+            .arg(&dir)
+            .args(["--scene", "intro"])
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+        (o.status.code(), v)
+    };
+    for density in ["", "density = \"compact\"\n"] {
+        std::fs::write(dir.join("video.toml"), format!("{density}{config}")).unwrap();
+        let (code, v) = run(1.2);
+        assert_eq!(code, Some(0), "{density}{v}");
+        assert!(v["findings"].as_array().unwrap().is_empty(), "{density}{v}");
+        let (code, v) = run(0.6);
+        assert_eq!(code, Some(1), "{density}{v}");
+        assert_eq!(
+            kinds_and_ids(v["findings"].as_array().unwrap()),
+            [
+                "text-text div#html-a | div#html-b",
+                "text-text svg > text#body-a | svg > text#body-b",
+                "text-text svg > text#heading-a | svg > text#heading-b",
+                "text-text svg > text#title-a | svg > text#title-b",
+            ],
+            "{density}"
+        );
+    }
+}

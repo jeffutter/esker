@@ -8,7 +8,9 @@
 // Text and shapes in the same svg are compared only when the shape is painted after the text
 // (later in tree order), paints a visible fill or stroke, and is above the text at a sampled point.
 // A `clipped-shape` finding is an svg shape (stroke included) cut by the svg that holds it.
-// Only DOM geometry is used. Elements in the page and in open shadow roots are visited; an
+// A text box is one line fragment, as wide as the line and as tall as the glyph ink of its
+// string, not the taller font box, so normally spaced lines do not overlap.
+// Only DOM and canvas text metrics are used. Elements in the page and in open shadow roots are visited; an
 // element with a `data-overlap-ok` attribute, and everything inside it, is never reported.
 (({ minArea, w, h }) => {
 	const r1 = (n) => Math.round(n * 10) / 10;
@@ -61,14 +63,73 @@
 		return null;
 	};
 
-	// Rects of the element's own non-blank text nodes, one per line fragment.
+	// Whether the element's text runs left to right along upright lines, so a text rect's height
+	// is the font box scaled and can be cut down to the ink. Rotation, skew, a vertical flip,
+	// vertical writing and per-glyph placement break that.
+	const upright = (el) => {
+		if (!getComputedStyle(el).writingMode.startsWith("horizontal")) return false;
+		const straight = (m) => m.b === 0 && m.c === 0 && m.d > 0;
+		if (el instanceof SVGElement) {
+			// The transform *attribute* is not in computed style; the screen matrix has it.
+			const m = el.getScreenCTM?.();
+			if (m && !straight(m)) return false;
+		}
+		for (let e = el; e; e = parentOf(e)) {
+			if (e instanceof SVGElement) {
+				if (e.localName === "textPath" || e.hasAttribute("rotate")) return false;
+				const listed = (a) => (e.getAttribute(a) || "").trim().split(/[\s,]+/).length > 1;
+				if (listed("y") && e.localName !== "svg" || listed("dy")) return false;
+			}
+			const cs = getComputedStyle(e);
+			if (cs.rotate !== "none") return false;
+			if (cs.scale !== "none" && parseFloat(cs.scale.split(" ")[1] ?? cs.scale) <= 0) return false;
+			if (cs.transform !== "none") {
+				const m = new DOMMatrixReadOnly(cs.transform);
+				if (!m.is2D || !straight(m)) return false;
+			}
+		}
+		return true;
+	};
+	const ctx = document.createElement("canvas").getContext("2d");
+	const shown = (s, transform) => {
+		if (transform === "uppercase") return s.toUpperCase();
+		if (transform === "lowercase") return s.toLowerCase();
+		if (transform === "capitalize") return s.replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase());
+		return s;
+	};
+	// The top and bottom of the string's ink as fractions of the font box height. Measured at
+	// 100px because only ratios are used, which covers viewBox and transform scaling.
+	const inkSpan = (el, s) => {
+		const cs = getComputedStyle(el);
+		ctx.font = `${cs.fontStyle === "normal" ? "normal" : "italic"} ${cs.fontWeight} 100px ${cs.fontFamily}`;
+		ctx.fontVariantCaps = cs.fontVariantCaps;
+		const m = ctx.measureText(shown(s.replace(/\s+/g, " ").trim(), cs.textTransform));
+		const height = m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
+		if (!(height > 0)) return null;
+		return {
+			top: (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent) / height,
+			bottom: (m.fontBoundingBoxAscent + m.actualBoundingBoxDescent) / height,
+		};
+	};
+
+	// Rects of the element's own non-blank text nodes, one per line fragment. Each fragment of a
+	// wrapped node gets the ink of the whole string, which is never smaller than its own.
 	const textRects = (el) => {
 		const out = [];
+		let trim;
 		for (const n of el.childNodes) {
 			if (n.nodeType !== Node.TEXT_NODE || !n.nodeValue.trim()) continue;
 			const range = document.createRange();
 			range.selectNodeContents(n);
-			for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) out.push(r);
+			trim ??= upright(el);
+			const span = trim ? inkSpan(el, n.nodeValue) : null;
+			for (const r of range.getClientRects()) {
+				if (!(r.width > 0 && r.height > 0)) continue;
+				if (!span) out.push(r);
+				else if (span.bottom > span.top) {
+					out.push(new DOMRect(r.left, r.top + span.top * r.height, r.width, (span.bottom - span.top) * r.height));
+				}
+			}
 		}
 		return out;
 	};

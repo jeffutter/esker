@@ -247,3 +247,23 @@ fn the_paper_style_is_short_and_records_its_font_licence() {
         .sum();
     assert!(fonts < 150_000, "fonts are {fonts} bytes");
 }
+
+/// STYLE.md is what a scene author reads, so the sizes it quotes must be the tokens' sizes.
+#[test]
+fn the_paper_style_md_states_the_type_sizes_of_both_densities() {
+    let read = |name: &str| std::fs::read_to_string(paper_dir().join(name)).unwrap();
+    let sizes = |css: &str, role: &str| {
+        let token = format!("--size-{role}:");
+        let rest = css.split_once(&token).unwrap().1;
+        rest.split_once("px").unwrap().0.trim().to_owned()
+    };
+    let (md, normal, compact) = (read("STYLE.md"), read("tokens.css"), read("compact.css"));
+    for role in ["title", "heading", "body", "label"] {
+        let stated = format!(
+            "{role} {} / {}px",
+            sizes(&normal, role),
+            sizes(&compact, role)
+        );
+        assert!(md.contains(&stated), "STYLE.md does not say `{stated}`");
+    }
+}

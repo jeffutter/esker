@@ -518,8 +518,10 @@ or fill (svg shape or text) that is not an <img>, <canvas> or <video>; the brows
 pointer-events: none is never a cover. Semi-transparent, partial and picture covers stay findings.
 A covered element is still in the page: delete it if it is not meant to be there.
 
-Text is measured by its own line boxes, so a wide block with a short line does not count as
-wide. Elements that are display: none, visibility: hidden or fully transparent at that time are
+Text is measured line by line: each line's box is as wide as the line, so a wide block with a short
+line does not count as wide, and as tall as its glyphs (ascenders to descenders), not the font's
+full height, so lines whose baselines are 1.2 x the font size apart do not overlap. Rotated, skewed,
+vertical and per-glyph placed text is measured by the full font box. Elements that are display: none, visibility: hidden or fully transparent at that time are
 skipped, so an element that has not faded in yet is not reported until it shows.
 
 Each finding has the scene, the times it was seen at (scene-local ms), CSS selectors (`>>>`
