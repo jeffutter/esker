@@ -52,33 +52,58 @@ struct BuiltIn {
     files: &'static [(&'static str, &'static [u8])],
 }
 
-const BUILT_IN: &[BuiltIn] = &[BuiltIn {
-    name: "paper",
-    tokens_css: include_str!("style/paper/tokens.css"),
-    compact_css: include_str!("style/paper/compact.css"),
-    style_md: include_str!("style/paper/STYLE.md"),
-    scenes: &[
-        (
-            "before-after",
-            include_str!("style/paper/scenes/before-after/scene.ts"),
-        ),
-        (
-            "cutaway",
-            include_str!("style/paper/scenes/cutaway/scene.ts"),
-        ),
-        ("title", include_str!("style/paper/scenes/title/scene.ts")),
-    ],
-    files: &[
-        (
-            "fonts/caveat-700.woff2",
-            include_bytes!("style/paper/fonts/caveat-700.woff2"),
-        ),
-        (
-            "fonts/nunito-400.woff2",
-            include_bytes!("style/paper/fonts/nunito-400.woff2"),
-        ),
-    ],
-}];
+const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        name: "paper",
+        tokens_css: include_str!("style/paper/tokens.css"),
+        compact_css: include_str!("style/paper/compact.css"),
+        style_md: include_str!("style/paper/STYLE.md"),
+        scenes: &[
+            (
+                "before-after",
+                include_str!("style/paper/scenes/before-after/scene.ts"),
+            ),
+            (
+                "cutaway",
+                include_str!("style/paper/scenes/cutaway/scene.ts"),
+            ),
+            ("title", include_str!("style/paper/scenes/title/scene.ts")),
+        ],
+        files: &[
+            (
+                "fonts/caveat-700.woff2",
+                include_bytes!("style/paper/fonts/caveat-700.woff2"),
+            ),
+            (
+                "fonts/nunito-400.woff2",
+                include_bytes!("style/paper/fonts/nunito-400.woff2"),
+            ),
+        ],
+    },
+    BuiltIn {
+        name: "terminal",
+        tokens_css: include_str!("style/terminal/tokens.css"),
+        compact_css: include_str!("style/terminal/compact.css"),
+        style_md: include_str!("style/terminal/STYLE.md"),
+        scenes: &[
+            ("diff", include_str!("style/terminal/scenes/diff/scene.ts")),
+            (
+                "walkthrough",
+                include_str!("style/terminal/scenes/walkthrough/scene.ts"),
+            ),
+        ],
+        files: &[
+            (
+                "fonts/jetbrains-mono-400.woff2",
+                include_bytes!("style/terminal/fonts/jetbrains-mono-400.woff2"),
+            ),
+            (
+                "fonts/jetbrains-mono-700.woff2",
+                include_bytes!("style/terminal/fonts/jetbrains-mono-700.woff2"),
+            ),
+        ],
+    },
+];
 
 /// A file of a built-in style (a font, say) by the relative path its `tokens.css` uses.
 pub fn built_in_file(style: &str, path: &str) -> Option<&'static [u8]> {

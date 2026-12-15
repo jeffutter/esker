@@ -175,8 +175,10 @@ fn compact_density_without_a_usable_compact_css_is_an_error() {
     assert!(e.contains("compact.css: has 1 unclosed brace"), "{e}");
 }
 
-fn paper_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/style/paper")
+fn style_dir(name: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/style")
+        .join(name)
 }
 
 #[test]
@@ -232,39 +234,131 @@ fn every_built_in_style_passes_the_validator_and_is_self_contained() {
 }
 
 #[test]
-fn the_paper_style_is_short_and_records_its_font_licence() {
-    let md = std::fs::read_to_string(paper_dir().join("STYLE.md")).unwrap();
-    assert!(
-        (30..=50).contains(&md.lines().count()),
-        "{} lines",
-        md.lines().count()
-    );
-    let licence = std::fs::read_to_string(paper_dir().join("fonts/LICENSE.md")).unwrap();
-    assert!(licence.contains("SIL Open Font License") && licence.contains("@fontsource"));
-    let fonts: usize = ["caveat-700.woff2", "nunito-400.woff2"]
-        .iter()
-        .map(|f| built_in_file("paper", &format!("fonts/{f}")).unwrap().len())
-        .sum();
-    assert!(fonts < 150_000, "fonts are {fonts} bytes");
+fn every_built_in_style_is_short_and_records_its_font_licence() {
+    let empty = tempfile::tempdir().unwrap();
+    for name in available(empty.path()) {
+        let dir = style_dir(&name);
+        let md = std::fs::read_to_string(dir.join("STYLE.md")).unwrap();
+        assert!(
+            (30..=50).contains(&md.lines().count()),
+            "{name}: {} lines",
+            md.lines().count()
+        );
+        let licence = std::fs::read_to_string(dir.join("fonts/LICENSE.md")).unwrap();
+        assert!(
+            licence.contains("SIL Open Font License") && licence.contains("@fontsource"),
+            "{name}"
+        );
+        let fonts: usize = built_in_tree(&name)
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| p.ends_with(".woff2"))
+            .map(|(_, bytes)| bytes.len())
+            .sum();
+        assert!(fonts < 150_000, "{name}: fonts are {fonts} bytes");
+    }
 }
 
 /// STYLE.md is what a scene author reads, so the sizes it quotes must be the tokens' sizes.
 #[test]
-fn the_paper_style_md_states_the_type_sizes_of_both_densities() {
-    let read = |name: &str| std::fs::read_to_string(paper_dir().join(name)).unwrap();
+fn every_built_in_style_md_states_the_type_sizes_of_both_densities() {
     let sizes = |css: &str, role: &str| {
         let token = format!("--size-{role}:");
         let rest = css.split_once(&token).unwrap().1;
         rest.split_once("px").unwrap().0.trim().to_owned()
     };
-    let (md, normal, compact) = (read("STYLE.md"), read("tokens.css"), read("compact.css"));
-    for role in ["title", "heading", "body", "label"] {
-        let stated = format!(
-            "{role} {} / {}px",
-            sizes(&normal, role),
-            sizes(&compact, role)
-        );
-        assert!(md.contains(&stated), "STYLE.md does not say `{stated}`");
+    let empty = tempfile::tempdir().unwrap();
+    for name in available(empty.path()) {
+        let read = |file: &str| std::fs::read_to_string(style_dir(&name).join(file)).unwrap();
+        let (md, normal, compact) = (read("STYLE.md"), read("tokens.css"), read("compact.css"));
+        for role in ["title", "heading", "body", "label"] {
+            let stated = format!(
+                "{role} {} / {}px",
+                sizes(&normal, role),
+                sizes(&compact, role)
+            );
+            assert!(
+                md.contains(&stated),
+                "{name}: STYLE.md does not say `{stated}`"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_terminal_style_resolves_with_no_project_styles_and_keeps_type_at_24px_or_more() {
+    let empty = tempfile::tempdir().unwrap();
+    for density in [Density::Normal, Density::Compact] {
+        let style = Style::resolve(empty.path(), "terminal", density).unwrap();
+        // The compact overlay comes last, so its declaration is the one in force.
+        let css = style.tokens_css();
+        let mut sizes = 0;
+        for role in ["title", "heading", "body", "label"] {
+            let px: u32 = css
+                .rsplit_once(&format!("--size-{role}:"))
+                .unwrap()
+                .1
+                .split_once("px")
+                .unwrap()
+                .0
+                .trim()
+                .parse()
+                .unwrap();
+            assert!(px >= 24, "{density:?} {role} is {px}px");
+            sizes += 1;
+        }
+        assert_eq!(sizes, 4);
+    }
+}
+
+fn luminance([r, g, b]: [u8; 3]) -> f64 {
+    let lin = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+#[test]
+fn the_terminal_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
+    let empty = tempfile::tempdir().unwrap();
+    let style = Style::resolve(empty.path(), "terminal", Density::Normal).unwrap();
+    let tokens = style.color_tokens();
+    let rgb = |name: &str| tokens.iter().find(|t| t.name == name).unwrap().rgb;
+    for (text, on) in [
+        (
+            "--color-fg",
+            vec![
+                "--color-bg",
+                "--fill-panel",
+                "--fill-added",
+                "--fill-removed",
+            ],
+        ),
+        (
+            "--color-accent",
+            vec![
+                "--color-bg",
+                "--fill-panel",
+                "--fill-added",
+                "--fill-removed",
+            ],
+        ),
+        ("--color-muted", vec!["--color-bg", "--fill-panel"]),
+    ] {
+        for surface in on {
+            let ratio = contrast(rgb(text), rgb(surface));
+            assert!(ratio >= 4.5, "{text} on {surface} is {ratio:.2}:1");
+        }
     }
 }
 

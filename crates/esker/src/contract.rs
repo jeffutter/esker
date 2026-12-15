@@ -238,9 +238,11 @@ The project's styles/<name>/ is used first, then the styles built into esker. A 
 directory that is broken is an error; it does not fall back to a built-in of the same name.
 `esker docs style <name>` prints that style's STYLE.md and nothing else.
 Every style follows the rules in `esker docs readability`.
-The built-in style is `paper`. `esker init` names it in video.toml and writes a copy to
-styles/paper/, which you may edit. Its sample scenes are in styles/paper/scenes/: read them, or
-copy one scene.ts into scenes/<id>/ to run it. They use its tokens, not raw colours.
+The built-in styles are `paper` (concept sketches) and `terminal` (code walkthroughs). A video
+can name either with no styles/ directory; `esker docs style <name>` prints its guidance.
+`esker init` names `paper` in video.toml and writes a copy to styles/paper/, which you may edit.
+A style's sample scenes are in its scenes/ directory (styles/paper/scenes/ after init): read
+them, or copy one scene.ts into scenes/<id>/ to run it. They use its tokens, not raw colours.
 
 Density. For dense technical scenes, set `density = "compact"` in video.toml (beside `style`;
 the default is "normal"). compact.css is then appended after tokens.css, so the properties it

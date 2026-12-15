@@ -333,7 +333,7 @@ enum Command {
     Docs {
         /// author, scene, rules, kit, types, preview, timing, timing-file, voice, layout, layout-measure, style, shapes, comments or readability.
         topic: Option<String>,
-        /// With `style`: print only that style's STYLE.md. With `author`: the style to include (default paper). Project styles come first, then built-in.
+        /// With `style`: print only that style's STYLE.md. With `author`: the style to include (default paper; built-ins: paper, terminal). Project styles come first, then built-in.
         name: Option<String>,
     },
 }

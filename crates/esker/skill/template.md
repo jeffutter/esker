@@ -15,7 +15,7 @@ Fixed values:
    report `layout`,
    `still`, `verify` and `render` as not run.
 2. Run `esker init <dir> --blank`, outside any git repository unless the user names a place. It
-   writes one empty scene, `main`, and the style `paper` in `styles/paper/`.
+   writes one empty scene, `main`, and the style `paper` in `styles/paper/`; `esker docs style terminal` shows the other built-in, for code.
 3. Read `esker docs author`. It holds the scene and kit declarations and the style `paper`. Open
    another topic (`esker docs` lists them) or a schema (`esker schema`, such as
    `esker schema timing`) only when a step or an error needs it.

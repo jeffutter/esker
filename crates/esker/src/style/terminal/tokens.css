@@ -1,0 +1,43 @@
+/* A dark terminal. Fonts are bundled with the style; nothing is fetched from the network.
+   Contrast (WCAG): fg on bg 14.7, on panel 13.3, on added 9.8, on removed 10.7; accent on bg 10.2,
+   on panel 9.1, on added 6.7, on removed 7.4; muted on bg 7.8, on panel 7.0 (use muted on bg and
+   panel only). */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-style: normal;
+  src: url(fonts/jetbrains-mono-400.woff2) format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 700;
+  font-style: normal;
+  src: url(fonts/jetbrains-mono-700.woff2) format("woff2");
+}
+
+:root {
+  --color-bg: #14171f;
+  --color-fg: #e6e9f0;
+  --color-muted: #a3abbf;
+  --color-accent: #ffb454;
+  --fill-panel: #1c212c;
+  --fill-added: #1f3d2f;
+  --fill-removed: #4a2630;
+  --stroke: 4px;
+  --font-display: "JetBrains Mono", monospace;
+  --font-body: "JetBrains Mono", monospace;
+  --font-mono: "JetBrains Mono", monospace;
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 32px;
+  --space-4: 64px;
+  --margin-safe: 64px;
+  --size-title: 44px;
+  --size-heading: 44px;
+  --size-body: 32px;
+  --size-label: 24px;
+}
+:host {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}

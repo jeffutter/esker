@@ -1,0 +1,8 @@
+/* Compact density (`density = "compact"` in video.toml): smaller type for dense code scenes, never
+   below the 24px floor. Appended after tokens.css, so anything declared here wins. */
+:root {
+  --size-title: 40px;
+  --size-heading: 40px;
+  --size-body: 28px;
+  --size-label: 24px;
+}
