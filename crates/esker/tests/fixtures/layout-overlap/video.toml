@@ -53,3 +53,9 @@ id = "small"
 
 [[scene]]
 id = "small-ok"
+
+[[scene]]
+id = "contrast"
+
+[[scene]]
+id = "contrast-ok"

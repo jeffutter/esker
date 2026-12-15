@@ -10,6 +10,8 @@
 // A `stroke-text` finding is an outline (an svg stroke, or the border of an HTML element with no
 // background) that runs through a text box; only the stroke is measured, so the outline around a
 // label is clean. An `overflowing-text` finding is text that leaves its visual box.
+// A `low-contrast` finding is text under the WCAG contrast ratio against a background that
+// resolves to one opaque colour.
 // A `clipped-shape` finding is an svg shape (stroke included) cut by the svg that holds it.
 // A text box is one line fragment, as wide as the line and as tall as the glyph ink of its
 // string, not the taller font box, so normally spaced lines do not overlap.
@@ -553,8 +555,144 @@
 	};
 	const floor = (MIN_FONT * h) / 720;
 	for (const t of textItems) {
-		const size = parseFloat(getComputedStyle(t.el).fontSize) * drawnScale(t.el);
-		if (size < floor - 0.01) push("small-text", [asText(t)], t.texts.reduce((s, r) => s + area(r), 0));
+		t.size = parseFloat(getComputedStyle(t.el).fontSize) * drawnScale(t.el);
+		if (t.size < floor - 0.01) push("small-text", [asText(t)], t.texts.reduce((s, r) => s + area(r), 0));
+	}
+
+	// 6c: text whose contrast with its background is below WCAG 2.x SC 1.4.3: 4.5:1, or 3:1 for
+	// large text (at least 18pt = 24px, or 14pt = 18.67px and bold, scaled with the canvas height
+	// like small-text's floor). Nothing is reported unless the text colour and one opaque background
+	// colour are both known: a gradient, picture, canvas, video, blend mode, filter or an
+	// element with its own opacity in the way, a background that differs between the sampled
+	// points of the text, or a colour form that is not rgb()/srgb, all stay silent. Text shadows
+	// are not modelled; text with a stroke is skipped.
+	const parseColor = (c) => {
+		let m = c.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+)(%?)\s*)?\)$/);
+		if (m) {
+			const a = m[4] === undefined ? 1 : parseFloat(m[4]) / (m[5] ? 100 : 1);
+			return { r: +m[1], g: +m[2], b: +m[3], a };
+		}
+		m = c.match(/^color\(srgb\s+([\d.e-]+)\s+([\d.e-]+)\s+([\d.e-]+)\s*(?:\/\s*([\d.]+)(%?)\s*)?\)$/);
+		if (m) {
+			const a = m[4] === undefined ? 1 : parseFloat(m[4]) / (m[5] ? 100 : 1);
+			return { r: m[1] * 255, g: m[2] * 255, b: m[3] * 255, a };
+		}
+		return null;
+	};
+	const over = (top, base) => ({
+		r: top.r * top.a + base.r * (1 - top.a),
+		g: top.g * top.a + base.g * (1 - top.a),
+		b: top.b * top.a + base.b * (1 - top.a),
+		a: 1,
+	});
+	const chainOpaque = (el) => {
+		for (let e = el; e; e = parentOf(e)) if (getComputedStyle(e).opacity !== "1") return false;
+		return true;
+	};
+	const foreground = (t) => {
+		const cs = getComputedStyle(t.el);
+		let c;
+		let a = parseFloat(cs.opacity);
+		if (t.el instanceof SVGElement) {
+			if (cs.fill.startsWith("url(")) return null;
+			if (paints(cs.stroke) && parseFloat(cs.strokeWidth) > 0 && parseFloat(cs.strokeOpacity) > 0) return null;
+			c = parseColor(cs.fill);
+			a *= parseFloat(cs.fillOpacity);
+		} else {
+			if (parseFloat(cs.webkitTextStrokeWidth) > 0) return null;
+			c = parseColor(cs.webkitTextFillColor);
+		}
+		const parent = parentOf(t.el);
+		if (!c || !(a >= 0) || (parent && !chainOpaque(parent))) return null;
+		return { ...c, a: c.a * a };
+	};
+	// Whether an element paints anything of its own (a background, a fill, a picture).
+	const drawsAnything = (e) => {
+		if (MEDIA.has(e.localName)) return true;
+		const cs = getComputedStyle(e);
+		if (e instanceof SVGElement) {
+			if (e.localName === "image" || e.localName === "use") return true;
+			if (!FILLED.has(e.localName)) return false;
+			return (paints(cs.fill) && parseFloat(cs.fillOpacity) > 0) ||
+				(paints(cs.stroke) && parseFloat(cs.strokeOpacity) > 0 && parseFloat(cs.strokeWidth) > 0);
+		}
+		return cs.backgroundImage !== "none" || alpha(cs.backgroundColor) > 0;
+	};
+	// The one opaque colour behind the text at a point, or null when it cannot be told.
+	const backdrop = (t, x, y) => {
+		const hit = t.el.getRootNode().elementsFromPoint(x, y);
+		const at = hit.indexOf(t.el);
+		if (at < 0) return null;
+		for (const e of hit.slice(0, at)) if (!t.el.contains(e) && drawsAnything(e)) return null;
+		const stack = hit.slice(at);
+		const seen = new Set(stack);
+		for (let e = parentOf(stack[stack.length - 1]); e; e = parentOf(e)) if (!seen.has(e)) stack.push(e);
+		const layers = [];
+		let base = null;
+		for (const e of stack) {
+			const cs = getComputedStyle(e);
+			if (MEDIA.has(e.localName)) return null;
+			if (cs.mixBlendMode !== "normal" || cs.filter !== "none" || cs.backdropFilter !== "none") return null;
+			if (cs.opacity !== "1" && (e !== t.el || alpha(cs.backgroundColor) > 0)) return null;
+			let layer = null;
+			if (e instanceof SVGElement && e.localName !== "svg") {
+				if (e === t.el || e.contains(t.el)) continue;
+				if (FILLED.has(e.localName)) {
+					if (cs.fill === "none") continue;
+					layer = parseColor(cs.fill);
+					if (!layer) return null;
+					layer.a *= parseFloat(cs.fillOpacity);
+				} else if (e.localName === "g" || e.localName === "foreignobject") {
+					continue;
+				} else {
+					return null;
+				}
+			} else {
+				if (cs.backgroundImage !== "none") return null;
+				layer = parseColor(cs.backgroundColor);
+				if (!layer) return null;
+			}
+			if (!(layer.a > 0)) continue;
+			if (layer.a >= 1) {
+				base = layer;
+				break;
+			}
+			layers.push(layer);
+		}
+		if (!base) return null;
+		for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+		return base;
+	};
+	const lin = (v) => {
+		v /= 255;
+		return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+	};
+	const luminance = (c) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+	const LARGE = 24;
+	const LARGE_BOLD = (14 * 96) / 72;
+	for (const t of textItems) {
+		const fg = foreground(t);
+		if (!fg || !(fg.a > 0)) continue;
+		let bg = null;
+		let known = true;
+		for (const [x, y] of samples(t)) {
+			const c = backdrop(t, x, y);
+			if (!c || (bg && (Math.abs(c.r - bg.r) > 0.5 || Math.abs(c.g - bg.g) > 0.5 || Math.abs(c.b - bg.b) > 0.5))) {
+				known = false;
+				break;
+			}
+			bg = c;
+		}
+		if (!known || !bg) continue;
+		const l1 = luminance(over(fg, bg));
+		const l2 = luminance(bg);
+		const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+		const bold = parseInt(getComputedStyle(t.el).fontWeight, 10) >= 700;
+		const scale = h / 720;
+		const large = t.size >= LARGE * scale - 0.01 || (bold && t.size >= LARGE_BOLD * scale - 0.01);
+		if (ratio < (large ? 3 : 4.5) - 1e-6) {
+			push("low-contrast", [asText(t)], t.texts.reduce((s, r) => s + area(r), 0));
+		}
 	}
 
 	// 7: an svg shape whose geometry, stroke included, falls outside an outermost svg that clips

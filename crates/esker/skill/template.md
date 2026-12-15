@@ -97,6 +97,8 @@ Fixed values:
     - For `stroke-text`, move the line or the label. For `overflowing-text`, widen the box,
       shorten the text or wrap it. For `small-text`, make the text at least 24px as drawn (after
       viewBox scaling) or shorten it.
+      For `low-contrast`, change the text or background colour until the ratio is at least 4.5:1
+      (3:1 for text of 24px or more, or 18.67px and bold).
     - `--min-area` (default 100 square pixels) sets the smallest overlap reported.
 12. Read every tile of the sheet (`esker still --sheet --dir <dir>` writes it again). The pictures
     alone must show each scene's sentence. Where a tile is too small to judge, or a beat is still

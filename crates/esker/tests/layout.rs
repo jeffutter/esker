@@ -321,6 +321,30 @@ fn text_drawn_below_24px_is_small_text_and_data_overlap_ok_silences_it() {
 }
 
 #[test]
+fn low_contrast_text_is_found_and_unresolved_backgrounds_and_the_opt_out_are_not() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "contrast"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        [
+            "low-contrast div#bold",
+            "low-contrast div#large",
+            "low-contrast div#layered > div",
+            "low-contrast div#normal",
+            "low-contrast svg#s > text",
+            "small-text div#bold",
+            "small-text div#normal",
+        ]
+    );
+    let (code, v) = json(&["--scene", "contrast-ok"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+}
+
+#[test]
 fn a_gradient_filled_shape_painted_over_text_is_found() {
     if !has_browser() {
         return;
@@ -501,9 +525,10 @@ fn normally_spaced_lines_are_clean_and_colliding_lines_are_found() {
     }
 }
 
-/// The sample scenes `esker init` writes (paper style) have no text under 24px, in either density.
+/// The sample scenes `esker init` writes (paper style) have no findings (no text under 24px, no
+/// low contrast), in either density.
 #[test]
-fn the_init_sample_scenes_have_no_small_text_at_either_density() {
+fn the_init_sample_scenes_have_no_findings_at_either_density() {
     if !has_browser() {
         return;
     }

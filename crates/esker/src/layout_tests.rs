@@ -208,7 +208,9 @@ fn plan_uses_the_marks_of_each_scene_and_can_pick_one_scene() {
             ("spill", &[0, 700, 1367][..]),
             ("spill-clean", &[0, 700, 1367][..]),
             ("small", &[0, 700, 1367][..]),
-            ("small-ok", &[0, 700, 1367][..])
+            ("small-ok", &[0, 700, 1367][..]),
+            ("contrast", &[0, 700, 1367][..]),
+            ("contrast-ok", &[0, 700, 1367][..])
         ]
     );
     let one = plan(&video, &dir, Some("clean"), DEFAULT_MIN_AREA).unwrap();

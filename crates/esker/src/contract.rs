@@ -634,6 +634,8 @@ frame, and these are reported:
                 on every svg, so this needs a scene's own `svg { overflow: hidden }`
   small-text    text drawn smaller than 24px on a 720 high canvas (36px at 1080); make it larger,
                 or mark an intended small text `data-overlap-ok`
+  low-contrast  text whose colour is below 4.5:1 against its background (3:1 for large text);
+                change the text or background colour, or mark intended text `data-overlap-ok`
 
 A finding whose text is completely hidden behind an opaque element goes in a separate `covered`
 list, which does not set the exit code. A covered element is still in the page: delete it if it is
@@ -707,6 +709,17 @@ roots:
                 the canvas height. Smaller is reported, exactly 24px is not. `overlap_area` is
                 the area of the text's boxes; --min-area does not apply. `data-overlap-ok` silences
                 it.
+  low-contrast  the WCAG 2.x contrast ratio (SC 1.4.3, relative luminance of the sRGB colours) of
+                the text colour, with its opacity, over the background behind it: the opaque
+                colour found by walking down what the browser paints under the text, compositing
+                translucent layers. Large text needs 3:1: at least 24px (18pt) at a canvas 720
+                high, or 18.67px (14pt) and bold, both growing with the canvas height. Everything
+                else needs 4.5:1. Below is reported, exactly the minimum is not. Nothing is
+                reported when the background cannot be resolved to one colour: a gradient,
+                image, canvas, video, filter or blend mode behind, an element with opacity below
+                1 around it, or a background that differs across the text. Text shadows are not
+                modelled and text with a stroke is skipped. `overlap_area` is the area of the
+                text's boxes; --min-area does not apply. `data-overlap-ok` silences it.
 
 Not checked by stroke-text: <use> and <symbol> artwork, canvas drawings, strokes with
 pointer-events: none, and the borders of rotated or skewed elements. For overflowing-text a box is an
@@ -958,6 +971,7 @@ mod tests {
             "stroke-text",
             "overflowing-text",
             "small-text",
+            "low-contrast",
             "overflow: visible",
         ] {
             assert!(t.contains(w), "doc {w}");
@@ -971,6 +985,7 @@ mod tests {
             "stroke-text",
             "overflowing-text",
             "small-text",
+            "low-contrast",
             "overflow",
         ] {
             assert!(skill.contains(w), "skill {w}");
