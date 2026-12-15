@@ -69,3 +69,6 @@ Starting values, from the approved mockups:
 
 - Code highlighting: consider a syntax highlighting library for `terminal` in place of
   hand-marked spans. It must give the same frames on every render.
+  Evaluated in EXP-90 and rejected: every candidate (highlight.js, Prism, Shiki, syntect,
+  tree-sitter-highlight) adds a bundle, grammars or an injection path that costs more than the
+  few spans a 4 to 6 line scene needs. Keep hand-marked spans; revisit if scenes show long listings.
