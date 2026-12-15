@@ -95,7 +95,8 @@ Fixed values:
       reported early, so read the times.
     - Delete anything listed as `covered` that should not be in the scene.
     - For `stroke-text`, move the line or the label. For `overflowing-text`, widen the box,
-      shorten the text or wrap it.
+      shorten the text or wrap it. For `small-text`, make the text at least 24px as drawn (after
+      viewBox scaling) or shorten it.
     - `--min-area` (default 100 square pixels) sets the smallest overlap reported.
 12. Read every tile of the sheet (`esker still --sheet --dir <dir>` writes it again). The pictures
     alone must show each scene's sentence. Where a tile is too small to judge, or a beat is still

@@ -632,6 +632,8 @@ frame, and these are reported:
   clipped-text  text is cut off by overflow: hidden, clip, auto or scroll
   clipped-shape an svg shape reaches outside an <svg> that clips. esker sets `overflow: visible`
                 on every svg, so this needs a scene's own `svg { overflow: hidden }`
+  small-text    text drawn smaller than 24px on a 720 high canvas (36px at 1080); make it larger,
+                or mark an intended small text `data-overlap-ok`
 
 A finding whose text is completely hidden behind an opaque element goes in a separate `covered`
 list, which does not set the exit code. A covered element is still in the page: delete it if it is
@@ -699,6 +701,12 @@ roots:
                 of the shape's box; miter spikes, markers and vector-effect non-scaling-stroke are
                 not modelled, and nested svg elements are not checked. A thin stroke cut off a
                 small shape can fall below --min-area.
+  small-text    the computed font size times the scale the text is drawn at: the svg screen matrix
+                (viewBox and transform attributes) for svg text, the CSS transform and scale of
+                each ancestor for HTML text. The floor is 24px at a canvas 720 high and grows with
+                the canvas height. Smaller is reported, exactly 24px is not. `overlap_area` is
+                the area of the text's boxes; --min-area does not apply. `data-overlap-ok` silences
+                it.
 
 Not checked by stroke-text: <use> and <symbol> artwork, canvas drawings, strokes with
 pointer-events: none, and the borders of rotated or skewed elements. For overflowing-text a box is an
@@ -949,6 +957,7 @@ mod tests {
             "clipped-shape",
             "stroke-text",
             "overflowing-text",
+            "small-text",
             "overflow: visible",
         ] {
             assert!(t.contains(w), "doc {w}");
@@ -961,6 +970,7 @@ mod tests {
             "clipped-shape",
             "stroke-text",
             "overflowing-text",
+            "small-text",
             "overflow",
         ] {
             assert!(skill.contains(w), "skill {w}");

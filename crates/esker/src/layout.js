@@ -532,6 +532,31 @@
 		}
 	}
 
+	// 6b: text rendered smaller than 24px on a 720 high canvas (the floor grows with the canvas
+	// height). The size is the computed font size times the scale the text is drawn at: the screen
+	// matrix for svg text (viewBox and transform attributes), the CSS transform and scale of each
+	// HTML ancestor up to the first svg (foreignObject), whose screen matrix then covers the rest.
+	const MIN_FONT = 24;
+	const matScale = (m) => Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+	const drawnScale = (el) => {
+		let scale = 1;
+		for (let e = el; e; e = parentOf(e)) {
+			if (e instanceof SVGElement) return scale * matScale(e.getScreenCTM?.() ?? new DOMMatrix());
+			const cs = getComputedStyle(e);
+			if (cs.transform !== "none") scale *= matScale(new DOMMatrixReadOnly(cs.transform));
+			if (cs.scale !== "none") {
+				const [sx, sy = sx] = cs.scale.split(" ").map(parseFloat);
+				scale *= Math.sqrt(Math.abs(sx * sy));
+			}
+		}
+		return scale;
+	};
+	const floor = (MIN_FONT * h) / 720;
+	for (const t of textItems) {
+		const size = parseFloat(getComputedStyle(t.el).fontSize) * drawnScale(t.el);
+		if (size < floor - 0.01) push("small-text", [asText(t)], t.texts.reduce((s, r) => s + area(r), 0));
+	}
+
 	// 7: an svg shape whose geometry, stroke included, falls outside an outermost svg that clips
 	// (esker sets overflow visible, so this needs a scene to turn clipping back on). The stroke is
 	// estimated as half the stroke width times the CTM scale on every side; miter spikes, markers

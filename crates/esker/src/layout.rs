@@ -34,7 +34,7 @@ pub struct LayoutRect {
 pub struct LayoutFinding {
     pub scene: String,
     /// `text-text`, `text-media`, `stroke-text`, `off-canvas`, `overflowing-text`,
-    /// `clipped-text` or `clipped-shape`.
+    /// `clipped-text`, `clipped-shape` or `small-text`.
     pub kind: String,
     /// Scene-local times at which it was seen, ascending.
     pub times_ms: Vec<Ms>,

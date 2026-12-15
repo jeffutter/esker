@@ -47,3 +47,9 @@ id = "spill"
 
 [[scene]]
 id = "spill-clean"
+
+[[scene]]
+id = "small"
+
+[[scene]]
+id = "small-ok"

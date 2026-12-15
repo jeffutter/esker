@@ -301,6 +301,26 @@ fn text_spilling_out_of_its_box_is_found_and_text_that_fits_is_not() {
 }
 
 #[test]
+fn text_drawn_below_24px_is_small_text_and_data_overlap_ok_silences_it() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v) = json(&["--scene", "small"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        [
+            "small-text div#css",
+            "small-text div#tf",
+            "small-text svg#vb > text",
+        ]
+    );
+    let (code, v) = json(&["--scene", "small-ok"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+}
+
+#[test]
 fn a_gradient_filled_shape_painted_over_text_is_found() {
     if !has_browser() {
         return;
@@ -478,6 +498,30 @@ fn normally_spaced_lines_are_clean_and_colliding_lines_are_found() {
             ],
             "{density}"
         );
+    }
+}
+
+/// The sample scenes `esker init` writes (paper style) have no text under 24px, in either density.
+#[test]
+fn the_init_sample_scenes_have_no_small_text_at_either_density() {
+    if !has_browser() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    let o = common::esker().arg("init").arg(&dir).output().unwrap();
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    let config = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    for density in ["", "density = \"compact\"\n"] {
+        std::fs::write(dir.join("video.toml"), format!("{density}{config}")).unwrap();
+        let o = common::esker()
+            .args(["--json", "layout"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+        assert_eq!(o.status.code(), Some(0), "{density}{v}");
+        assert!(v["findings"].as_array().unwrap().is_empty(), "{density}{v}");
     }
 }
 

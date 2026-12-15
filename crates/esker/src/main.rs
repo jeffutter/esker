@@ -273,7 +273,7 @@ enum Command {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
-    /// Measure each scene's boxes at sampled times; report overlaps, strokes through text, spilling or clipped text and off-canvas elements; exit 1 on findings.
+    /// Measure each scene's boxes at sampled times; report overlaps, strokes through text, spilling or clipped text, text under 24px and off-canvas elements; exit 1 on findings.
     #[belay(reads)]
     Layout {
         /// The project directory (holds video.toml).
