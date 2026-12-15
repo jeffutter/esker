@@ -1,1 +1,0 @@
-The renderer seeks, it never waits. Every beat has a name and a timestamp. In version three point five, the llama-swap proxy loads Parakeet, then returns page-you-eye data as jason. That takes about forty two milliseconds, which is fast enough.

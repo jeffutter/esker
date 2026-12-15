@@ -114,7 +114,7 @@ macro_rules! row {
     };
 }
 
-// The "ok" rows of probes/mac/deny.mjs. The infinite animation repeats every 800 ms,
+// Browser features that must follow a seek. The infinite animation repeats every 800 ms,
 // so 0 and 1600 would match but 0, 500, 1000, 1500 are all different phases.
 row!(typed_scene_with_every_surface, "runtime-ts", 4);
 row!(css_animation, "rt-css-animation", 4);

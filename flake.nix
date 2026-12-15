@@ -19,7 +19,7 @@
         pkgs = import nixpkgs { inherit system; overlays = [ (import rust-overlay) ]; };
         craneLib = (crane.mkLib pkgs).overrideToolchain (p: p.rust-bin.stable.latest.default);
 
-        # Playwright's build of chrome-headless-shell, the same one the probes were measured with.
+        # Playwright's build of chrome-headless-shell.
         # The revision directory is not stable, so the path is a shell glob resolved at build or
         # shell-entry time, never at eval time.
         browserGlob =
