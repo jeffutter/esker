@@ -20,6 +20,16 @@
 //! scene that is not seek-pure. A scene with a single sampled frame is still
 //! covered, because the two renderings run at different wall-clock times.
 //!
+//! Frames are compared by hash first. Chromium does not rasterize a transform-animated element
+//! the same way after different seek histories: the anti-aliased edge of a scaling bar or a
+//! rising line moves by a fraction of a pixel, which flips a few hundred edge pixels, some of them
+//! by nearly the full range (measured: up to 214 of 255 on a channel, under 0.05% of a 720p
+//! frame). Frames whose hashes differ are therefore decoded and compared per pixel, and count as
+//! differing only if more than `MAX_CHANGED` of the pixels differ by more than `NOISE`. Impurity a
+//! scene can cause (a clock, a random value, state carried between seeks) moves fills and whole
+//! lines of text, which changes far more of the frame than that. A change smaller than the budget,
+//! such as one small glyph, is not caught.
+//!
 //! Scenes are verified several at a time, each with its own pair of browsers.
 //!
 //! Input is a timing file, the same as `render`. The plan has verify take a
@@ -92,18 +102,50 @@ pub(crate) fn perturbed_order(indices: &[u32]) -> Vec<u32> {
     order
 }
 
-fn hash(png: &[u8]) -> [u8; 32] {
-    Sha256::digest(png).into()
+/// A channel that differs by no more than this (of 255) is not a changed pixel.
+const NOISE: u8 = 16;
+/// The share of a frame's pixels that may change before the frame counts as differing.
+const MAX_CHANGED: f64 = 0.001;
+
+/// Whether two PNGs show different pictures: not byte-equal, and more than `MAX_CHANGED` of the
+/// pixels have a channel off by more than `NOISE`. Anything that cannot be decoded as 8-bit pixels of equal size and layout
+/// counts as different.
+pub(crate) fn frames_differ(a: &[u8], b: &[u8]) -> bool {
+    if Sha256::digest(a) == Sha256::digest(b) {
+        return false;
+    }
+    fn decode(png: &[u8]) -> Option<(png::OutputInfo, Vec<u8>)> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+        decoder.set_transformations(png::Transformations::EXPAND);
+        let mut reader = decoder.read_info().ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut buf).ok()?;
+        buf.truncate(info.buffer_size());
+        (info.bit_depth == png::BitDepth::Eight).then_some((info, buf))
+    }
+    let (Some((ia, pa)), Some((ib, pb))) = (decode(a), decode(b)) else {
+        return true;
+    };
+    if ia.width != ib.width || ia.height != ib.height || ia.color_type != ib.color_type {
+        return true;
+    }
+    let channels = ia.color_type.samples();
+    let changed = pa
+        .chunks_exact(channels)
+        .zip(pb.chunks_exact(channels))
+        .filter(|(x, y)| x.iter().zip(*y).any(|(p, q)| p.abs_diff(*q) > NOISE))
+        .count();
+    changed as f64 > MAX_CHANGED * (ia.width as f64 * ia.height as f64)
 }
 
-/// Hashes of `order`'s frames, in that order. `gap` pauses between frames.
-async fn render_hashes(
+/// PNGs of `order`'s frames, in that order. `gap` pauses between frames.
+async fn render_frames(
     browser: &Path,
     timing: &Timing,
     scene: usize,
     order: &[u32],
     gap: Option<Duration>,
-) -> Result<Vec<[u8; 32]>, RenderError> {
+) -> Result<Vec<Vec<u8>>, RenderError> {
     let sc = &timing.scenes[scene];
     let stage = Stage::launch(browser, &sc.dir, timing.size)
         .await
@@ -114,7 +156,7 @@ async fn render_hashes(
             tokio::time::sleep(g).await;
         }
         match stage.frame(i, timing.fps).await {
-            Ok(png) => out.push(hash(&png)),
+            Ok(png) => out.push(png),
             Err(e) => {
                 let _ = stage.close().await;
                 return Err(stage_err(scene, &sc.dir, Some(i), e));
@@ -134,16 +176,16 @@ async fn verify_scene(
 ) -> Result<(usize, Vec<Difference>), RenderError> {
     let sc = &timing.scenes[scene];
     let indices = sample_indices(sc.frames, all);
-    let reference = render_hashes(browser, timing, scene, &indices, None).await?;
+    let reference = render_frames(browser, timing, scene, &indices, None).await?;
 
     tokio::time::sleep(GAP).await;
     let order = perturbed_order(&indices);
-    let perturbed = render_hashes(browser, timing, scene, &order, Some(GAP)).await?;
+    let perturbed = render_frames(browser, timing, scene, &order, Some(GAP)).await?;
 
     let mut differing = Vec::new();
     for (pos, &frame) in indices.iter().enumerate() {
         let k = order.iter().position(|&o| o == frame).expect("permutation");
-        if reference[pos] != perturbed[k] {
+        if frames_differ(&reference[pos], &perturbed[k]) {
             differing.push(Difference {
                 scene,
                 dir: sc.dir.clone(),

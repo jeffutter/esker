@@ -4,7 +4,7 @@
 
 use crate::check::scan_source;
 use crate::render::Timing;
-use crate::verify::{Options, perturbed_order, sample_indices, verify};
+use crate::verify::{Options, frames_differ, perturbed_order, sample_indices, verify};
 use std::path::{Path, PathBuf};
 
 fn fixtures() -> PathBuf {
@@ -93,4 +93,34 @@ async fn a_hidden_clock_read_is_flagged() {
     assert!(!r.differing.is_empty());
     assert!(r.differing.iter().all(|d| d.scene == 0));
     assert!(r.differing[0].dir.ends_with("verify-hidden-clock"));
+}
+
+/// A 100x100 RGB PNG of mid grey with `changed` pixels (from the top-left, row by row) set to white.
+fn grey_png(changed: usize) -> Vec<u8> {
+    let mut px = vec![128u8; 100 * 100 * 3];
+    px[..changed * 3].fill(255);
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, 100, 100);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(&px).unwrap();
+    out
+}
+
+#[test]
+fn a_few_changed_edge_pixels_are_rasterization_noise() {
+    // 10 of 10000 pixels is 0.1%, the budget.
+    assert!(!frames_differ(&grey_png(0), &grey_png(0)));
+    assert!(!frames_differ(&grey_png(0), &grey_png(10)));
+}
+
+#[test]
+fn more_changed_pixels_than_the_budget_are_a_difference() {
+    assert!(frames_differ(&grey_png(0), &grey_png(11)));
+    assert!(frames_differ(&grey_png(0), &grey_png(500)));
+}
+
+#[test]
+fn undecodable_or_differently_sized_frames_differ() {
+    assert!(frames_differ(&grey_png(0), b"not a png"));
 }

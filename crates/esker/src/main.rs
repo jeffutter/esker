@@ -984,10 +984,7 @@ fn verify_command(
         ));
     }
     if report.differing.is_empty() {
-        text.push_str(&format!(
-            "verify: ok - {} frames identical\n",
-            report.sampled
-        ));
+        text.push_str(&format!("verify: ok - {} frames match\n", report.sampled));
     }
     let found = !report.differing.is_empty();
     let out = verify::VerifyOutput {
