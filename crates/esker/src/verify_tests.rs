@@ -109,14 +109,14 @@ fn grey_png(changed: usize) -> Vec<u8> {
 
 #[test]
 fn a_few_changed_edge_pixels_are_rasterization_noise() {
-    // 10 of 10000 pixels is 0.1%, the budget.
+    // 50 of 10000 pixels is 0.5%, the budget.
     assert!(!frames_differ(&grey_png(0), &grey_png(0)));
-    assert!(!frames_differ(&grey_png(0), &grey_png(10)));
+    assert!(!frames_differ(&grey_png(0), &grey_png(50)));
 }
 
 #[test]
 fn more_changed_pixels_than_the_budget_are_a_difference() {
-    assert!(frames_differ(&grey_png(0), &grey_png(11)));
+    assert!(frames_differ(&grey_png(0), &grey_png(51)));
     assert!(frames_differ(&grey_png(0), &grey_png(500)));
 }
 

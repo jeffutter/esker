@@ -23,12 +23,14 @@
 //! Frames are compared by hash first. Chromium does not rasterize a transform-animated element
 //! the same way after different seek histories: the anti-aliased edge of a scaling bar or a
 //! rising line moves by a fraction of a pixel, which flips a few hundred edge pixels, some of them
-//! by nearly the full range (measured: up to 214 of 255 on a channel, under 0.05% of a 720p
-//! frame). Frames whose hashes differ are therefore decoded and compared per pixel, and count as
-//! differing only if more than `MAX_CHANGED` of the pixels differ by more than `NOISE`. Impurity a
-//! scene can cause (a clock, a random value, state carried between seeks) moves fills and whole
-//! lines of text, which changes far more of the frame than that. A change smaller than the budget,
-//! such as one small glyph, is not caught.
+//! by nearly the full range (measured: up to 214 of 255 on a channel, and up to 0.12% of a 720p
+//! frame, on the built-in `layers` sample on macOS; on Linux CI a frame of the `pipeline` sample
+//! went past 0.1%). Frames whose hashes differ are therefore decoded and compared per pixel, and
+//! count as differing only if more than `MAX_CHANGED` of the pixels differ by more than `NOISE`.
+//! Impurity a scene can cause (a clock, a random value, state carried between seeks) moves fills
+//! and whole lines of text, which changes far more of the frame than that (a bar that drifts with
+//! a hidden clock changes 2% to 6%). A change smaller than the budget, such as one small glyph, is
+//! not caught.
 //!
 //! Scenes are verified several at a time, each with its own pair of browsers.
 //!
@@ -104,8 +106,9 @@ pub(crate) fn perturbed_order(indices: &[u32]) -> Vec<u32> {
 
 /// A channel that differs by no more than this (of 255) is not a changed pixel.
 const NOISE: u8 = 16;
-/// The share of a frame's pixels that may change before the frame counts as differing.
-const MAX_CHANGED: f64 = 0.001;
+/// The share of a frame's pixels that may change before the frame counts as differing. About four
+/// times the most rasterization noise measured, and a quarter of the least impurity measured.
+const MAX_CHANGED: f64 = 0.005;
 
 /// Whether two PNGs show different pictures: not byte-equal, and more than `MAX_CHANGED` of the
 /// pixels have a channel off by more than `NOISE`. Anything that cannot be decoded as 8-bit pixels of equal size and layout
