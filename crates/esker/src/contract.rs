@@ -632,9 +632,13 @@ mod tests {
         }
     }
 
+    fn skill_text() -> String {
+        crate::skill().generate().expect("the skill generates").0
+    }
+
     #[test]
     fn skill_covers_the_trial_gaps() {
-        let skill = include_str!("../../../skills/esker/SKILL.md");
+        let skill = skill_text();
         for w in [
             "index.html",
             "tail_ms",
@@ -653,7 +657,7 @@ mod tests {
 
     #[test]
     fn skill_has_layout_guidance() {
-        let skill = include_str!("../../../skills/esker/SKILL.md");
+        let skill = skill_text();
         for w in [
             "## Layout",
             "64px",
@@ -683,7 +687,7 @@ mod tests {
     #[test]
     fn layout_doc_and_skill_name_the_opt_out_and_threshold() {
         let t = docs("layout").unwrap();
-        let skill = include_str!("../../../skills/esker/SKILL.md");
+        let skill = skill_text();
         for w in [
             "data-overlap-ok",
             "--min-area",

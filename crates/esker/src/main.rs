@@ -931,8 +931,6 @@ fn doctor_command(cli: &Cli, install: bool) -> Result<doctor::DoctorReport, Main
 }
 
 /// The agent skill: `skill/template.md` with the command reference generated from the CLI.
-/// `skills/esker/SKILL.md` is its output; regenerate it with
-/// `cargo run -p esker -- skill > skills/esker/SKILL.md`.
 pub(crate) fn skill() -> Skill<'static> {
     Skill {
         tool: &TOOL,

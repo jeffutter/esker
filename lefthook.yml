@@ -31,5 +31,3 @@ pre-push:
       env:
         RUSTDOCFLAGS: "-D warnings"
       run: cargo doc --no-deps --workspace
-    skill:
-      run: cargo run -q -p esker -- skill --check skills/esker/SKILL.md

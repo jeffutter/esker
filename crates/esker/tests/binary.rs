@@ -25,10 +25,15 @@ fn binary_follows_the_contract() {
 }
 
 #[test]
-fn skill_check_reports_the_committed_file_current() {
-    let skill = concat!(env!("CARGO_MANIFEST_DIR"), "/../../skills/esker/SKILL.md");
+fn skill_check_reports_a_freshly_generated_file_current() {
+    let generated = common::esker().arg("skill").output().unwrap();
+    assert!(generated.status.success(), "{generated:?}");
+    let dir = tempfile::tempdir().unwrap();
+    let skill = dir.path().join("SKILL.md");
+    std::fs::write(&skill, generated.stdout).unwrap();
     let output = common::esker()
-        .args(["skill", "--check", skill])
+        .args(["skill", "--check"])
+        .arg(&skill)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
