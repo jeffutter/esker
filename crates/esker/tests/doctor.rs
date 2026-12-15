@@ -176,7 +176,7 @@ fn stderr_written_after_a_refused_devtools_url_is_reported() {
     let browser = common::browser_script(
         env.dir.path(),
         &format!(
-            "echo 'DevTools listening on ws://127.0.0.1:1/devtools/browser/x' >&2\n'{}' 0.2\necho 'mach port denied' >&2\nexit 1",
+            "echo 'DevTools listening on ws://127.0.0.1:1/devtools/browser/x' >&2\n'{}' 0.05\necho 'mach port denied' >&2\nexit 1",
             sleep_program().display()
         ),
     );
