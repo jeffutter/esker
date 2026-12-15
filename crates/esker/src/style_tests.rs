@@ -39,7 +39,8 @@ fn missing_style_names_the_directory_and_lists_available() {
     good(tmp.path(), "ink");
     let e = err(tmp.path(), "ghost");
     assert!(
-        e.contains("styles/ghost") && e.contains("available: blueprint, ink, paper, terminal"),
+        e.contains("styles/ghost")
+            && e.contains("available: blueprint, ink, ledger, paper, terminal"),
         "{e}"
     );
     assert!(e.contains("tokens.css and STYLE.md"), "{e}");
@@ -337,7 +338,7 @@ fn the_built_in_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
     // Per style: the surfaces each text colour is used on. Muted is kept off the coloured fills
     // of terminal, where it does not reach 4.5:1.
     type Uses<'a> = Vec<(&'a str, Vec<&'a str>)>;
-    let cases: [(&str, Uses); 2] = [
+    let cases: [(&str, Uses); 3] = [
         (
             "terminal",
             vec![
@@ -366,6 +367,12 @@ fn the_built_in_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
             "blueprint",
             ["--color-fg", "--color-accent", "--color-muted"]
                 .map(|text| (text, vec!["--color-bg", "--fill-box"]))
+                .into(),
+        ),
+        (
+            "ledger",
+            ["--color-fg", "--color-accent", "--color-muted"]
+                .map(|text| (text, vec!["--color-bg"]))
                 .into(),
         ),
     ];

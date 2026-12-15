@@ -1,0 +1,8 @@
+/* Compact density (`density = "compact"` in video.toml): smaller type for dense charts, never
+   below the 24px floor. Appended after tokens.css, so anything declared here wins. */
+:root {
+  --size-title: 48px;
+  --size-heading: 48px;
+  --size-body: 28px;
+  --size-label: 24px;
+}

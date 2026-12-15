@@ -84,6 +84,33 @@ const BUILT_IN: &[BuiltIn] = &[
         ],
     },
     BuiltIn {
+        name: "ledger",
+        tokens_css: include_str!("style/ledger/tokens.css"),
+        compact_css: include_str!("style/ledger/compact.css"),
+        style_md: include_str!("style/ledger/STYLE.md"),
+        scenes: &[
+            ("bars", include_str!("style/ledger/scenes/bars/scene.ts")),
+            (
+                "ranking",
+                include_str!("style/ledger/scenes/ranking/scene.ts"),
+            ),
+        ],
+        files: &[
+            (
+                "fonts/inter-400.woff2",
+                include_bytes!("style/ledger/fonts/inter-400.woff2"),
+            ),
+            (
+                "fonts/inter-700.woff2",
+                include_bytes!("style/ledger/fonts/inter-700.woff2"),
+            ),
+            (
+                "fonts/source-serif-4-700.woff2",
+                include_bytes!("style/ledger/fonts/source-serif-4-700.woff2"),
+            ),
+        ],
+    },
+    BuiltIn {
         name: "paper",
         tokens_css: include_str!("style/paper/tokens.css"),
         compact_css: include_str!("style/paper/compact.css"),

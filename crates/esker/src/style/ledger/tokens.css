@@ -1,0 +1,42 @@
+/* Ledger: dark ink on white, one burnt-orange accent. Fonts are bundled with the style; nothing is
+   fetched from the network. Contrast (WCAG) is checked by style_tests: fg, accent and muted each
+   pass 4.5:1 on bg. The bar fill is decoration only; never put text in it. */
+@font-face {
+  font-family: "Source Serif 4";
+  font-weight: 700;
+  font-style: normal;
+  src: url(fonts/source-serif-4-700.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-weight: 400;
+  font-style: normal;
+  src: url(fonts/inter-400.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-weight: 700;
+  font-style: normal;
+  src: url(fonts/inter-700.woff2) format("woff2");
+}
+
+:root {
+  --color-bg: #ffffff;
+  --color-fg: #17181a;
+  --color-muted: #5b6068;
+  --color-accent: #c2410c;
+  --fill-bar: #c3c7cd;
+  --stroke: 2px;
+  --font-display: "Source Serif 4", serif;
+  --font-body: "Inter", sans-serif;
+  --font-mono: "Inter", sans-serif;
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 40px;
+  --space-4: 80px;
+  --margin-safe: 80px;
+  --size-title: 56px;
+  --size-heading: 56px;
+  --size-body: 32px;
+  --size-label: 24px;
+}
