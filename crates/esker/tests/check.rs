@@ -542,9 +542,22 @@ fn check_reports_take_loudness_and_warns_about_a_jump() {
     );
     assert!(all.contains("scene b: speech level jumps"), "{all}");
 
+    // With no voice to run, the way out is another recording.
+    assert!(all.contains("takes/b.wav or takes/a.wav"), "{all}");
+    assert!(all.contains("speech_leveller = false"), "{all}");
+
     let text = check_with_path(dir, false, ffmpeg.parent().unwrap());
     let text = String::from_utf8_lossy(&text.stdout);
     assert!(text.contains("take b: "), "{text}");
+    assert!(!text.contains("drift"), "{text}");
+
+    let video = dir.join("video.toml");
+    let toml = std::fs::read_to_string(&video).unwrap();
+    std::fs::write(&video, format!("voice = \"x\"\n{toml}")).unwrap();
+    let out = check_with_path(dir, false, ffmpeg.parent().unwrap());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--scene b --force"), "{err}");
+    assert!(err.contains("--scene a`"), "{err}");
 
     // Takes but no ffmpeg: said, and not a failure.
     let out = check(dir, true);

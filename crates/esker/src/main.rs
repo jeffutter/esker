@@ -305,6 +305,9 @@ enum Command {
         /// Report missing and stale takes without calling a provider; exit 1 if any.
         #[arg(long)]
         dry_run: bool,
+        /// Make the take of --scene again even if it is fresh.
+        #[arg(long, requires = "scene", conflicts_with = "dry_run")]
+        force: bool,
     },
     /// List review comments (open and reopened; --all for every one), or add, resolve or reopen one.
     #[belay(reads)]
@@ -566,22 +569,50 @@ fn take_levels(
     let db = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:+.1} dB"));
     for t in &takes {
         text.push_str(&format!(
-            "take {}: {:.1} LUFS, drift {} ({} in the mix), jump at start {}\n",
+            "take {}: {:.1} LUFS, jump at start {}\n",
             t.scene,
             t.integrated_lufs,
-            db(t.source_drift_db),
-            db(t.drift_db),
             db(t.jump_db)
         ));
         if let Some(jump) = t.jump_db.filter(|j| j.abs() > speech::JUMP_WARN_DB) {
             warnings.push(Warning(format!(
-                "scene {}: speech level jumps {jump:+.1} dB at its start (more than {} dB)",
+                "scene {}: speech level jumps {jump:+.1} dB at its start (more than {} dB); {}",
                 t.scene,
-                speech::JUMP_WARN_DB
+                speech::JUMP_WARN_DB,
+                jump_remedy(dir, video, &t.scene)
             )));
         }
     }
     Ok(takes)
+}
+
+/// What can remove the level jump at the start of `scene`: a new take on either side of it. A
+/// jump is only measured when the scene before has a take, so there is one to name.
+fn jump_remedy(dir: &Path, video: &project::Video, scene: &str) -> String {
+    let previous = video
+        .scenes
+        .windows(2)
+        .find(|pair| pair[1].id == scene)
+        .map(|pair| pair[0].id.as_str())
+        .expect("a scene with a jump follows another");
+    let mut remedy = if video.voice.is_some() {
+        format!(
+            "make one of the two takes again with `esker voice {} --scene {scene} --force` \
+             (or `--scene {previous}`), then run check again",
+            dir.display()
+        )
+    } else {
+        format!(
+            "replace takes/{scene}.wav or takes/{previous}.wav with a new recording (and its \
+             .words.json), then run check again"
+        )
+    };
+    if !video.speech_leveller {
+        remedy.push_str(
+            "; removing `speech_leveller = false` from video.toml also evens out each take",
+        );
+    }
+    remedy
 }
 
 fn voice_command(
@@ -589,6 +620,7 @@ fn voice_command(
     dir: PathBuf,
     scene: Option<String>,
     dry_run: bool,
+    force: bool,
 ) -> Result<Output<Vec<voice::SceneReport>>, MainError> {
     let warnings: Vec<Warning> = voice::orphan_warnings(&dir)
         .into_iter()
@@ -599,6 +631,7 @@ fn voice_command(
         &dir,
         scene.as_deref(),
         dry_run,
+        force,
         &config,
         cli.env(),
         &cli.progress(),
@@ -1133,8 +1166,9 @@ fn main() -> ExitCode {
             dir,
             scene,
             dry_run,
+            force,
         } => {
-            let result = voice_command(&cli, dir, scene, dry_run);
+            let result = voice_command(&cli, dir, scene, dry_run, force);
             cli.finish(result)
         }
         Command::Schema { name } => cli.finish(

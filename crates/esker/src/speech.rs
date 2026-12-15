@@ -54,9 +54,10 @@ pub struct TakeReport {
     pub scene: String,
     /// Integrated loudness of the take file; -70 when it is silent or too short to measure.
     pub integrated_lufs: f64,
-    /// How much louder (positive) or quieter the take file ends than it starts.
+    /// How much louder (positive) or quieter the take file ends than it starts: the speech level
+    /// of its last 4 s minus that of its first 4 s, in dB. For information only; no threshold.
     pub source_drift_db: Option<f64>,
-    /// The same as it plays in the mix.
+    /// The same as it plays in the mix, also for information only.
     pub drift_db: Option<f64>,
     /// Level change in the mix from the end of the previous scene's speech to the start of this
     /// one's. Null for the first scene and next to a scene with no take.

@@ -126,6 +126,44 @@ fn dry_run_exits_1_while_takes_are_missing_or_stale_and_0_when_fresh() {
 }
 
 #[test]
+fn force_makes_one_fresh_take_again_and_needs_a_scene() {
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg missing: skipping");
+        return;
+    }
+    let stub = manifest().join("tests/fixtures/voice-basic/stub-provider.sh");
+    let p = Project::new(&stub.display().to_string());
+    assert_eq!(p.voice(&[]).status.code(), Some(0));
+    let calls = p.calls();
+
+    for args in [
+        &["--force"][..],
+        &["--scene", "intro", "--force", "--dry-run"],
+    ] {
+        assert_eq!(p.voice(args).status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(p.calls(), calls, "a rejected command calls no provider");
+
+    let modified = |id: &str| {
+        std::fs::metadata(p.dir.join(format!("takes/{id}.wav")))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    let before = ["intro", "middle", "outro"].map(modified);
+    let out = p.voice(&["--scene", "intro", "--force"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "intro: generated"
+    );
+    assert!(p.calls() > calls);
+    let after = ["intro", "middle", "outro"].map(modified);
+    assert_ne!(after[0], before[0]);
+    assert_eq!(after[1..], before[1..]);
+}
+
+#[test]
 fn unreachable_provider_is_unavailable_and_unknown_voice_is_usage() {
     let p = Project::new("/nonexistent/provider");
     let out = p.voice(&[]);

@@ -385,8 +385,10 @@ and work out the timing themselves; you do not write a timing file.
     [[effect]]
     file = "sounds/tick.wav"
     at = "intro:subtitle+0.3s"
-- `check` reports each take's loudness and its drift from first to last words, and warns when a
-  scene starts more than 3 dB louder or quieter than the previous one ended.
+- `check` reports each take's loudness and warns when a scene starts more than 3 dB louder or
+  quieter than the previous one ended. The warning says how to remove the jump: with a voice,
+  `esker voice <dir> --scene ID --force` on either of the two scenes. `check --json` also gives
+  each take's drift (last 4 s of speech minus first 4 s, dB); it has no threshold.
 - The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
 - The transition into a scene must fit inside that scene's take plus `tail_ms`; render says so
   and names `tail_ms` when it does not.
@@ -492,6 +494,11 @@ Config file, first that applies:
   NO_PROXY lists hosts to reach directly.
 - `base_url` is used literally: no $VAR or ~ expansion. Only `api_key_env` names an environment variable.
 - A key is named by `api_key_env = "OPENAI_API_KEY"` (the variable's name, never the value).
+- `esker voice <dir>` makes only missing and stale takes. `--scene ID --force` makes one scene's
+  take again although it is fresh (--force needs --scene). It replaces the old take, with no copy
+  kept; word times change, and marks resolve against the new ones. A provider with a fixed seed
+  can return the same audio: then change the seed (which makes every take stale) or edit the
+  narration. With the `file` provider, record again and then force.
 - With no config or no voice in video.toml, `esker voice` exits 2 (usage). The placeholder takes that
   `init` writes still render; say that no real narration was produced.
 "#;
