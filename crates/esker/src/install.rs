@@ -3,7 +3,7 @@
 //!
 //! The pinned zip's sha256 is compiled in and checked before anything is extracted. The download
 //! is made by this process, which does not set `com.apple.quarantine`, so no quarantine handling
-//! is needed (a browser-downloaded copy hangs on first launch; see PLAN-esker-maker.md).
+//! is needed (a browser-downloaded copy hangs on first launch).
 //!
 //! ESKER_BROWSER_URL and ESKER_BROWSER_SHA256 replace the source for a mirror or an
 //! air-gapped copy; both must be set together. This module reads no environment: the caller
