@@ -108,3 +108,27 @@ fn the_built_in_samples_pass_layout_and_verify_at_both_densities() {
         }
     }
 }
+
+#[test]
+fn docs_style_scenes_prints_the_samples_in_a_project_without_styles() {
+    for (style, samples) in STYLES {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = project(tmp.path(), style, samples, None);
+        assert!(!dir.join("styles").exists());
+        let out = common::esker()
+            .current_dir(&dir)
+            .args(["docs", "style", style, "--scenes"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{style}");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for sample in samples {
+            assert!(
+                text.contains(&format!("== scenes/{sample}/scene.ts ==")),
+                "{style} {sample}"
+            );
+        }
+        assert!(text.contains("export default"), "{style}");
+        assert!(!dir.join("styles").exists());
+    }
+}

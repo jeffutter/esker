@@ -40,7 +40,7 @@ The kit's `page()` and its classes apply these; start a scene there.
 
 ## Sample scenes
 
-In `styles/terminal/scenes/`; copy one into `scenes/<id>/` to start:
+Read them with `esker docs style terminal --scenes`; copy one into `scenes/<id>/` to start:
 
 - `diff`: a removed line and an added line on their fills, the accent bar landing on the change.
 - `walkthrough`: the accent bar steps down four lines of a function.

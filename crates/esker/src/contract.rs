@@ -156,7 +156,7 @@ pub fn contract() -> Contract {
         )
         .doc(
             "style",
-            "a style: tokens.css, STYLE.md, sample scenes; `docs style <name>` prints one STYLE.md",
+            "a style: tokens.css, STYLE.md, sample scenes; `docs style <name>` prints one STYLE.md, `--scenes` its sample scenes",
             STYLE_DOC,
         )
         .doc(
@@ -236,14 +236,16 @@ const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
 Select it in video.toml with `style = "<name>"`. The name is lowercase letters, digits and "-".
 The project's styles/<name>/ is used first, then the styles built into esker. A project
 directory that is broken is an error; it does not fall back to a built-in of the same name.
-`esker docs style <name>` prints that style's STYLE.md and nothing else.
+`esker docs style <name>` prints that style's STYLE.md and nothing else;
+`esker docs style <name> --scenes` prints its sample scenes' source instead.
 Every style follows the rules in `esker docs readability`.
 The built-in styles are `paper` (concept sketches), `terminal` (code walkthroughs),
 `blueprint` (systems diagrams), `ledger` (numbers and comparisons) and `poster` (talks and
 announcements). A video can name any with no styles/ directory; `esker docs style <name>` prints its guidance.
 `esker init` names `paper` in video.toml and writes a copy to styles/paper/, which you may edit.
-A style's sample scenes are in its scenes/ directory (styles/paper/scenes/ after init): read
-them, or copy one scene.ts into scenes/<id>/ to run it. They use its tokens, not raw colours.
+A style's sample scenes are in its scenes/ directory (styles/paper/scenes/ after init), and
+`esker docs style <name> --scenes` prints them for any style: read them, or copy one scene.ts into
+scenes/<id>/ to run it. They use its tokens, not raw colours.
 
 Density. For dense technical scenes, set `density = "compact"` in video.toml (beside `style`;
 the default is "normal"). compact.css is then appended after tokens.css, so the properties it

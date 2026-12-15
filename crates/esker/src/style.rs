@@ -654,3 +654,51 @@ pub fn style_md_reply(
         .map(|b| belay_cli::ContractReply::Body(b.style_md.to_string()))
         .ok_or_else(unknown)
 }
+
+/// The `docs style <name> --scenes` body: the source of each sample scene of that style, under a
+/// `== scenes/<id>/scene.ts ==` header, sorted by id. A project's own `styles/<name>/` is read when
+/// it exists (as `style_md_reply` does), else the built-in's embedded samples.
+pub fn sample_scenes_reply(
+    project_dir: &Path,
+    name: &str,
+) -> Result<belay_cli::ContractReply, belay_cli::ContractError> {
+    let unknown = || belay_cli::ContractError::Unknown {
+        kind: "style",
+        name: name.to_string(),
+        valid: available(project_dir).join(", "),
+    };
+    if check_name(name).is_err() {
+        return Err(unknown());
+    }
+    let dir = project_dir.join("styles").join(name);
+    let mut scenes: Vec<(String, String)> = Vec::new();
+    if dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(dir.join("scenes")) {
+            for entry in entries.flatten() {
+                if let Ok(src) = std::fs::read_to_string(entry.path().join("scene.ts")) {
+                    scenes.push((entry.file_name().to_string_lossy().into_owned(), src));
+                }
+            }
+        }
+    } else {
+        let b = BUILT_IN
+            .iter()
+            .find(|b| b.name == name)
+            .ok_or_else(unknown)?;
+        scenes.extend(
+            b.scenes
+                .iter()
+                .map(|(id, src)| ((*id).to_string(), (*src).to_string())),
+        );
+    }
+    scenes.sort();
+    let mut body = String::new();
+    for (id, src) in &scenes {
+        body.push_str(&format!("== scenes/{id}/scene.ts ==\n{src}"));
+        if !src.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push('\n');
+    }
+    Ok(belay_cli::ContractReply::Body(body))
+}

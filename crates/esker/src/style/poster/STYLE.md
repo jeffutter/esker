@@ -40,7 +40,7 @@ The kit's `page()` and its classes apply these; start a scene there.
 
 ## Sample scenes
 
-In `styles/poster/scenes/`; copy one into `scenes/<id>/` to start:
+Read them with `esker docs style poster --scenes`; copy one into `scenes/<id>/` to start:
 
 - `title`: a huge three-line title, one line in the accent, sliding in line by line.
 - `content`: a heading and three numbered rows, the layout described above.

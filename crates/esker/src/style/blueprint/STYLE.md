@@ -38,7 +38,7 @@ The kit's `page()` and its classes apply these; start a scene there.
 
 ## Sample scenes
 
-In `styles/blueprint/scenes/`; copy one into `scenes/<id>/` to start:
+Read them with `esker docs style blueprint --scenes`; copy one into `scenes/<id>/` to start:
 
 - `pipeline`: three boxes joined by arrows, the accent landing on the middle one.
 - `layers`: three stacked layers, the accent on the one the narration names.

@@ -335,6 +335,9 @@ enum Command {
         topic: Option<String>,
         /// With `style`: print only that style's STYLE.md. With `author`: the style to include (default paper; built-ins: paper, terminal, blueprint, ledger, poster). Project styles come first, then built-in.
         name: Option<String>,
+        /// With `style <name>`: print the source of that style's sample scenes instead of its STYLE.md.
+        #[arg(long)]
+        scenes: bool,
     },
 }
 
@@ -1182,7 +1185,20 @@ fn main() -> ExitCode {
                 .schema_reply(name.as_deref())
                 .map_err(MainError::from),
         ),
-        Command::Docs { topic, name } => cli.finish(match (topic.as_deref(), name.as_deref()) {
+        Command::Docs {
+            topic,
+            name,
+            scenes,
+        } => cli.finish(match (topic.as_deref(), name.as_deref()) {
+            (Some("style"), Some(name)) if scenes => {
+                style::sample_scenes_reply(Path::new("."), name).map_err(MainError::from)
+            }
+            _ if scenes => Err(belay_cli::ContractError::Unknown {
+                kind: "docs argument (--scenes needs `docs style <name>`)",
+                name: topic.unwrap_or_default(),
+                valid: "style".to_string(),
+            }
+            .into()),
             (Some("style"), Some(name)) => {
                 style::style_md_reply(Path::new("."), name).map_err(MainError::from)
             }

@@ -38,7 +38,7 @@ The kit's `page()` and its classes apply these; start a scene there.
 
 ## Sample scenes
 
-In `styles/ledger/scenes/`; copy one into `scenes/<id>/` to start:
+Read them with `esker docs style ledger --scenes`; copy one into `scenes/<id>/` to start:
 
 - `bars`: four horizontal bars with labelled values, the subject in the accent, growing in.
 - `ranking`: a before and after pair of bars per row, the subject row in the accent.

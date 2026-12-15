@@ -42,7 +42,7 @@ The kit's `page()` and its classes apply these; start a scene there.
 
 ## Sample scenes
 
-In `styles/paper/scenes/`; each shows a mechanism, and heat is pink in all three:
+Read them with `esker docs style paper --scenes`; each shows a mechanism, and heat is pink in all three:
 
 - `before-after`: a bimetal switch, flat and then bent, cutting the power.
 - `cutaway`: a kettle opened up, with the element heating, water rising and labels in the svg.
