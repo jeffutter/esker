@@ -1,30 +1,62 @@
-//! Still: write one frame of one scene as a PNG.
+//! Still: write frames of scenes as PNGs, one file each or tiled into one sheet.
 //!
-//! Callers see `resolve`, `still`, `Target`, `StillOutput` and `StillError`. Cue
-//! resolution, the default output path and the browser session are hidden here.
+//! Callers see `resolve`, `still`, `Target`, `StillOutput` and `StillError`. The `SCENE@TIME`
+//! grammar, cue resolution, the sheet's default sample times, the default output paths and the
+//! browser sessions are hidden here.
 //!
 //! The page is `scenes/<id>/index.html`, the same interim layout `render` and
 //! `verify` use until page assembly exists.
 
 use crate::atomic;
-use crate::project::Video;
+use crate::project::{Ms, Video};
+use crate::sheet::{self, SheetError, Tile};
 use crate::stage::{Stage, StageError};
 use belay_core::{Categorize, Category};
 use std::path::{Path, PathBuf};
 
-/// A validated request: the scene exists, the time resolved, the page is there.
+struct Shot {
+    scene: String,
+    at_ms: Ms,
+}
+
+/// Where the captured frames go.
+enum Dest {
+    /// One file per shot, in the order of the shots.
+    Files(Vec<PathBuf>),
+    Sheet(PathBuf),
+}
+
+/// A validated request: the scenes exist, the times resolved, the pages are there.
 pub struct Target {
-    scene_dir: PathBuf,
-    at_ms: u64,
+    dir: PathBuf,
+    shots: Vec<Shot>,
     size: (u32, u32),
-    out: PathBuf,
+    dest: Dest,
 }
 
 /// The `still --json` document.
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct StillOutput {
+    /// The frames taken, in the order they were asked for.
+    pub frames: Vec<StillFrame>,
+    /// The tiled image; null without `--sheet`.
+    pub sheet: Option<StillSheet>,
+    /// Size of each frame (a sheet's tiles are scaled down).
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct StillFrame {
     pub scene: String,
-    pub at_ms: u64,
+    pub at_ms: Ms,
+    /// The frame's own file; absent when the frames went into a sheet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+pub struct StillSheet {
     pub out: PathBuf,
     pub width: u32,
     pub height: u32,
@@ -34,6 +66,8 @@ pub struct StillOutput {
 pub enum StillError {
     #[error(transparent)]
     Stage(#[from] StageError),
+    #[error(transparent)]
+    Sheet(#[from] SheetError),
     #[error("cannot write {}", path.display())]
     Write {
         path: PathBuf,
@@ -41,9 +75,15 @@ pub enum StillError {
     },
     #[error("unknown scene \"{scene}\" (known: {})", known.join(", "))]
     UnknownScene { scene: String, known: Vec<String> },
-    /// `--at` names no cue and is not a time.
+    /// The TIME of a `SCENE@TIME` names no cue and is not a time.
     #[error("{0}")]
     BadTime(String),
+    /// The arguments do not make a request.
+    #[error("{0}")]
+    Usage(String),
+    /// The project's takes cannot be measured for the sheet's sample times.
+    #[error("{0}")]
+    Input(String),
     #[error("{} not found", .0.display())]
     MissingScene(PathBuf),
 }
@@ -52,65 +92,197 @@ impl Categorize for StillError {
     fn category(&self) -> Category {
         match self {
             StillError::Stage(e) => e.category(),
+            StillError::Sheet(e) => e.category(),
             StillError::Write { .. } => Category::Storage,
             StillError::UnknownScene { .. } => Category::NotFound,
-            StillError::BadTime(_) => Category::Usage,
-            StillError::MissingScene(_) => Category::Invalid,
+            StillError::BadTime(_) | StillError::Usage(_) => Category::Usage,
+            StillError::Input(_) | StillError::MissingScene(_) => Category::Invalid,
         }
     }
 }
 
-/// Checks everything that needs no browser.
+fn scene_dir(dir: &Path, scene: &str) -> PathBuf {
+    dir.join("scenes").join(scene)
+}
+
+/// Checks everything that needs no browser. `shots` are `SCENE@TIME` arguments; a sheet with no
+/// shots takes every scene at the times `layout` samples.
 pub fn resolve(
     video: &Video,
     dir: &Path,
-    scene_id: &str,
-    at: &str,
+    shots: &[String],
+    sheet: bool,
     out: Option<PathBuf>,
 ) -> Result<Target, StillError> {
-    let Some(scene) = video.scenes.iter().find(|s| s.id == scene_id) else {
+    if !sheet && shots.is_empty() {
+        return Err(StillError::Usage(
+            "name at least one SCENE@TIME, or use --sheet".into(),
+        ));
+    }
+    if !sheet && shots.len() > 1 && out.is_some() {
+        return Err(StillError::Usage(
+            "--out names one file: give one SCENE@TIME, or use --sheet".into(),
+        ));
+    }
+    let shots = if shots.is_empty() {
+        sampled(video, dir)?
+    } else {
+        shots
+            .iter()
+            .map(|arg| parse(video, arg))
+            .collect::<Result<_, _>>()?
+    };
+    for shot in &shots {
+        let page = scene_dir(dir, &shot.scene).join("index.html");
+        if !page.is_file() {
+            return Err(StillError::MissingScene(page));
+        }
+    }
+    let dest = if sheet {
+        Dest::Sheet(out.unwrap_or_else(|| dir.join("out").join("sheet.png")))
+    } else if let Some(out) = out {
+        Dest::Files(vec![out])
+    } else {
+        Dest::Files(
+            shots
+                .iter()
+                .map(|s| {
+                    dir.join("out")
+                        .join(format!("{}-{}ms.png", s.scene, s.at_ms))
+                })
+                .collect(),
+        )
+    };
+    Ok(Target {
+        dir: dir.to_path_buf(),
+        shots,
+        size: (video.size[0], video.size[1]),
+        dest,
+    })
+}
+
+/// One `SCENE@TIME` argument. Scene ids cannot contain `@`, so the first one ends the id.
+fn parse(video: &Video, arg: &str) -> Result<Shot, StillError> {
+    let Some((id, at)) = arg.split_once('@') else {
+        return Err(StillError::Usage(format!(
+            "\"{arg}\" is not SCENE@TIME (for example intro@1.5s)"
+        )));
+    };
+    let Some(scene) = video.scenes.iter().find(|s| s.id == id) else {
         return Err(StillError::UnknownScene {
-            scene: scene_id.to_string(),
+            scene: id.to_string(),
             known: video.scenes.iter().map(|s| s.id.clone()).collect(),
         });
     };
-    let at_ms = scene.resolve(at).map_err(StillError::BadTime)?;
-    let scene_dir = dir.join("scenes").join(scene_id);
-    if !scene_dir.join("index.html").is_file() {
-        return Err(StillError::MissingScene(scene_dir.join("index.html")));
+    Ok(Shot {
+        scene: id.to_string(),
+        at_ms: scene.resolve(at).map_err(StillError::BadTime)?,
+    })
+}
+
+/// Every scene at the times `layout` measures it.
+fn sampled(video: &Video, dir: &Path) -> Result<Vec<Shot>, StillError> {
+    let durations =
+        crate::mix::scene_durations(dir, video).map_err(|e| StillError::Input(e.to_string()))?;
+    Ok(video
+        .scenes
+        .iter()
+        .zip(&durations.ms)
+        .flat_map(|(scene, &ms)| {
+            crate::layout::sample_times(&scene.cues, ms, video.fps)
+                .into_iter()
+                .map(|at_ms| Shot {
+                    scene: scene.id.clone(),
+                    at_ms,
+                })
+        })
+        .collect())
+}
+
+/// The PNG of every shot, in shot order. Each scene is opened once, however its shots are spread.
+async fn capture(target: &Target, browser: &Path) -> Result<Vec<Vec<u8>>, StillError> {
+    let mut pngs = vec![Vec::new(); target.shots.len()];
+    for (first, shot) in target.shots.iter().enumerate() {
+        if target.shots[..first].iter().any(|s| s.scene == shot.scene) {
+            continue;
+        }
+        let stage =
+            Stage::launch(browser, &scene_dir(&target.dir, &shot.scene), target.size).await?;
+        for (i, other) in target.shots.iter().enumerate().skip(first) {
+            if other.scene != shot.scene {
+                continue;
+            }
+            match stage.frame_at(other.at_ms as f64).await {
+                Ok(png) => pngs[i] = png,
+                Err(e) => {
+                    let _ = stage.close().await;
+                    return Err(e.into());
+                }
+            }
+        }
+        let _ = stage.close().await;
     }
-    let out = out.unwrap_or_else(|| dir.join("out").join(format!("{scene_id}-{at_ms}ms.png")));
-    Ok(Target {
-        scene_dir,
-        at_ms,
-        size: (video.size[0], video.size[1]),
-        out,
+    Ok(pngs)
+}
+
+fn write(path: &Path, png: &[u8]) -> Result<(), StillError> {
+    let io = || -> std::io::Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        atomic::write(path, png)
+    };
+    io().map_err(|source| StillError::Write {
+        path: path.to_path_buf(),
+        source,
     })
 }
 
 pub async fn still(target: &Target, browser: &Path) -> Result<StillOutput, StillError> {
-    let stage = Stage::launch(browser, &target.scene_dir, target.size).await?;
-    let png = stage.frame_at(target.at_ms as f64).await;
-    let _ = stage.close().await;
-    let png = png?;
-    let write = |path: &Path| -> std::io::Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
+    let pngs = capture(target, browser).await?;
+    let mut sheet = None;
+    match &target.dest {
+        Dest::Files(paths) => {
+            for (path, png) in paths.iter().zip(&pngs) {
+                write(path, png)?;
+            }
         }
-        atomic::write(path, &png)
-    };
-    write(&target.out).map_err(|source| StillError::Write {
-        path: target.out.clone(),
-        source,
-    })?;
+        Dest::Sheet(out) => {
+            let tiles: Vec<Tile> = target
+                .shots
+                .iter()
+                .zip(&pngs)
+                .map(|(s, png)| Tile {
+                    scene: &s.scene,
+                    at_ms: s.at_ms,
+                    png,
+                })
+                .collect();
+            let (png, (width, height)) = sheet::compose(&tiles, target.size, browser).await?;
+            write(out, &png)?;
+            sheet = Some(StillSheet {
+                out: out.clone(),
+                width,
+                height,
+            });
+        }
+    }
+    let frames = target
+        .shots
+        .iter()
+        .enumerate()
+        .map(|(i, s)| StillFrame {
+            scene: s.scene.clone(),
+            at_ms: s.at_ms,
+            out: match &target.dest {
+                Dest::Files(paths) => Some(paths[i].clone()),
+                Dest::Sheet(_) => None,
+            },
+        })
+        .collect();
     Ok(StillOutput {
-        scene: target
-            .scene_dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        at_ms: target.at_ms,
-        out: target.out.clone(),
+        frames,
+        sheet,
         width: target.size.0,
         height: target.size.1,
     })

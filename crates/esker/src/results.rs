@@ -1,8 +1,19 @@
 //! What a command hands to `Cli::finish`: the JSON document, the text form, how the command
 //! ended, and its warnings.
 
+use crate::check::CheckOutput;
+use crate::layout::LayoutOutput;
+use crate::still::StillOutput;
 use belay_core::{Render, Report, Status, Style, Warning};
 use serde::Serialize;
+
+/// The `review --json` document: what `check`, `layout` and `still --sheet` each report.
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct ReviewOutput {
+    pub check: CheckOutput,
+    pub layout: LayoutOutput,
+    pub sheet: StillOutput,
+}
 
 /// A command's result. `value` is the `--json` document, `text` is the text form (already
 /// rendered, since it needs nothing the command no longer has), `status` is `Findings` when the

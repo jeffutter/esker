@@ -55,17 +55,20 @@ Fixed values:
    - Run it again after every narration change. `check` does not report an outdated take.
 10. Run `esker check <dir>` after every edit. Fix each finding with its `use:` text. Exit 4 for a
     `<mark>` word missing from the take means run `esker voice` again.
-11. Run `esker layout <dir>`.
-    - Look at a `still` at each reported time, then move or resize the elements.
+11. Run `esker review <dir>`. It runs `check` and `layout` and writes `<dir>/out/sheet.png`, a
+    tile of every scene at its start, every cue, midpoint and last frame. Open the sheet.
+    - Look at the frames at the reported times with one call,
+      `esker still <scene>@<ms> <scene>@<ms> --dir <dir>`, then move or resize the elements.
     - Mark an intended overlap `data-overlap-ok`. An element that is still animating in can be
       reported early, so read the times.
     - Delete anything listed as `covered` that should not be in the scene.
     - For `stroke-text`, move the line or the label. For `overflowing-text`, widen the box,
       shorten the text or wrap it.
     - `--min-area` (default 100 square pixels) sets the smallest overlap reported.
-12. Run `esker still <scene> --at <time> --dir <dir>` at the start, middle and end of every scene, and
-    open each PNG. `<time>` is a cue, `cue+0.3s`, `1.5s` or milliseconds. The picture alone
-    must show the scene's sentence.
+12. Read every tile of the sheet (`esker still --sheet --dir <dir>` writes it again). The pictures
+    alone must show each scene's sentence. Where a tile is too small to judge, or a beat is still
+    animating in at its cue, run `esker still <scene>@<time>... --dir <dir>` and open each PNG.
+    `<time>` is a cue, `cue+0.3s`, `1.5s` or milliseconds. A tile's caption is such an argument.
 13. From inside the project, run the three gates again. Each must exit 0.
 
     ```sh
@@ -79,7 +82,7 @@ Fixed values:
     - For music or sound effects, read `esker docs timing` for `[[music]]` and `[[effect]]`.
     - With real takes, `esker captions <dir>` writes subtitles.
 15. When the user has review comments, run `esker comments --dir <dir>`. For each one:
-    1. Run `esker still` at the comment's scene and time.
+    1. Run `esker still <scene>@<ms>` at the comment's scene and time.
     2. Fix the project, run `esker check`, and look at the still again.
     3. Run `esker comments resolve <id> --note "what you changed"`. If you could not view a still,
        say in the note that the change was not visually confirmed.

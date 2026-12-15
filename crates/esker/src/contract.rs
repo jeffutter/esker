@@ -3,7 +3,9 @@
 //! JSON schemas are derived from the same types the commands parse and print, so they cannot
 //! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
 
-use crate::{check, comments, doctor, init, layout, project, render, stage, still, verify, voice};
+use crate::{
+    check, comments, doctor, init, layout, project, render, results, stage, still, verify, voice,
+};
 use belay_cli::Contract;
 use schemars::{JsonSchema, schema_for};
 
@@ -40,6 +42,11 @@ pub fn contract() -> Contract {
             "layout",
             "JSON schema of `layout --json` output",
             json_of::<layout::LayoutOutput>(),
+        )
+        .schema(
+            "review",
+            "JSON schema of `review --json` output",
+            json_of::<results::ReviewOutput>(),
         )
         .schema(
             "voice",
@@ -261,7 +268,7 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
   keyframe, so fadeOut after dim jumps back to opacity 1 before it fades.
 - Cue names come from `<mark name="x"/>` in narration.xml; each is the start of the word after
   the mark, from the take's word times. They work in scene code (`scene.animate(el, kf,
-  { at: "x+0.3s" })`), in `esker still --at x` and in the preview. An unknown name is an
+  { at: "x+0.3s" })`), in `esker still <scene>@x` and in the preview. An unknown name is an
   error that lists the known ones.
 - scene.cues is the name-to-milliseconds map. scene.at("x+0.3s") resolves a time to a number.
   Kit effects take a cue directly: `rise(scene, el, { at: "x+0.3s" })`.
@@ -550,7 +557,7 @@ overflowing-text the text outside its box). Text output is one line
 per finding:  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
 
 Reading and silencing findings:
-- Look at a still at the reported time first (`esker still <scene> --at <ms>`). Fix real
+- Look at a still at the reported time first (`esker still <scene>@<ms>`). Fix real
   overlaps by moving or resizing elements.
 - Intentional overlaps (a label on a picture, stacked layers) are marked with the attribute
   data-overlap-ok on the element. It silences the element and everything inside it, for every
@@ -591,7 +598,7 @@ mod tests {
         let belay_cli::ContractReply::Index(entries) = c.schema_reply(None).unwrap() else {
             panic!("no name lists the index");
         };
-        assert_eq!(entries.len(), 14);
+        assert_eq!(entries.len(), 15);
         for e in entries {
             let text = schema(&e.name).expect(&e.name);
             if e.name != "scene" && e.name != "kit" {

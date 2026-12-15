@@ -56,7 +56,7 @@ function cueMs(name) {
 
 // Scene-local milliseconds from a number or a string: a cue ("two-hashes"), a cue with an
 // offset ("two-hashes+0.3s", "two-hashes-200ms"), "1.5s", "500ms" or plain milliseconds.
-// The same grammar as `esker still --at`. Cue names may contain "-"; a trailing
+// The same grammar as the TIME of `esker still SCENE@TIME`. Cue names may contain "-"; a trailing
 // "-<duration>" is an offset only when it parses as one.
 function resolveAt(at) {
 	if (at === undefined) return 0;

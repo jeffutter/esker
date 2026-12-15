@@ -10,7 +10,7 @@ It is for people and for AI coding agents. Every command prints text on a termin
 - Voices: a speech provider (an OpenAI-compatible speech server, a command or recorded files) plus an optional aligner gives word-accurate timing. `esker voice` makes only the takes that are missing or stale.
 - Styles and an effect kit: a style is a directory of CSS tokens plus a `STYLE.md`, and the kit covers the common animations. Scenes draw their own SVG; shape presets and `connect()` arrows are there when they fit.
 - `check`, `layout` and `verify` catch problems before a render: banned scene code, overlapping, clipped or off-canvas boxes, lines through text, text that spills out of its box, and frames that differ between two rendering paths.
-- `still` writes one frame as a PNG. `preview` plays the scenes in your browser and lets you pin review comments to a scene and time.
+- `still` writes frames as PNGs, or tiles every scene into one contact sheet; `review` runs `check` and `layout` and writes that sheet. `preview` plays the scenes in your browser and lets you pin review comments to a scene and time.
 - `render` caches finished frames and renders in parallel workers. It also brings each narration take to one speech loudness, evens out drift inside a take (`speech_leveller = false` turns that off for recorded takes), mixes music with ducking under the narration and normalises loudness with one linear gain. `check` reports take loudness and jumps between scenes. Music and effect `gain_db` are relative to narration at -20 LUFS, so the balance of a project made with an earlier version can shift.
 - Frames are identical on one machine and browser build. They are not promised to match across machines.
 
@@ -38,7 +38,8 @@ Tested: macOS on Apple Silicon (aarch64) with the Nix flake and with the downloa
 esker init demo          # writes a three-scene sample project; refuses to overwrite files
 esker check demo         # validate scene code
 esker layout demo        # measure boxes at sampled times
-esker still --dir demo intro --at 1s    # one frame, written to demo/out/intro-1000ms.png
+esker still --dir demo intro@1s         # one frame, written to demo/out/intro-1000ms.png
+esker review demo        # check, layout and a sheet of every scene in demo/out/sheet.png
 esker render demo        # writes demo/out/video.mp4
 esker verify demo        # renders sampled frames two ways and compares them
 ```
@@ -60,9 +61,10 @@ render       Render a project to an MP4 (or a PNG sequence with --frames)
 preview      Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change
 captions     Write captions (SRT or WebVTT) from the narration text and word times
 verify       Render sampled frames in two different ways and fail if any differ
-still        Write one frame of a scene as a PNG
+still        Write frames of scenes as PNGs, or tile them into one contact sheet
 check        Validate scene code against the authoring deny list; exit 1 on findings
 layout       Measure each scene's boxes at sampled times; report overlaps, strokes through text, spilling or clipped text and off-canvas elements; exit 1 on findings
+review       Run check and layout and write a contact sheet of every scene; exit 1 on findings
 voice        Generate `takes/<id>.wav` and .words.json for missing or stale scenes
 comments     List review comments (open and reopened; --all for every one), or add, resolve or reopen one
 schema       Print a JSON schema (or TypeScript declarations) for a file or output format

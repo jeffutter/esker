@@ -66,6 +66,7 @@ mod results;
 )]
 mod runtime_tests;
 mod shapes;
+mod sheet;
 #[cfg(test)]
 mod skill_tests;
 mod speech;
@@ -123,7 +124,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use thiserror::Error;
 
-use results::Output;
+use results::{Output, ReviewOutput};
 
 pub(crate) const TOOL: ToolInfo = ToolInfo {
     name: "esker",
@@ -246,18 +247,19 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Write one frame of a scene as a PNG.
+    /// Write frames of scenes as PNGs, or tile them into one contact sheet.
     #[belay(writes)]
     Still {
-        /// Scene id from video.toml.
-        scene: String,
-        /// Scene-local time: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from `<mark>` in narration.xml.
+        /// Frames to take. SCENE is an id from video.toml; TIME is scene-local: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from `<mark>` in narration.xml.
+        #[arg(value_name = "SCENE@TIME")]
+        shots: Vec<String>,
+        /// Write one image of labelled tiles instead of one file per frame. With no SCENE@TIME it takes every scene at its start, every cue, midpoint and last frame.
         #[arg(long)]
-        at: String,
+        sheet: bool,
         /// The project directory (holds video.toml).
         #[arg(long, default_value = ".")]
         dir: PathBuf,
-        /// File to write (default: `out/<scene>-<ms>ms.png` under --dir).
+        /// File to write, for one frame or a sheet (default: `out/<scene>-<ms>ms.png` or `out/sheet.png` under --dir).
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -280,6 +282,13 @@ enum Command {
         /// Ignore overlaps and clipping smaller than this many square pixels.
         #[arg(long, default_value_t = layout::DEFAULT_MIN_AREA)]
         min_area: f64,
+    },
+    /// Run check and layout and write a contact sheet of every scene; exit 1 on findings.
+    #[belay(writes)]
+    Review {
+        /// The project directory (holds video.toml).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
     },
     /// Generate `takes/<id>.wav` and .words.json for missing or stale scenes.
     #[belay(writes)]
@@ -310,7 +319,7 @@ enum Command {
     /// Print a JSON schema (or TypeScript declarations) for a file or output format.
     #[belay(local)]
     Schema {
-        /// video, take, init, check, layout, voice, doctor, render, verify, still, comments, scene or kit. Omit to list them.
+        /// video, take, init, check, layout, review, voice, doctor, render, verify, still, comments, scene or kit. Omit to list them.
         name: Option<String>,
     },
     /// Print authoring documentation. Omit the topic to list the topics.
@@ -754,25 +763,76 @@ fn render_command(cli: &Cli, args: RenderArgs) -> Result<Output<render::RenderOu
 fn still_command(
     cli: &Cli,
     dir: PathBuf,
-    scene: String,
-    at: String,
+    shots: &[String],
+    sheet: bool,
     out: Option<PathBuf>,
 ) -> Result<Output<still::StillOutput>, MainError> {
     let video = project::Video::load(&dir)?;
     // Resolve before the browser check so a bad scene or cue is reported without one.
-    let target = still::resolve(&video, &dir, &scene, &at, out)?;
+    let target = still::resolve(&video, &dir, shots, sheet, out)?;
     let Some(browser) = browser(cli) else {
         return Err(MainError::Missing("needs a browser; run `esker doctor`"));
     };
     let o = run_async(still::still(&target, &browser))??;
-    let text = format!(
-        "wrote {} ({}x{}, {} ms)\n",
-        o.out.display(),
-        o.width,
-        o.height,
-        o.at_ms
-    );
+    let text = match &o.sheet {
+        Some(sheet) => format!(
+            "wrote {} ({}x{}, {} frames)\n",
+            sheet.out.display(),
+            sheet.width,
+            sheet.height,
+            o.frames.len()
+        ),
+        None => o
+            .frames
+            .iter()
+            .filter_map(|f| f.out.as_ref().map(|out| (out, f.at_ms)))
+            .map(|(out, at_ms)| {
+                format!(
+                    "wrote {} ({}x{}, {at_ms} ms)\n",
+                    out.display(),
+                    o.width,
+                    o.height
+                )
+            })
+            .collect(),
+    };
     Ok(Output::done(o, text))
+}
+
+/// `check`, `layout` and the sheet of every scene as one result. The sheet is written whether or
+/// not there are findings.
+fn review_command(cli: &Cli, dir: PathBuf) -> Result<Output<ReviewOutput>, MainError> {
+    let check = check_command(cli, dir.clone())?;
+    // A later step that fails ends the command, so what was already found goes out first.
+    let report_found = |found: bool, text: &str, warnings: &[Warning]| {
+        if found {
+            for w in warnings {
+                cli.warn(w);
+            }
+            cli.warn(&Warning(text.to_string()));
+        }
+    };
+    let check_found = !check.value.findings.is_empty();
+    let layout = layout_command(cli, dir.clone(), None, layout::DEFAULT_MIN_AREA)
+        .inspect_err(|_| report_found(check_found, &check.text, &check.warnings))?;
+    let layout_found = !layout.value.findings.is_empty();
+    let sheet = still_command(cli, dir, &[], true, None).inspect_err(|_| {
+        report_found(check_found, &check.text, &check.warnings);
+        report_found(layout_found, &layout.text, &layout.warnings);
+    })?;
+    let text = [check.text, layout.text, sheet.text].concat();
+    let warnings = [check.warnings, layout.warnings, sheet.warnings]
+        .into_iter()
+        .flatten()
+        .collect();
+    let value = ReviewOutput {
+        check: check.value,
+        layout: layout.value,
+        sheet: sheet.value,
+    };
+    Ok(Output::done(value, text)
+        .status(check_found || layout_found)
+        .warnings(warnings))
 }
 
 fn comments_list_command(
@@ -942,7 +1002,7 @@ pub(crate) fn skill() -> Skill<'static> {
         advice: &[
             (
                 1,
-                "A check, layout, verify or voice --dry-run found problems: read the findings and fix the project. With an error line instead, report it.",
+                "A check, layout, review, verify or voice --dry-run found problems: read the findings and fix the project. With an error line instead, report it.",
             ),
             (
                 4,
@@ -1014,12 +1074,16 @@ fn main() -> ExitCode {
             cli.finish(result)
         }
         Command::Still {
-            scene,
-            at,
+            shots,
+            sheet,
             dir,
             out,
         } => {
-            let result = still_command(&cli, dir, scene, at, out);
+            let result = still_command(&cli, dir, &shots, sheet, out);
+            cli.finish(result)
+        }
+        Command::Review { dir } => {
+            let result = review_command(&cli, dir);
             cli.finish(result)
         }
         Command::Check { dir } => {
