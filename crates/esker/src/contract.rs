@@ -743,6 +743,13 @@ mod tests {
     }
 
     #[test]
+    fn skill_starts_from_a_blank_project() {
+        let skill = skill_text();
+        assert!(skill.contains("esker init <dir> --blank"));
+        assert!(!skill.contains("Delete the sample scene"));
+    }
+
+    #[test]
     fn skill_has_layout_guidance() {
         let skill = skill_text();
         for w in [

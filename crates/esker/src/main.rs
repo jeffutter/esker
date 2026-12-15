@@ -167,11 +167,14 @@ enum Command {
         #[arg(value_enum)]
         shell: Shell,
     },
-    /// Write a minimal sample project into a directory, refusing to overwrite any file.
+    /// Write a new project into a directory, refusing to overwrite any file.
     #[belay(writes)]
     Init {
         /// The directory to create.
         dir: PathBuf,
+        /// Write one empty scene instead of the three sample scenes.
+        #[arg(long)]
+        blank: bool,
     },
     /// Report whether ffmpeg, a browser that launches and a TypeScript checker are available.
     #[belay(local)]
@@ -460,8 +463,8 @@ fn browser(cli: &Cli) -> Option<PathBuf> {
     doctor::browser_path(browser_override(cli), cache.as_deref())
 }
 
-fn init_command(dir: PathBuf) -> Result<Output<init::InitOutput>, MainError> {
-    let files = init::run(&dir)?;
+fn init_command(dir: PathBuf, blank: bool) -> Result<Output<init::InitOutput>, MainError> {
+    let files = init::run(&dir, blank)?;
     let text = format!(
         "wrote {} files -> {}\nnext: esker check {}\n      esker render {}\n",
         files.len(),
@@ -1038,7 +1041,7 @@ fn main() -> ExitCode {
             shell,
             TOOL.name,
         ))),
-        Command::Init { dir } => cli.finish(init_command(dir)),
+        Command::Init { dir, blank } => cli.finish(init_command(dir, blank)),
         Command::Render {
             timing,
             out,

@@ -1,5 +1,8 @@
 //! `esker init <dir>`: writes a minimal project that passes `check` and renders today.
 //!
+//! The project is the three-scene sample, or with `--blank` one empty scene `main` to author
+//! into. The two differ only in `video.toml` and the scene sources (`Starter`).
+//!
 //! Two things are interim and exist only because the tool is not finished:
 //! - `takes/<id>.words.json`: `Video::load` needs a take for every scene, and init has no
 //!   voice provider. Each is a placeholder with evenly spaced words (`PLACEHOLDER_HASH` in both
@@ -9,15 +12,15 @@
 //! - `scenes/<id>/index.html`: `render` loads a page per scene, not a project. Whoever builds
 //!   page assembly deletes it from here.
 //!
-//! The sample names the built-in `paper` style in `video.toml` and carries a copy of it in
+//! The project names the built-in `paper` style in `video.toml` and carries a copy of it in
 //! `styles/paper/` (tokens, STYLE.md, fonts, the style's sample scenes), so the project is
-//! self-contained and the style is editable. Both sets of sample scenes use its tokens, not raw
-//! colours.
+//! self-contained and the style is editable. Every scene, the style's and the project's, uses its
+//! tokens, not raw colours.
 //!
-//! The sample goes in through `belay_cli::write_tree`, which checks every path and everything
+//! The files go in through `belay_cli::write_tree`, which checks every path and everything
 //! on disk before the first write, never follows a symlink below the directory, and replaces
 //! each file atomically. `init` accepts an existing directory and refuses only to overwrite:
-//! if any file the sample would write already exists, it writes nothing. `write_tree` alone
+//! if any file it would write already exists, it writes nothing. `write_tree` alone
 //! would replace such a file, so `run` checks for that first. A disk failure midway can leave
 //! some files written, because `write_tree` is atomic per file, not per tree.
 
@@ -28,28 +31,46 @@ use crate::style::built_in_tree;
 use belay_cli::{TreeError, TreeFile, write_tree};
 use belay_core::{Categorize, Category};
 
-/// One scene of the sample: its id, `scene.ts` and `narration.xml`.
-const SCENES: &[(&str, &str, &str)] = &[
-    (
-        "intro",
-        include_str!("init/intro/scene.ts"),
-        include_str!("init/intro/narration.xml"),
-    ),
-    (
-        "kit",
-        include_str!("init/kit/scene.ts"),
-        include_str!("init/kit/narration.xml"),
-    ),
-    (
-        "outro",
-        include_str!("init/outro/scene.ts"),
-        include_str!("init/outro/narration.xml"),
-    ),
-];
-const VIDEO_TOML: &str = include_str!("init/video.toml");
+/// What differs between the projects `init` can write.
+struct Starter {
+    video_toml: &'static str,
+    /// Each scene's id, `scene.ts` and `narration.xml`.
+    scenes: &'static [(&'static str, &'static str, &'static str)],
+}
+
+const SAMPLE: Starter = Starter {
+    video_toml: include_str!("init/video.toml"),
+    scenes: &[
+        (
+            "intro",
+            include_str!("init/intro/scene.ts"),
+            include_str!("init/intro/narration.xml"),
+        ),
+        (
+            "kit",
+            include_str!("init/kit/scene.ts"),
+            include_str!("init/kit/narration.xml"),
+        ),
+        (
+            "outro",
+            include_str!("init/outro/scene.ts"),
+            include_str!("init/outro/narration.xml"),
+        ),
+    ],
+};
+
+const BLANK: Starter = Starter {
+    video_toml: include_str!("init/blank/video.toml"),
+    scenes: &[(
+        "main",
+        include_str!("init/blank/scene.ts"),
+        include_str!("init/blank/narration.xml"),
+    )],
+};
+
 const INDEX_HTML: &str = include_str!("init/index.html");
 
-/// The built-in style the sample uses; `video.toml` names the same one.
+/// The built-in style the project uses; each `video.toml` names the same one.
 const STYLE: &str = "paper";
 
 const PLACEHOLDER_HASH: &str = "init-placeholder";
@@ -100,10 +121,11 @@ fn tree(e: TreeError) -> InitError {
     }
 }
 
-/// Writes the sample project into `dir`, which may be absent or an existing directory, and
-/// refuses if any sample file already exists there. Returns the files written, relative to
-/// `dir`, sorted.
-pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
+/// Writes the sample project, or the one-scene project if `blank`, into `dir`, which may be
+/// absent or an existing directory. Refuses if any file it would write already exists there.
+/// Returns the files written, relative to `dir`, sorted.
+pub fn run(dir: &Path, blank: bool) -> Result<Vec<PathBuf>, InitError> {
+    let starter = if blank { BLANK } else { SAMPLE };
     match std::fs::metadata(dir) {
         Ok(m) if !m.is_dir() => {
             return Err(usage(format!("{} is not a directory", dir.display())));
@@ -114,8 +136,8 @@ pub fn run(dir: &Path) -> Result<Vec<PathBuf>, InitError> {
     }
 
     let mut sources: Vec<(String, Vec<u8>)> =
-        vec![("video.toml".into(), VIDEO_TOML.as_bytes().to_vec())];
-    for (id, scene_ts, narration) in SCENES {
+        vec![("video.toml".into(), starter.video_toml.as_bytes().to_vec())];
+    for (id, scene_ts, narration) in starter.scenes {
         sources.push((
             format!("scenes/{id}/scene.ts"),
             scene_ts.as_bytes().to_vec(),

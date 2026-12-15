@@ -14,8 +14,8 @@ Fixed values:
 1. Run `esker doctor`. If `browser` is missing, run `esker doctor --install`. If it stays missing,
    report `layout`,
    `still`, `verify` and `render` as not run.
-2. Run `esker init <dir>`, outside any git repository unless the user names a place. It writes three
-   sample scenes, `intro`, `kit` and `outro`, and the style `paper` in `styles/paper/`.
+2. Run `esker init <dir> --blank`, outside any git repository unless the user names a place. It
+   writes one empty scene, `main`, and the style `paper` in `styles/paper/`.
 3. Read `esker docs scene`, `esker docs kit` and `esker docs style paper`. Open another topic
    (`esker docs` lists them) or a schema (`esker schema`, such as `esker schema timing`) only when a step or an error needs it.
 4. Plan each scene before writing code.
@@ -29,9 +29,10 @@ Fixed values:
 5. Write the project.
    - `video.toml`: title, size, fps, `voice = "<name>"` and one `[[scene]]` with an `id` per scene.
      `<name>` is a table key in the voice config file. For `[voice.kokoro.speech]` it is `kokoro`.
-   - Add your scene directories and list them in `video.toml`.
-   - Delete the sample scene directories and their `takes/` files.
-   - `scenes/<id>/index.html`: copy it unchanged from a sample scene. `render` fails without it.
+   - Rename `scenes/main/` and `takes/main.words.json` to your first scene's id, and change the
+     `id` in `video.toml` to match.
+   - Add a directory under `scenes/` for each further scene and list it in `video.toml`.
+   - `scenes/<id>/index.html`: copy it unchanged from the first scene. `render` fails without it.
    - `scenes/<id>/narration.xml`: a `<speak>` element. `<mark name="x"/>` names a cue.
    - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`. Draw inline SVG and
      animate the part that changes.

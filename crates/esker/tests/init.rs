@@ -8,15 +8,19 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn bin() -> Command {
     common::esker()
 }
 
 fn init(tmp: &Path) -> PathBuf {
+    init_with(tmp, &[])
+}
+
+fn init_with(tmp: &Path, flags: &[&str]) -> PathBuf {
     let dir = tmp.join("proj");
-    let out = bin().arg("init").arg(&dir).output().unwrap();
+    let out = bin().arg("init").arg(&dir).args(flags).output().unwrap();
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -33,21 +37,14 @@ fn on_path(tool: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-fn check(dir: &Path, path_env: &std::ffi::OsStr) -> Output {
-    bin()
-        .arg("check")
+/// `check` exits 0 with no findings, with `path_env` as `PATH`.
+fn assert_check_is_clean(dir: &Path, path_env: &std::ffi::OsStr) {
+    let out = bin()
+        .args(["--json", "check"])
         .arg(dir)
         .env("PATH", path_env)
         .output()
-        .unwrap()
-}
-
-#[test]
-fn init_then_check_passes_without_a_type_checker() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = init(tmp.path());
-    let empty = tempfile::tempdir().unwrap();
-    let out = check(&dir, empty.path().as_os_str());
+        .unwrap();
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -55,15 +52,25 @@ fn init_then_check_passes_without_a_type_checker() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    // The sample uses the paper style and passes its raw-colour check with no findings.
-    let json = bin()
-        .args(["--json", "check"])
-        .arg(&dir)
-        .env("PATH", empty.path())
-        .output()
-        .unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["findings"].as_array().unwrap().len(), 0, "{v}");
+}
+
+#[test]
+fn init_then_check_passes_without_a_type_checker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let empty = tempfile::tempdir().unwrap();
+    // The sample uses the paper style and passes its raw-colour check with no findings.
+    assert_check_is_clean(&dir, empty.path().as_os_str());
+}
+
+#[test]
+fn blank_init_then_check_passes_without_a_type_checker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init_with(tmp.path(), &["--blank"]);
+    let empty = tempfile::tempdir().unwrap();
+    assert_check_is_clean(&dir, empty.path().as_os_str());
 }
 
 #[test]
@@ -76,16 +83,10 @@ fn init_then_check_passes_with_the_real_type_checker() {
         eprintln!("no tsgo or tsc on PATH: skipping");
         return;
     }
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = init(tmp.path());
-    let out = check(&dir, &path);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    for flags in [&[][..], &["--blank"]] {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_check_is_clean(&init_with(tmp.path(), flags), &path);
+    }
 }
 
 #[test]
@@ -143,8 +144,14 @@ fn init_then_render_and_verify() {
         eprintln!("needs ffmpeg and ESKER_BROWSER: skipping");
         return;
     }
+    for flags in [&[][..], &["--blank"]] {
+        render_and_verify(flags);
+    }
+}
+
+fn render_and_verify(flags: &[&str]) {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = init(tmp.path());
+    let dir = init_with(tmp.path(), flags);
     let timing = dir.clone();
     let mp4 = dir.join("out.mp4");
     let out = bin()

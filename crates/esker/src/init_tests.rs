@@ -7,7 +7,7 @@ use belay_core::Category;
 
 fn init_into(parent: &Path) -> std::path::PathBuf {
     let dir = parent.join("proj");
-    init::run(&dir).unwrap();
+    init::run(&dir, false).unwrap();
     dir
 }
 
@@ -15,7 +15,7 @@ fn init_into(parent: &Path) -> std::path::PathBuf {
 fn writes_the_expected_file_set() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("nested/proj");
-    let files = init::run(&dir).unwrap();
+    let files = init::run(&dir, false).unwrap();
     let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
     assert_eq!(
         names,
@@ -93,7 +93,7 @@ fn a_directory_holding_an_unrelated_file_is_accepted_and_keeps_it() {
     let dir = tmp.path().join("proj");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("keep.txt"), "mine").unwrap();
-    init::run(&dir).unwrap();
+    init::run(&dir, false).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("keep.txt")).unwrap(),
         "mine"
@@ -107,7 +107,7 @@ fn refuses_to_overwrite_a_sample_file_and_writes_nothing() {
     let dir = tmp.path().join("proj");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("video.toml"), "mine").unwrap();
-    let e = init::run(&dir).unwrap_err();
+    let e = init::run(&dir, false).unwrap_err();
     assert_eq!(e.category, Category::Refused);
     assert_eq!(
         std::fs::read_to_string(dir.join("video.toml")).unwrap(),
@@ -127,7 +127,7 @@ fn refuses_a_symlink_below_the_target_and_writes_through_nothing() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::create_dir(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, dir.join("scenes")).unwrap();
-    let e = init::run(&dir).unwrap_err();
+    let e = init::run(&dir, false).unwrap_err();
     assert_eq!(e.category, Category::Refused);
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
     assert!(!dir.join("video.toml").exists());
@@ -140,7 +140,7 @@ fn refuses_a_dangling_symlink_at_a_sample_path() {
     let dir = tmp.path().join("proj");
     std::fs::create_dir(&dir).unwrap();
     std::os::unix::fs::symlink(tmp.path().join("nowhere"), dir.join("video.toml")).unwrap();
-    let e = init::run(&dir).unwrap_err();
+    let e = init::run(&dir, false).unwrap_err();
     assert_eq!(e.category, Category::Refused);
     assert!(!tmp.path().join("nowhere").exists());
 }
@@ -150,7 +150,7 @@ fn accepts_an_existing_empty_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
     std::fs::create_dir(&dir).unwrap();
-    init::run(&dir).unwrap();
+    init::run(&dir, false).unwrap();
     assert!(dir.join("video.toml").is_file());
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
 }
@@ -160,7 +160,10 @@ fn refuses_a_file_path() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("f");
     std::fs::write(&file, "x").unwrap();
-    assert_eq!(init::run(&file).unwrap_err().category, Category::Invalid);
+    assert_eq!(
+        init::run(&file, false).unwrap_err().category,
+        Category::Invalid
+    );
 }
 
 #[test]
@@ -225,4 +228,35 @@ fn sample_scenes_take_colours_from_tokens_only() {
             "{id}: a raw colour"
         );
     }
+}
+
+#[test]
+fn blank_writes_one_empty_scene_and_refuses_a_second_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("proj");
+    let files = init::run(&dir, true).unwrap();
+    let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+    let (style, project): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|n| n.starts_with("styles/"));
+    assert_eq!(
+        project,
+        [
+            "scenes/main/index.html",
+            "scenes/main/narration.xml",
+            "scenes/main/scene.ts",
+            "takes/main.words.json",
+            "video.toml",
+        ]
+    );
+    assert!(style.contains(&"styles/paper/tokens.css".to_string()));
+    let video = Video::load(&dir).unwrap();
+    let ids: Vec<&str> = video.scenes.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["main"]);
+    assert!(video.scenes[0].cues.is_empty());
+    assert_eq!(video.style.as_ref().unwrap().name, "paper");
+    let ts = std::fs::read_to_string(dir.join("scenes/main/scene.ts")).unwrap();
+    assert!(ts.contains("var(--color-bg)"));
+    assert!(!ts.contains('#'), "a raw colour");
+    let again = init::run(&dir, true).unwrap_err();
+    assert_eq!(again.category, Category::Refused);
 }

@@ -29,7 +29,7 @@ fn watched_server() -> Server {
 fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
-    init::run(&dir).unwrap();
+    init::run(&dir, false).unwrap();
     let (tx, rx) = mpsc::channel();
     let d = dir.clone();
     // The thread (and with it the server and watcher) lives until the test process exits.
@@ -443,7 +443,7 @@ fn the_scene_server_serves_lib_for_a_project_scene_but_not_a_standalone_one() {
     use tower::ServiceExt;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
-    init::run(&dir).unwrap();
+    init::run(&dir, false).unwrap();
     std::fs::create_dir_all(dir.join("lib")).unwrap();
     std::fs::write(dir.join("lib/x.ts"), "export const x: string = \"a\";\n").unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -480,7 +480,7 @@ fn the_scene_server_serves_lib_for_a_project_scene_but_not_a_standalone_one() {
 fn a_scene_id_of_lib_is_rejected() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
-    init::run(&dir).unwrap();
+    init::run(&dir, false).unwrap();
     let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
     std::fs::write(
         dir.join("video.toml"),

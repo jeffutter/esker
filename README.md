@@ -36,6 +36,7 @@ Tested: macOS on Apple Silicon (aarch64) with the Nix flake and with the downloa
 
 ```sh
 esker init demo          # writes a three-scene sample project; refuses to overwrite files
+                         # (--blank writes one empty scene instead)
 esker check demo         # validate scene code
 esker layout demo        # measure boxes at sampled times
 esker still --dir demo intro@1s         # one frame, written to demo/out/intro-1000ms.png
@@ -55,7 +56,7 @@ Edit and watch with `esker preview demo`, which prints a `http://127.0.0.1:<port
 ```
 skill        Print the agent skill, or check an installed copy
 completions  Print the completions of this tool for a shell
-init         Write a minimal sample project into a directory, refusing to overwrite any file
+init         Write a new project into a directory, refusing to overwrite any file
 doctor       Report whether ffmpeg, a browser that launches and a TypeScript checker are available
 render       Render a project to an MP4 (or a PNG sequence with --frames)
 preview      Serve a project on 127.0.0.1 and play its scenes in your browser; reloads when files change
