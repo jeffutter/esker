@@ -692,7 +692,8 @@ roots:
   overflowing-text
                 for HTML text the box is itself or an ancestor with a background or a border on all
                 four sides; the search stops at the first position: absolute or fixed element. For
-                svg text it is the smallest filled <rect> drawn before it that holds its centre.
+                svg text it is the smallest filled <rect> drawn before it that holds its centre or its
+                anchor point (the start, or the end for text-anchor end).
                 Each side may be passed by 4px, top and bottom by 15% of the text's height when that
                 is more. `overlap_area` is the text outside its box.
   off-canvas    the outermost element only; `overlap_area` is the part outside.

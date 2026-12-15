@@ -292,7 +292,10 @@ fn text_spilling_out_of_its_box_is_found_and_text_that_fits_is_not() {
             "clipped-text div#scroll",
             "overflowing-text div#short",
             "overflowing-text pre#code",
-            "overflowing-text svg > text#long | svg > rect#bar",
+            "overflowing-text svg:nth-of-type(1) > text#long | svg:nth-of-type(1) > rect#bar",
+            // The text centre lies outside the rect, so only the text anchor finds the box.
+            "overflowing-text svg:nth-of-type(2) > text#far | svg:nth-of-type(2) > rect#farbox",
+            "overflowing-text svg:nth-of-type(3) > text#endtext | svg:nth-of-type(3) > rect#endbox",
         ]
     );
     let (code, v) = json(&["--scene", "spill-clean"]);

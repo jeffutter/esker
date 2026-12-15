@@ -469,7 +469,7 @@
 		if (worst) spill(t, worst.e, worst.r, worst.lost);
 	}
 	// The box of svg text is the smallest filled rect drawn before it, in its svg, that holds its
-	// centre.
+	// centre or its anchor point (the start, or the end for text-anchor end).
 	const filledRects = items.filter((i) => {
 		if (i.el.localName !== "rect" || !(i.el instanceof SVGElement)) return false;
 		const cs = getComputedStyle(i.el);
@@ -481,11 +481,17 @@
 		const { left, right, top, bottom } = bbox(t.texts);
 		const x = (left + right) / 2;
 		const y = (top + bottom) / 2;
+		// The point the text is written from: text running far past its rect has its centre outside
+		// it, but its start (or end) is still in.
+		const anchor = getComputedStyle(t.el).textAnchor;
+		const inset = Math.min(1, (right - left) / 2);
+		const ax = anchor === "end" ? right - inset : anchor === "middle" ? x : left + inset;
 		let box = null;
 		for (const r of filledRects) {
 			if (svgRoot(r.el) !== root) continue;
 			if (!(r.el.compareDocumentPosition(t.el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-			if (x < r.rect.left || x > r.rect.right || y < r.rect.top || y > r.rect.bottom) continue;
+			const holds = (px) => px >= r.rect.left && px <= r.rect.right && y >= r.rect.top && y <= r.rect.bottom;
+			if (!holds(x) && !holds(ax)) continue;
 			if (!box || area(r.rect) < area(box.rect)) box = r;
 		}
 		if (!box || paired.get(t.el)?.has(box.el)) continue;
