@@ -85,7 +85,7 @@ esker skill > ~/.claude/skills/esker/SKILL.md
 esker skill --check ~/.claude/skills/esker/SKILL.md    # exit 1 means regenerate it
 ```
 
-Any agent that reads Markdown instructions can use the same file. `esker docs author` is the one read before writing a first video. `esker docs` lists all the authoring topics (`author`, `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `timing-file`, `voice`, `layout`, `layout-measure`, `style`, `shapes`, `comments`), and `esker docs <topic>` prints one. `esker schema` prints the JSON schema of each file and output format. For design notes and the internals, start with `esker docs`.
+Any agent that reads Markdown instructions can use the same file. `esker docs author` is the one read before writing a first video. `esker docs` lists all the authoring topics (`author`, `scene`, `rules`, `kit`, `types`, `preview`, `timing`, `timing-file`, `voice`, `layout`, `layout-measure`, `style`, `shapes`, `comments`, `readability`), and `esker docs <topic>` prints one. `esker schema` prints the JSON schema of each file and output format. For design notes and the internals, start with `esker docs`.
 
 ## Configuration
 

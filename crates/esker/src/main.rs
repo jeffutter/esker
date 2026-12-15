@@ -331,7 +331,7 @@ enum Command {
     /// Print authoring documentation. Omit the topic to list the topics.
     #[belay(local)]
     Docs {
-        /// author, scene, rules, kit, types, preview, timing, timing-file, voice, layout, layout-measure, style, shapes or comments.
+        /// author, scene, rules, kit, types, preview, timing, timing-file, voice, layout, layout-measure, style, shapes, comments or readability.
         topic: Option<String>,
         /// With `style`: print only that style's STYLE.md. With `author`: the style to include (default paper). Project styles come first, then built-in.
         name: Option<String>,

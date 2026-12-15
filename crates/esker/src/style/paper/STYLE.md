@@ -1,7 +1,7 @@
 # paper
 
 mood: a notebook page. Warm off-white paper, graphite pencil lines, one pencil-blue accent,
-handwritten headings.
+handwritten headings. Follow `esker docs readability`.
 
 good_for: concept walkthroughs, how-it-works diagrams, step-by-step flows, anything a teacher
 would sketch on a whiteboard.

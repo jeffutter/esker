@@ -169,7 +169,24 @@ pub fn contract() -> Contract {
             "comments.json: review comments pinned to a scene and time, and the `comments` commands",
             COMMENTS_DOC,
         )
+        .doc(
+            "readability",
+            "the rules every style follows so a scene reads at a glance",
+            READABILITY_DOC,
+        )
 }
+
+const READABILITY_DOC: &str = r#"Rules every style follows. Apply them when planning each scene.
+
+- A heading states the claim ("Heat starts at the bottom"), and the scene shows the evidence.
+- On-screen labels are short and sit next to what they name. The narration supplies the sentences.
+- One accent marks what the narration is about, when it says it.
+- Cut anything that does not serve the point.
+- Compare amounts by position or length, not area or colour.
+
+Sources: Mayer's multimedia principles (coherence, signaling, redundancy, contiguity), Cleveland
+and McGill on graphical perception, and the assertion-evidence slide studies (small samples,
+disputed)."#;
 
 const COMMENTS_DOC: &str = r#"Review comments live in one file, comments.json at the project root (beside video.toml).
 It is a JSON array sorted by id, pretty-printed with a trailing newline so it diffs well:
@@ -220,6 +237,7 @@ Select it in video.toml with `style = "<name>"`. The name is lowercase letters, 
 The project's styles/<name>/ is used first, then the styles built into esker. A project
 directory that is broken is an error; it does not fall back to a built-in of the same name.
 `esker docs style <name>` prints that style's STYLE.md and nothing else.
+Every style follows the rules in `esker docs readability`.
 The built-in style is `paper`. `esker init` names it in video.toml and writes a copy to
 styles/paper/, which you may edit. Its sample scenes are in styles/paper/scenes/: read them, or
 copy one scene.ts into scenes/<id>/ to run it. They use its tokens, not raw colours.
@@ -1011,11 +1029,31 @@ mod tests {
         let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
             panic!("no topic lists the index");
         };
-        assert_eq!(entries.len(), 14);
+        assert_eq!(entries.len(), 15);
         assert_eq!(entries[0].name, "author");
         for e in entries {
             assert!(docs(&e.name).is_some(), "{}", e.name);
         }
         assert!(docs("nope").is_none());
+    }
+
+    #[test]
+    fn readability_topic_holds_the_five_rules() {
+        let doc = docs("readability").unwrap();
+        for phrase in [
+            "heading states the claim",
+            "labels are short",
+            "One accent marks",
+            "Cut anything",
+            "by position or length, not area or colour",
+        ] {
+            assert!(doc.contains(phrase), "{phrase}");
+        }
+    }
+
+    #[test]
+    fn style_doc_and_skill_template_point_to_readability() {
+        assert!(STYLE_DOC.contains("esker docs readability"));
+        assert!(include_str!("../skill/template.md").contains("esker docs readability"));
     }
 }

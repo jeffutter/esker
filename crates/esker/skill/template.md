@@ -19,7 +19,7 @@ Fixed values:
 3. Read `esker docs author`. It holds the scene and kit declarations and the style `paper`. Open
    another topic (`esker docs` lists them) or a schema (`esker schema`, such as
    `esker schema timing`) only when a step or an error needs it.
-4. Plan each scene before writing code.
+4. Plan each scene before writing code, following `esker docs readability`.
    - Write one sentence, "the viewer should understand ...", as a comment at the top of `scene.ts`.
    - Choose the visual that shows it:
      - the thing itself, or a cutaway of its parts;
