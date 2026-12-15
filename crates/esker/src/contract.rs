@@ -525,7 +525,8 @@ needs one (`esker docs timing-file`).
 "#;
 
 const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
-`verify` also take any .toml file that is not video.toml. X
+`verify` also take any .toml file that is not video.toml. Paths are relative to the timing file.
+`esker schema timing` is its JSON schema.
 
   schema = 1
   size = [1920, 1080]
@@ -861,9 +862,16 @@ mod tests {
     #[test]
     fn timing_and_voice_docs_cover_what_the_trial_missed() {
         let file = docs("timing-file").unwrap();
-        for w in ["[[audio.narration]]", "at_ms", "[audio]"] {
+        for w in [
+            "[[audio.narration]]",
+            "at_ms",
+            "[audio]",
+            "Paths are relative to the timing file",
+            "esker schema timing",
+        ] {
             assert!(file.contains(w), "{w}");
         }
+        assert!(!file.contains("video.toml. X"));
         let t = docs("timing").unwrap();
         assert!(t.contains("docs timing-file") && !t.contains("at_ms"));
         for w in [
