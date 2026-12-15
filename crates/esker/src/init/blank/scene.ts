@@ -9,7 +9,7 @@ const scene: SceneModule = {
     //     <rect class="fill-blue" x="40" y="40" width="240" height="120"/>
     //     <text class="label" x="40" y="220">name the part</text>
     //   </svg>`;
-    // Classes: title, heading, body, label, mono, muted, accent and fill-<name> (`esker docs kit`).
+    // Classes: title, heading, body, label, mono, muted, accent and fill-<name> (`esker docs author`).
     // For anything else use the style's tokens, var(--token), never a raw colour.
     const content = page(scene, "Heading");
   },

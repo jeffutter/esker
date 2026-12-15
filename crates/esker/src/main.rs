@@ -331,9 +331,9 @@ enum Command {
     /// Print authoring documentation. Omit the topic to list the topics.
     #[belay(local)]
     Docs {
-        /// scene, rules, kit, types, preview, timing, voice, layout, style, shapes or comments.
+        /// author, scene, rules, kit, types, preview, timing, timing-file, voice, layout, layout-measure, style, shapes or comments.
         topic: Option<String>,
-        /// With `style`: print only that style's STYLE.md (project styles, then built-in).
+        /// With `style`: print only that style's STYLE.md. With `author`: the style to include (default paper). Project styles come first, then built-in.
         name: Option<String>,
     },
 }
@@ -1180,10 +1180,20 @@ fn main() -> ExitCode {
             (Some("style"), Some(name)) => {
                 style::style_md_reply(Path::new("."), name).map_err(MainError::from)
             }
+            (Some("author"), name) => {
+                style::style_md_reply(Path::new("."), name.unwrap_or(contract::DEFAULT_STYLE))
+                    .map(|reply| match reply {
+                        belay_cli::ContractReply::Body(md) => {
+                            belay_cli::ContractReply::Body(contract::author_doc(&md))
+                        }
+                        other => other,
+                    })
+                    .map_err(MainError::from)
+            }
             (_, Some(_)) => Err(belay_cli::ContractError::Unknown {
-                kind: "doc topic with a name (only `style` takes one)",
+                kind: "doc topic with a name (only `author` and `style` take one)",
                 name: topic.unwrap_or_default(),
-                valid: "style".to_string(),
+                valid: "author, style".to_string(),
             }
             .into()),
             // The project's own shapes/ is read from the working directory, like `style <name>`.

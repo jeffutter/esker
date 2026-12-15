@@ -436,7 +436,7 @@ impl Timing {
             return None;
         }
         Some(format!(
-            "timing file has no [audio] table but takes exist for scene(s) {}: the MP4 will be silent; add [[audio.narration]] (see `esker docs timing`)",
+            "timing file has no [audio] table but takes exist for scene(s) {}: the MP4 will be silent; add [[audio.narration]] (see `esker docs timing-file`)",
             ids.join(", ")
         ))
     }

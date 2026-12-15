@@ -3,10 +3,16 @@
 //! JSON schemas are derived from the same types the commands parse and print, so they cannot
 //! drift from the code. The scene and kit declarations are the embedded `.d.ts` files.
 
+use std::path::Path;
+
 use crate::{
-    check, comments, doctor, init, layout, project, render, results, stage, still, verify, voice,
+    check, comments, doctor, init, layout, project, render, results, stage, still, style, verify,
+    voice,
 };
-use belay_cli::Contract;
+use belay_cli::{Contract, ContractReply};
+use oxc_allocator::Allocator;
+use oxc_parser::Parser;
+use oxc_span::SourceType;
 use schemars::{JsonSchema, schema_for};
 
 pub const SCENE_DTS: &str = include_str!("scene.d.ts");
@@ -17,6 +23,10 @@ fn json_of<T: JsonSchema>() -> serde_json::Value {
 
 /// Every schema and docs topic `esker schema` and `esker docs` serve.
 pub fn contract() -> Contract {
+    let paper = style::style_md_reply(Path::new(""), DEFAULT_STYLE);
+    let Ok(ContractReply::Body(paper)) = paper else {
+        unreachable!("the default style is built in");
+    };
     Contract::new()
         .schema(
             "video",
@@ -94,6 +104,11 @@ pub fn contract() -> Contract {
             stage::KIT_DTS,
         )
         .doc(
+            "author",
+            "start here: scene and kit declarations and a style; `docs author <style>` picks one",
+            author_doc(&paper),
+        )
+        .doc(
             "scene",
             "the scene contract: mount, seek, scene.animate",
             SCENE_DOC,
@@ -116,8 +131,13 @@ pub fn contract() -> Contract {
         )
         .doc(
             "timing",
-            "timing.toml: scenes, durations, [audio], transitions",
+            "how long scenes last, transitions, music and effects, the frame cache",
             TIMING_DOC,
+        )
+        .doc(
+            "timing-file",
+            "timing.toml, the hand-written timeline: scenes, durations, [audio]",
+            TIMING_FILE_DOC,
         )
         .doc(
             "voice",
@@ -128,6 +148,11 @@ pub fn contract() -> Contract {
             "layout",
             "`layout`: overlap, clipping and off-canvas findings, covered text, data-overlap-ok",
             LAYOUT_DOC,
+        )
+        .doc(
+            "layout-measure",
+            "what `layout` measures: thresholds, covered text, text boxes, what it misses",
+            LAYOUT_MEASURE_DOC,
         )
         .doc(
             "style",
@@ -365,6 +390,66 @@ fn rules_doc() -> String {
     out
 }
 
+/// The style of `docs author` and `docs style` when none is named.
+pub const DEFAULT_STYLE: &str = "paper";
+
+/// The declarations of a `.d.ts` file without its comments and blank lines.
+fn strip_comments(dts: &str) -> String {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, dts, SourceType::d_ts()).parse();
+    assert!(parsed.diagnostics.is_empty(), "embedded .d.ts parses");
+    let mut code = String::with_capacity(dts.len());
+    let mut from = 0;
+    for comment in &parsed.program.comments {
+        code.push_str(&dts[from..comment.span.start as usize]);
+        from = comment.span.end as usize;
+    }
+    code.push_str(&dts[from..]);
+    code.lines()
+        .map(str::trim_end)
+        .filter(|l| !l.is_empty())
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// The one read before writing a first scene: what the skill does not say. The declarations are
+/// generated from the embedded `.d.ts` files, so they cannot drift.
+pub fn author_doc(style_md: &str) -> String {
+    format!(
+        "What you need to write scenes, besides the skill.\n\n\
+         ## scene.d.ts: what scene.ts exports and receives\n\n{}\n\
+         ## kit.d.ts: imported from \"/__kit.js\"\n\n{}\n\
+         ## What the declarations do not say\n\n{AUTHOR_NOTES}\n\
+         ## The style (its STYLE.md)\n\n{}\n\n\
+         The comments behind each declaration are in `esker docs scene` and `esker docs kit`. The \
+         style's sample scenes are optional.\n",
+        strip_comments(SCENE_DTS),
+        strip_comments(stage::KIT_DTS),
+        style_md.trim_end(),
+    )
+}
+
+const AUTHOR_NOTES: &str = r#"- Times are scene-local: milliseconds, or "cue", "cue+0.3s", "cue-200ms", "1.5s", "500ms".
+  Points are [x, y]. Each scene has its own shadow root, so its styles do not leak.
+- Effects start at 0 unless `at` says otherwise. Default durations in ms: fade 500, rise 600,
+  pop 500, swing 1200, draw 800, build 1000, mark 600, fadeOut 400, dim 400, count 1000.
+- Several animations on one element (scene.animate and effects) combine per CSS property as a
+  timeline, in any call order: the latest start wins and holds its end state; with equal starts the
+  later call wins. Each begins at its own first keyframe, so fadeOut after dim jumps back to 1.
+- fade and rise hide the element before `at`; fadeOut and dim show it until then. pop and swing
+  measure the element when called, so give it its content first.
+- draw() and build() show nothing of `el` before `at`, so keep what must show earlier outside the
+  group. On an arrow (give it an `id`) the shaft draws first, then the head and label.
+- box(): "\n" in `label` starts a new line; the label never wraps or shrinks. `fill: "blue"` means
+  var(--fill-blue); without `fill` the box is unfilled.
+- flow(), connect() and shape() insert elements: call them from mount, once their targets are in the
+  DOM. connect() measures resting positions and does not follow an element that moves later.
+- page(): without a heading, make a title card with your own <h1 class="title">. `.content` is a
+  centred column; an <svg> directly in it with no width or height fills it (with a heading, use
+  viewBox="0 0 1152 460"). In an <svg>, shapes are unfilled with an outline and text is label size.
+  Setting scene.root.innerHTML after page() removes the page.
+"#;
+
 const TIMING_DOC: &str = r#"`esker render <dir>` and `verify <dir>` take the project directory (or its video.toml)
 and work out the timing themselves; you do not write a timing file.
 
@@ -411,10 +496,12 @@ deleted after a cached render. Installed system fonts and other things outside t
 in the key: `render --no-cache` renders every frame fresh and reads and writes no cache. `verify`,
 `still` and `preview` never use the cache.
 
-timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
-`verify` also take any .toml file that is not video.toml. Paths are relative to the timing file.
-`esker schema timing` is its JSON schema. Everything below is only for that format; a project
-never needs it.
+For a timeline built by hand, `render` and `verify` also take a timing file; a project never
+needs one (`esker docs timing-file`).
+"#;
+
+const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
+`verify` also take any .toml file that is not video.toml. X
 
   schema = 1
   size = [1920, 1080]
@@ -516,69 +603,27 @@ const LAYOUT_DOC: &str = r#"`esker layout [DIR] [--scene ID] [--min-area PX2]` m
 things end up on the canvas. Run it after `check` and before `render`. It needs a browser.
 
 Each scene is drawn alone at its start, at every narration mark, at its midpoint and at its last
-frame. At each time it measures the boxes of every visible element, in the page and in open
-shadow roots, and reports:
+frame, and these are reported:
 
-  text-text     two pieces of text overlap (an element and its own ancestor never count)
-  text-media    text overlaps an <img>, <canvas>, <video> or an svg shape (rect, circle, ellipse,
-                path, polygon, polyline, image, use). Inside one <svg> a shape is compared with
-                text only when it is painted after the text (later in the document), has a visible
-                fill or stroke, and is above the text at a sampled point (the 3x3 grid below).
-                A shape before the text (a box the label sits on) or beside it is never reported;
-                neither is a shape with pointer-events: none, which the hit test cannot see. A
-                shape that paints no fill, and every <line>, is judged by stroke-text alone, in
-                any <svg>. Mark an intentional shape on top `data-overlap-ok`. Only the element's
-                box is measured, not what a canvas draws.
-  stroke-text   an outline runs through text: the stroke of an svg rect, circle, ellipse, line,
-                polyline, polygon or path, or a CSS border of an element with no background,
-                above or below the text. Only the outline counts, so a box or ring around its own
-                label is clean, as are dash gaps (a stroke not yet drawn) and a stroke under an
-                opaque box. A crossing shorter than the square root of --min-area (10px), or
-                within 2px of the edge of the text, is ignored; `overlap_area` is the crossed
-                length times the stroke width.
+  text-text     two pieces of text overlap
+  text-media    text overlaps an image, canvas, video, or an svg shape painted on top of it
+  stroke-text   an svg outline or a CSS border runs through text
   overflowing-text
-                text leaves its visual box. For HTML text that is itself or an ancestor with a
-                background or a border on all four sides; the search stops at the first
-                position: absolute or fixed element. For svg text it is the smallest filled <rect>
-                drawn before it that holds its centre. Each side may be passed by 4px, top and
-                bottom by 15% of the text's height when that is more.
-  off-canvas    an element is partly or wholly outside the video size (the outermost one only)
-  clipped-text  text is cut off by its own or an ancestor's overflow: hidden, clip, auto or
-                scroll (a rendered frame cannot scroll)
-  clipped-shape an svg shape (rect, circle, ellipse, path, polygon, polyline, image, use) reaches
-                outside the outermost <svg> that holds it, stroke included, and that svg clips
+                text leaves its box (an HTML background or border, an svg filled <rect>)
+  off-canvas    an element is partly or wholly outside the video
+  clipped-text  text is cut off by overflow: hidden, clip, auto or scroll
+  clipped-shape an svg shape reaches outside an <svg> that clips. esker sets `overflow: visible`
+                on every svg, so this needs a scene's own `svg { overflow: hidden }`
 
-esker sets `overflow: visible` on every svg, so strokes at an svg edge are drawn whole (the browser
-default is hidden, which halves a box stroke at x=0). clipped-shape therefore fires only when a
-scene turns clipping back on (`svg { overflow: hidden }`). The stroke is estimated as half the
-stroke width, scaled by the svg's transform, on every side of the shape's box; miter spikes,
-markers and vector-effect non-scaling-stroke are not modelled, and nested svg elements are not
-checked. A thin stroke cut off a small shape can fall below --min-area.
-
-Not checked by stroke-text: <use> and <symbol> artwork, canvas drawings, strokes with
-pointer-events: none, and the borders of rotated or skewed elements. For overflowing-text a box is an
-ancestor of the text, so a sibling positioned behind HTML text is not one.
-
-Covered: a finding between two elements where the text is hidden completely behind an opaque
-element is not a finding. It goes in a separate `covered` list (same fields, a `covered  ` prefix in
-text output) and does not set the exit code. "Completely" means a 3x3 grid of points over each of
-its text rects all have, topmost, an element with opacity 1 and a non-transparent background (HTML)
-or fill (svg shape or text) that is not an <img>, <canvas> or <video>; the browser's own hit test
-(elementsFromPoint) decides, so svg text counts by its glyph box and an element with
-pointer-events: none is never a cover. Semi-transparent, partial and picture covers stay findings.
-A covered element is still in the page: delete it if it is not meant to be there.
-
-Text is measured line by line: each line's box is as wide as the line, so a wide block with a short
-line does not count as wide, and as tall as its glyphs (ascenders to descenders), not the font's
-full height, so lines whose baselines are 1.2 x the font size apart do not overlap. Rotated, skewed,
-vertical and per-glyph placed text is measured by the full font box. Elements that are display: none, visibility: hidden or fully transparent at that time are
-skipped, so an element that has not faded in yet is not reported until it shows.
+A finding whose text is completely hidden behind an opaque element goes in a separate `covered`
+list, which does not set the exit code. A covered element is still in the page: delete it if it is
+not meant to be there. Thresholds, how text is measured and what is not checked are in
+`esker docs layout-measure`.
 
 Each finding has the scene, the times it was seen at (scene-local ms), CSS selectors (`>>>`
-crosses a shadow root), one rect {x,y,w,h} per selector and `overlap_area` in square pixels
-(for off-canvas the part outside, for clipped-text and clipped-shape the part cut off, for
-overflowing-text the text outside its box). Text output is one line
-per finding:  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
+crosses a shadow root), one rect {x,y,w,h} per selector and `overlap_area` in square pixels.
+Text output is one line per finding:
+  click@0,4500ms  text-media  #a [100,400 52x36] vs rect#button [120,330 80x100]  area=336
 
 Reading and silencing findings:
 - Look at a still at the reported time first (`esker still <scene>@<ms>`). Fix real
@@ -592,9 +637,69 @@ Reading and silencing findings:
   through an animation; the finding's times say when. Mark intended ones with data-overlap-ok.
   Transitions between scenes are not measured, only each scene alone.
 
-Exit codes: 0 clean (covered entries do not count), 1 findings, 3 unknown --scene, 4 the project cannot load, 6 no browser. With --json the document is `esker schema layout`. The same project gives the same
-output on one machine, run after run; text widths depend on installed fonts, so other machines
-may differ slightly.
+Exit codes: 0 clean (covered entries do not count), 1 findings, 3 unknown --scene, 4 the project
+cannot load, 6 no browser. With --json the document is `esker schema layout`. The same project
+gives the same output on one machine, run after run; text widths depend on installed fonts, so
+other machines may differ slightly.
+"#;
+
+const LAYOUT_MEASURE_DOC: &str = r#"How `esker layout` measures. `esker docs layout` says how to run it and fix what it finds.
+
+At each sampled time it measures the boxes of every visible element, in the page and in open shadow
+roots:
+
+  text-text     an element and its own ancestor never count.
+  text-media    media are <img>, <canvas>, <video> and svg shapes (rect, circle, ellipse, path,
+                polygon, polyline, image, use). Inside one <svg> a shape is compared with text only
+                when it is painted after the text (later in the document), has a visible fill or
+                stroke, and is above the text at a sampled point (the 3x3 grid below). A shape
+                before the text (a box the label sits on) or beside it is never reported; neither is
+                a shape with pointer-events: none, which the hit test cannot see. A shape that paints
+                no fill, and every <line>, is judged by stroke-text alone, in any <svg>. Mark an
+                intentional shape on top `data-overlap-ok`. Only the element's box is measured, not
+                what a canvas draws.
+  stroke-text   the stroke of an svg rect, circle, ellipse, line, polyline, polygon or path, or a
+                CSS border of an element with no background, above or below the text. Only the
+                outline counts, so a box or ring around its own label is clean, as are dash gaps (a
+                stroke not yet drawn) and a stroke under an opaque box. A crossing shorter than the
+                square root of --min-area (10px), or within 2px of the edge of the text, is ignored;
+                `overlap_area` is the crossed length times the stroke width.
+  overflowing-text
+                for HTML text the box is itself or an ancestor with a background or a border on all
+                four sides; the search stops at the first position: absolute or fixed element. For
+                svg text it is the smallest filled <rect> drawn before it that holds its centre.
+                Each side may be passed by 4px, top and bottom by 15% of the text's height when that
+                is more. `overlap_area` is the text outside its box.
+  off-canvas    the outermost element only; `overlap_area` is the part outside.
+  clipped-text  by the element's own or an ancestor's overflow (a rendered frame cannot scroll);
+                `overlap_area` is the part cut off.
+  clipped-shape an svg shape (rect, circle, ellipse, path, polygon, polyline, image, use) reaches
+                outside the outermost <svg> that holds it, stroke included, and that svg clips.
+                esker sets `overflow: visible` on every svg, so strokes at an svg edge are drawn
+                whole (the browser default is hidden, which halves a box stroke at x=0). The stroke
+                is estimated as half the stroke width, scaled by the svg's transform, on every side
+                of the shape's box; miter spikes, markers and vector-effect non-scaling-stroke are
+                not modelled, and nested svg elements are not checked. A thin stroke cut off a
+                small shape can fall below --min-area.
+
+Not checked by stroke-text: <use> and <symbol> artwork, canvas drawings, strokes with
+pointer-events: none, and the borders of rotated or skewed elements. For overflowing-text a box is an
+ancestor of the text, so a sibling positioned behind HTML text is not one.
+
+Covered: a finding between two elements where the text is hidden completely behind an opaque
+element is not a finding. It goes in the `covered` list (same fields, a `covered  ` prefix in text
+output). "Completely" means a 3x3 grid of points over each of its text rects all have, topmost, an
+element with opacity 1 and a non-transparent background (HTML) or fill (svg shape or text) that is
+not an <img>, <canvas> or <video>; the browser's own hit test (elementsFromPoint) decides, so svg
+text counts by its glyph box and an element with pointer-events: none is never a cover.
+Semi-transparent, partial and picture covers stay findings.
+
+Text is measured line by line: each line's box is as wide as the line, so a wide block with a short
+line does not count as wide, and as tall as its glyphs (ascenders to descenders), not the font's
+full height, so lines whose baselines are 1.2 x the font size apart do not overlap. Rotated, skewed,
+vertical and per-glyph placed text is measured by the full font box. Elements that are
+display: none, visibility: hidden or fully transparent at that time are skipped, so an element that
+has not faded in yet is not reported until it shows.
 "#;
 
 #[cfg(test)]
@@ -679,7 +784,9 @@ mod tests {
                 .and_then(|a| a.get_help())
                 .expect(command)
                 .to_string();
-            let listed: Vec<&str> = help.split(|ch: char| !ch.is_alphanumeric()).collect();
+            let listed: Vec<&str> = help
+                .split(|ch: char| !ch.is_alphanumeric() && ch != '-')
+                .collect();
             for e in entries {
                 assert!(listed.contains(&e.name.as_str()), "{command}: {}", e.name);
             }
@@ -705,12 +812,14 @@ mod tests {
 
     #[test]
     fn timing_and_voice_docs_cover_what_the_trial_missed() {
+        let file = docs("timing-file").unwrap();
+        for w in ["[[audio.narration]]", "at_ms", "[audio]"] {
+            assert!(file.contains(w), "{w}");
+        }
         let t = docs("timing").unwrap();
+        assert!(t.contains("docs timing-file") && !t.contains("at_ms"));
         for w in [
-            "[[audio.narration]]",
-            "at_ms",
             "transition_ms",
-            "[audio]",
             "tail_ms",
             "out/video.mp4",
             "[[effect]]",
@@ -841,11 +950,69 @@ mod tests {
     }
 
     #[test]
+    fn author_doc_names_every_export_without_comments_or_the_skill() {
+        let t = docs("author").unwrap();
+        let mut exports = 0;
+        for line in SCENE_DTS.lines().chain(stage::KIT_DTS.lines()) {
+            let Some(rest) = line.strip_prefix("export ") else {
+                continue;
+            };
+            let (kind, rest) = rest.split_once(' ').unwrap();
+            let name = rest.split(|c: char| !c.is_alphanumeric()).next().unwrap();
+            assert!(
+                t.contains(&format!("export {kind} {name}")),
+                "{kind} {name}"
+            );
+            exports += 1;
+        }
+        assert!(exports > 15, "{exports}");
+        assert!(
+            !t.lines()
+                .any(|l| l.trim_start().starts_with("//") || l.contains("/*"))
+        );
+        assert!(t.contains("# paper"));
+        assert!(!t.contains("## Steps") && !t.contains("## Layout"));
+    }
+
+    #[test]
+    fn author_doc_is_smaller_than_the_reads_it_replaces() {
+        let author = docs("author").unwrap().len();
+        let paper = style::style_md_reply(Path::new(""), DEFAULT_STYLE)
+            .map(body)
+            .unwrap();
+        let replaced = docs("scene").unwrap().len() + docs("kit").unwrap().len() + paper.len();
+        assert!(author < 10_000, "{author}");
+        assert!(author < replaced, "{author} >= {replaced}");
+    }
+
+    #[test]
+    fn author_notes_state_the_kits_default_durations() {
+        let kit = include_str!("kit.ts");
+        let list = AUTHOR_NOTES
+            .split_once("Default durations in ms: ")
+            .and_then(|(_, rest)| rest.split_once('.'))
+            .unwrap()
+            .0;
+        for entry in list.split(',') {
+            let (name, ms) = entry.trim().split_once(' ').unwrap();
+            let (_, body) = kit
+                .split_once(&format!("export function {name}("))
+                .unwrap_or_else(|| panic!("no effect {name}"));
+            let body = body.split("\n}").next().unwrap();
+            assert!(
+                body.contains(&format!("opts(scene, o, {ms})")),
+                "{name} {ms}"
+            );
+        }
+    }
+
+    #[test]
     fn every_topic_resolves() {
         let belay_cli::ContractReply::Index(entries) = contract().docs_reply(None).unwrap() else {
             panic!("no topic lists the index");
         };
-        assert_eq!(entries.len(), 11);
+        assert_eq!(entries.len(), 14);
+        assert_eq!(entries[0].name, "author");
         for e in entries {
             assert!(docs(&e.name).is_some(), "{}", e.name);
         }

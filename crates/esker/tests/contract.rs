@@ -261,7 +261,7 @@ fn docs_index_lists_voice_and_timing() {
         "{index}"
     );
     assert!(stdout(&["docs", "voice"]).contains("qwen3-align"));
-    assert!(stdout(&["docs", "timing"]).contains("[[audio.narration]]"));
+    assert!(stdout(&["docs", "timing-file"]).contains("[[audio.narration]]"));
 }
 
 #[test]
@@ -283,6 +283,31 @@ fn style_project() -> tempfile::TempDir {
     std::fs::write(dir.join("tokens.css"), ":root { --color-ink: #111; }").unwrap();
     std::fs::write(dir.join("STYLE.md"), "Ink on paper.\n").unwrap();
     tmp
+}
+
+#[test]
+fn docs_author_includes_the_named_style_and_defaults_to_paper() {
+    let doc = stdout(&["docs", "author"]);
+    assert!(doc.contains("export function page") && doc.contains("# paper"));
+    assert_eq!(doc, stdout(&["docs", "author", "paper"]));
+    assert!(stdout(&["docs"]).contains("author"));
+
+    let tmp = style_project();
+    let author = |name: &str| {
+        common::esker()
+            .args(["docs", "author", name])
+            .current_dir(tmp.path())
+            .output()
+            .unwrap()
+    };
+    let ink = author("ink");
+    assert!(ink.status.success(), "{ink:?}");
+    let ink = String::from_utf8(ink.stdout).unwrap();
+    assert!(ink.contains("Ink on paper.") && !ink.contains("# paper"));
+    let nope = author("nope");
+    assert_eq!(nope.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&nope.stderr);
+    assert!(err.contains("nope") && err.contains("ink"), "{err}");
 }
 
 #[test]
