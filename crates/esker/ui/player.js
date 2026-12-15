@@ -24,7 +24,7 @@ let sceneId = null;
 let t = 0;               // ms, scene-local: the only state the picture depends on
 let loaded = null;       // the scene whose iframe is loaded and ready
 let playing = false;
-let playClock = null;    // { wall, from } while playing a scene with no take
+let playClock = null;    // { wall, from } while playing; the take re-anchors it while it sounds
 let wanted = null;       // the newest requested time not yet applied
 let applying = null;     // the in-flight apply loop
 let comments = [];       // /api/comments, every status
@@ -215,9 +215,12 @@ function pause() {
 function tick() {
   if (!playing) return;
   const info = sceneInfo();
-  const ms = info.take && !els.audio.paused
-    ? els.audio.currentTime * 1000
-    : playClock.from + (performance.now() - playClock.wall);
+  // A take is shorter than its scene (tail and transition frames): past its end the wall clock
+  // runs on from the last time the audio gave.
+  if (info.take && !els.audio.paused) {
+    playClock = { wall: performance.now(), from: els.audio.currentTime * 1000 };
+  }
+  const ms = playClock.from + (performance.now() - playClock.wall);
   if (ms >= info.duration_ms) { seek(info.duration_ms); pause(); return; }
   seek(ms);
   requestAnimationFrame(tick);
@@ -231,7 +234,9 @@ function play() {
   playing = true;
   playClock = { wall: performance.now(), from };
   els.play.textContent = "Pause";
-  if (info.take) {
+  // Past the take's end the seek would clamp to it and drag the picture back. Negated so that
+  // the audio still starts while its duration is unknown (NaN).
+  if (info.take && !(from >= els.audio.duration * 1000)) {
     els.audio.currentTime = from / 1000;
     els.audio.play().catch(() => {});
   }

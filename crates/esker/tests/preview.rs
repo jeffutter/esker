@@ -15,6 +15,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+use tokio::task::JoinHandle;
 
 fn bin() -> Command {
     common::esker()
@@ -98,6 +99,23 @@ fn browser_path() -> Option<PathBuf> {
     p.map(PathBuf::from)
 }
 
+/// Starts the browser and opens `url`. The returned task drives the CDP connection; abort it
+/// after closing the browser.
+async fn open(browser_path: &Path, profile: &Path, url: &str) -> (Browser, JoinHandle<()>, Page) {
+    let config = BrowserConfig::builder()
+        .chrome_executable(browser_path)
+        .arg("hide-scrollbars")
+        .window_size(1400, 900)
+        .viewport(None)
+        .user_data_dir(profile)
+        .build()
+        .unwrap();
+    let (browser, mut events) = Browser::launch(config).await.unwrap();
+    let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
+    let page = browser.new_page(url).await.unwrap();
+    (browser, handler, page)
+}
+
 async fn eval<T: serde::de::DeserializeOwned>(page: &Page, js: &str) -> T {
     page.evaluate(js).await.unwrap().into_value().unwrap()
 }
@@ -151,17 +169,7 @@ fn preview_scrubbing_is_order_independent_and_an_edit_reloads_the_page() {
     let p = preview(&dir);
     let profile = tempfile::tempdir().unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let config = BrowserConfig::builder()
-            .chrome_executable(&browser_path)
-            .arg("hide-scrollbars")
-            .window_size(1400, 900)
-            .viewport(None)
-            .user_data_dir(profile.path())
-            .build()
-            .unwrap();
-        let (mut browser, mut events) = Browser::launch(config).await.unwrap();
-        let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
-        let page = browser.new_page(p.url.as_str()).await.unwrap();
+        let (mut browser, handler, page) = open(&browser_path, profile.path(), &p.url).await;
         wait_for(&page, "!!window.__preview && window.__preview.state().loaded === 'intro'").await;
 
         // Criterion: the picture at A is the same before and after visiting B.
@@ -209,17 +217,7 @@ fn preview_adds_resolves_and_reopens_a_comment_through_the_page() {
     let p = preview(&dir);
     let profile = tempfile::tempdir().unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let config = BrowserConfig::builder()
-            .chrome_executable(&browser_path)
-            .arg("hide-scrollbars")
-            .window_size(1400, 900)
-            .viewport(None)
-            .user_data_dir(profile.path())
-            .build()
-            .unwrap();
-        let (mut browser, mut events) = Browser::launch(config).await.unwrap();
-        let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
-        let page = browser.new_page(p.url.as_str()).await.unwrap();
+        let (mut browser, handler, page) = open(&browser_path, profile.path(), &p.url).await;
         wait_for(
             &page,
             "!!window.__preview && window.__preview.state().loaded === 'intro'",
@@ -304,6 +302,109 @@ fn preview_adds_resolves_and_reopens_a_comment_through_the_page() {
             eval::<bool>(&page, "window.__marker === 1").await,
             "saving comments must not reload the page"
         );
+        let _ = browser.close().await;
+        handler.abort();
+    });
+}
+
+/// A silent 16 bit mono PCM WAV of `ms` milliseconds.
+fn silent_wav(ms: u32) -> Vec<u8> {
+    let rate = 8000u32;
+    let data = rate * ms / 1000 * 2;
+    let mut b = Vec::new();
+    b.extend(b"RIFF");
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 2).to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    b.extend(vec![0u8; data as usize]);
+    b
+}
+
+/// What the player did between a click on Play and the end of the scene.
+#[derive(Debug, serde::Deserialize)]
+struct Playback {
+    /// The scene time of every animation frame.
+    samples: Vec<u32>,
+    /// How many times the take started to sound.
+    playing: u32,
+}
+
+/// Seeks to `from`, clicks Play (a real click: audio needs the user gesture) and waits for the
+/// player to stop at the end of the scene.
+async fn play_from(page: &Page, from: u32, duration: u32) -> Playback {
+    let js = format!("window.__preview.seek('intro', {from}).then(() => true)");
+    assert!(eval::<bool>(page, &js).await);
+    let record = r#"(() => {
+        const log = window.__log = { samples: [], playing: 0 };
+        document.getElementById('audio').onplaying = () => log.playing++;
+        const sample = () => {
+            if (window.__log !== log) return;
+            log.samples.push(window.__preview.state().t);
+            requestAnimationFrame(sample);
+        };
+        sample();
+        return true;
+    })()"#;
+    assert!(eval::<bool>(page, record).await);
+    page.find_element("#play")
+        .await
+        .unwrap()
+        .click()
+        .await
+        .unwrap();
+    let done = format!(
+        "window.__preview.state().t === {duration} && document.getElementById('play').textContent === 'Play'"
+    );
+    wait_for(page, &done).await;
+    eval(page, "window.__log").await
+}
+
+#[test]
+fn preview_plays_the_tail_past_the_end_of_the_take_on_the_wall_clock() {
+    let Some(browser_path) = browser_path() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    std::fs::create_dir_all(dir.join("takes")).unwrap();
+    std::fs::write(dir.join("takes/intro.wav"), silent_wav(1000)).unwrap();
+    let toml = dir.join("video.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    assert!(text.contains("id = \"intro\""));
+    let text = text.replace("id = \"intro\"", "id = \"intro\"\ntail_ms = 3000");
+    std::fs::write(&toml, text).unwrap();
+    let p = preview(&dir);
+    let profile = tempfile::tempdir().unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (mut browser, handler, page) = open(&browser_path, profile.path(), &p.url).await;
+        wait_for(
+            &page,
+            "!!window.__preview && window.__preview.state().loaded === 'intro' && document.getElementById('audio').duration > 0",
+        )
+        .await;
+        let duration: u32 = eval(&page, "Number(document.getElementById('scrub').max)").await;
+        assert!(duration >= 4000, "the take plus its tail: {duration}");
+
+        // Past the take's end the rest of the scene plays silently from where the scrubber is.
+        let tail = play_from(&page, 2000, duration).await;
+        assert!(tail.samples.iter().all(|&t| t >= 2000), "{tail:?}");
+        assert!(tail.samples.is_sorted(), "{tail:?}");
+        assert_eq!(tail.playing, 0, "{tail:?}");
+
+        // Inside the take the audio plays, and the picture runs on past its end.
+        let whole = play_from(&page, 500, duration).await;
+        assert!(whole.samples.iter().all(|&t| t >= 500), "{whole:?}");
+        assert!(whole.samples.is_sorted(), "{whole:?}");
+        assert_eq!(whole.playing, 1, "{whole:?}");
+
         let _ = browser.close().await;
         handler.abort();
     });
