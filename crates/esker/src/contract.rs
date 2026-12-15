@@ -475,7 +475,7 @@ const TIMING_DOC: &str = r#"`esker render <dir>` and `verify <dir>` take the pro
 and work out the timing themselves; you do not write a timing file.
 
 - A scene lasts its take (takes/<id>.wav) plus `tail_ms`, rounded up to whole frames, plus the
-  transition into the next scene. A scene with no take WAV yet (the placeholder takes `init`
+  transition into the next scene. A scene with no take WAV yet (a scene with no take files at all, or the placeholder takes `init`
   writes) lasts its last word in place of the take, has no narration, and render warns.
 - `tail_ms` (default 700, set it per scene in video.toml) is the pause between scenes: the quiet
   after speech before the next scene, or the transition to it, starts. A transition never cuts
@@ -556,7 +556,8 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
 
 - A scene lasts duration_ms (frames = round(duration_ms * fps / 1000)). It must cover that
   scene's narration and its last animation. `voice` writes takes/<id>.words.json with the word
-  times inside the scene, in milliseconds from the scene start.
+  times inside the scene, in milliseconds from the scene start. A scene with no take files plays
+  with evenly spaced placeholder words made from its narration until `voice` runs.
 - Every at_ms is on the FINAL video timeline, not scene-local.
 - A transition overlaps the end of the previous scene with the start of this one, so each one
   makes the video shorter by round(transition_ms * fps / 1000) frames. A scene starts at the
@@ -568,7 +569,8 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
   Audio is mixed to target_lufs; `render --json` reports what was measured.
 "#;
 
-const VOICE_DOC: &str = r#"A voice turns narration.xml into takes/<id>.wav and takes/<id>.words.json. video.toml names it
+const VOICE_DOC: &str = r#"A voice turns narration.xml into takes/<id>.wav and takes/<id>.words.json. A scene with neither
+file loads and checks with placeholder words until `esker voice` makes them. video.toml names it
 (`voice = "narrator"`, where `narrator` is the table key `[voice.narrator]` in the config, here and
 in the example below); the providers live in your user config, outside the project.
 

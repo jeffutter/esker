@@ -32,7 +32,8 @@ Fixed values:
      `<name>` is a table key in the voice config file. For `[voice.kokoro.speech]` it is `kokoro`.
    - Rename `scenes/main/` and `takes/main.words.json` to your first scene's id, and change the
      `id` in `video.toml` to match.
-   - Add a directory under `scenes/` for each further scene and list it in `video.toml`.
+   - Add a directory under `scenes/` for each further scene and list it in `video.toml`. A scene
+     with no take needs none: it loads with placeholder words until `esker voice` runs.
    - `scenes/<id>/index.html`: copy it unchanged from the first scene. `render` fails without it.
    - `scenes/<id>/narration.xml`: a `<speak>` element. `<mark name="x"/>` names a cue.
    - `scenes/<id>/scene.ts`: a default export with `mount(root, scene)`. Start from the kit's
@@ -80,8 +81,9 @@ Fixed values:
    - If it exits 2, read `esker docs voice`. If the user has no voice config, keep the placeholder
      takes and report that no real narration was made. Invent no voice or provider.
      The config path comes from `ESKER_CONFIG` or `XDG_CONFIG_HOME`, which must be exported.
-   - A mark before new words fails until you run `esker voice`. With no voice, place marks only
-     before words already in `takes/<id>.words.json`, and leave that file as it is.
+   - A mark before new words fails until you run `esker voice`. With no voice, place marks before any word
+     of a scene with no take; for a scene with a take file, only before words already in
+     `takes/<id>.words.json`, and leave that file as it is.
    - Run it again after every narration change. `check` does not report an outdated take.
 10. Run `esker check <dir>` after every edit. Fix each finding with its `use:` text. Exit 4 for a
     `<mark>` word missing from the take means run `esker voice` again.

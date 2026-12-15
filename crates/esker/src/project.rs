@@ -406,6 +406,64 @@ pub struct Script {
     pub scenes: Vec<SceneScript>,
 }
 
+/// The spoken text of a narration as segments: words between `<break>`s, each with the pause
+/// before it.
+fn narration_segments(narration: &Narration) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut pause: Ms = 0;
+    let mut words: Vec<&str> = Vec::new();
+    let mut breaks = narration.breaks.iter().peekable();
+    for (i, w) in narration.words.iter().enumerate() {
+        while let Some(b) = breaks.next_if(|b| b.before_word <= i) {
+            if !words.is_empty() {
+                segments.push(Segment {
+                    pause_before_ms: std::mem::take(&mut pause),
+                    text: words.join(" "),
+                });
+                words.clear();
+            }
+            pause += b.ms;
+        }
+        words.push(&w.spoken);
+    }
+    if !words.is_empty() {
+        segments.push(Segment {
+            pause_before_ms: pause,
+            text: words.join(" "),
+        });
+    }
+    segments
+}
+
+/// Hash both hashes of a placeholder take carry; `voice` never treats it as fresh.
+const PLACEHOLDER_HASH: &str = "placeholder";
+/// Length given to each placeholder word.
+const PLACEHOLDER_WORD_MS: Ms = 300;
+
+/// The take a scene plays with before `esker voice` has made a real one: its words evenly spaced,
+/// `pause_before_ms` honoured. `init` writes it out; `load_scene` builds it in memory for a
+/// scene with no take files.
+pub fn placeholder_take(segments: &[Segment]) -> Take {
+    let mut at: Ms = 0;
+    let mut words = Vec::new();
+    for seg in segments {
+        at += seg.pause_before_ms;
+        for w in seg.text.split_whitespace() {
+            words.push(TakeWord {
+                word: w.to_string(),
+                start_ms: at,
+                end_ms: at + PLACEHOLDER_WORD_MS,
+            });
+            at += PLACEHOLDER_WORD_MS;
+        }
+    }
+    Take {
+        text_hash: PLACEHOLDER_HASH.into(),
+        voice_hash: PLACEHOLDER_HASH.into(),
+        words,
+    }
+}
+
 impl Script {
     pub fn load(dir: &Path) -> Result<Script, ProjectError> {
         let (raw, src, toml_path) = read_video_toml(dir)?;
@@ -414,29 +472,7 @@ impl Script {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
             let (narration, xml_path) = read_narration(dir, id, &toml_path, line)?;
-            let mut segments: Vec<Segment> = Vec::new();
-            let mut pause: Ms = 0;
-            let mut words: Vec<&str> = Vec::new();
-            let mut breaks = narration.breaks.iter().peekable();
-            for (i, w) in narration.words.iter().enumerate() {
-                while let Some(b) = breaks.next_if(|b| b.before_word <= i) {
-                    if !words.is_empty() {
-                        segments.push(Segment {
-                            pause_before_ms: std::mem::take(&mut pause),
-                            text: words.join(" "),
-                        });
-                        words.clear();
-                    }
-                    pause += b.ms;
-                }
-                words.push(&w.spoken);
-            }
-            if !words.is_empty() {
-                segments.push(Segment {
-                    pause_before_ms: pause,
-                    text: words.join(" "),
-                });
-            }
+            let segments = narration_segments(&narration);
             if segments.is_empty() {
                 return Err(err(&xml_path, 1, "narration has no spoken words"));
             }
@@ -604,10 +640,18 @@ fn load_scene(
     let (narration, xml_path) = read_narration(dir, id, toml_path, toml_line)?;
 
     let take_path = take_words_path(dir, id);
-    let take_src = std::fs::read_to_string(&take_path)
-        .map_err(|e| err(&take_path, 1, format!("cannot read: {e}")))?;
-    let take: Take = serde_json::from_str(&take_src)
-        .map_err(|e| err(&take_path, e.line().max(1), e.to_string()))?;
+    let take: Take = match std::fs::read_to_string(&take_path) {
+        Ok(src) => serde_json::from_str(&src)
+            .map_err(|e| err(&take_path, e.line().max(1), e.to_string()))?,
+        // No take at all (a scene added by hand, before any voice run) plays as a placeholder.
+        // A wav without its words.json is a broken take and stays an error.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound && !take_audio_path(dir, id).is_file() =>
+        {
+            placeholder_take(&narration_segments(&narration))
+        }
+        Err(e) => return Err(err(&take_path, 1, format!("cannot read: {e}"))),
+    };
     if let Some(w) = take.words.iter().find(|w| w.end_ms < w.start_ms) {
         return Err(err(
             &take_path,

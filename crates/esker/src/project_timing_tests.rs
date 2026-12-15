@@ -209,12 +209,49 @@ fn a_transition_longer_than_the_scene_is_refused_with_the_fix() {
 }
 
 #[test]
-fn project_errors_keep_path_and_line() {
+fn a_wav_without_its_words_json_keeps_path_and_line() {
     let (_tmp, dir) = project();
     std::fs::remove_file(dir.join("takes/a.words.json")).unwrap();
     let e = Timing::from_project(&dir).unwrap_err();
     assert!(e.message.contains("a.words.json:1:"), "{}", e.message);
     assert_eq!(e.category, belay_core::Category::Invalid);
+}
+
+#[test]
+fn a_malformed_words_json_keeps_path_and_line() {
+    let (_tmp, dir) = project();
+    std::fs::write(dir.join("takes/a.words.json"), "{ nope").unwrap();
+    let e = Timing::from_project(&dir).unwrap_err();
+    assert!(e.message.contains("a.words.json:1:"), "{}", e.message);
+    assert_eq!(e.category, belay_core::Category::Invalid);
+}
+
+#[test]
+fn a_scene_with_no_take_loads_with_placeholder_words() {
+    let (_tmp, dir) = project();
+    std::fs::remove_file(dir.join("takes/b.words.json")).unwrap();
+    std::fs::remove_file(dir.join("takes/b.wav")).unwrap();
+    let v = crate::project::Video::load(&dir).unwrap();
+    let b = v.scenes.iter().find(|s| s.id == "b").unwrap();
+    // "Hello" then "world", 300 ms each; the mark sits on "world".
+    assert_eq!(b.resolve("go").unwrap(), 300);
+    let t = Timing::from_project(&dir).unwrap();
+    assert_eq!(t.missing_takes, ["b"]);
+}
+
+#[test]
+fn a_hand_added_scene_passes_load() {
+    let (_tmp, dir) = project();
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        format!("{toml}\n[[scene]]\nid = \"d\"\n"),
+    );
+    put(&dir, "scenes/d/index.html", "<!doctype html>");
+    put(&dir, "scenes/d/scene.ts", "export default {};\n");
+    put(&dir, "scenes/d/narration.xml", "<speak>One two</speak>");
+    crate::project::Video::load(&dir).unwrap();
 }
 
 #[test]

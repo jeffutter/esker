@@ -4,11 +4,10 @@
 //! into. The two differ only in `video.toml` and the scene sources (`Starter`).
 //!
 //! Two things are interim and exist only because the tool is not finished:
-//! - `takes/<id>.words.json`: `Video::load` needs a take for every scene, and init has no
-//!   voice provider. Each is a placeholder with evenly spaced words (`PLACEHOLDER_HASH` in both
-//!   hashes). There is no `takes/<id>.wav` beside it, so `voice` classes the scene "missing"
-//!   and replaces the placeholder on the first real run. `render` lasts each such scene as long
-//!   as its placeholder words plus the tail and warns that it has no narration.
+//! - `takes/<id>.words.json`: a placeholder take per scene (`project::placeholder_take`), with no
+//!   `takes/<id>.wav` beside it, so `voice` classes the scene "missing" and replaces it on the
+//!   first real run. `Video::load` would build the same placeholder for a scene with no take, so
+//!   these files only let a preview or render add a wav beside them.
 //! - `scenes/<id>/index.html`: `render` loads a page per scene, not a project. Whoever builds
 //!   page assembly deletes it from here.
 //!
@@ -26,7 +25,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::project::{Script, Take, TakeWord};
+use crate::project::{Script, placeholder_take};
 use crate::style::built_in_tree;
 use belay_cli::{TreeError, TreeFile, write_tree};
 use belay_core::{Categorize, Category};
@@ -72,10 +71,6 @@ const INDEX_HTML: &str = include_str!("init/index.html");
 
 /// The built-in style the project uses; each `video.toml` names the same one.
 const STYLE: &str = "paper";
-
-const PLACEHOLDER_HASH: &str = "init-placeholder";
-/// Length given to each placeholder word.
-const WORD_MS: u64 = 300;
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
 pub struct InitOutput {
@@ -168,25 +163,8 @@ pub fn run(dir: &Path, blank: bool) -> Result<Vec<PathBuf>, InitError> {
         message: format!("init template is invalid: {e}"),
     })?;
     for scene in &script.scenes {
-        let mut at: u64 = 0;
-        let mut words = Vec::new();
-        for seg in &scene.segments {
-            at += seg.pause_before_ms;
-            for w in seg.text.split_whitespace() {
-                words.push(TakeWord {
-                    word: w.to_string(),
-                    start_ms: at,
-                    end_ms: at + WORD_MS,
-                });
-                at += WORD_MS;
-            }
-        }
-        let take = Take {
-            text_hash: PLACEHOLDER_HASH.into(),
-            voice_hash: PLACEHOLDER_HASH.into(),
-            words,
-        };
-        let json = serde_json::to_string_pretty(&take).expect("a take serializes");
+        let json = serde_json::to_string_pretty(&placeholder_take(&scene.segments))
+            .expect("a take serializes");
         sources.push((
             format!("takes/{}.words.json", scene.id),
             (json + "\n").into_bytes(),
