@@ -465,7 +465,7 @@ Config file, first that applies:
   defaults to "en").
 - The align table is needed when the speech provider returns no word times.
 - The align model id is sent as written and must match the server's id exactly. For the audio.cpp
-  aligner behind llama-swap it is `qwen3-align`; an alias such as `align` is rejected.
+  aligner behind a proxy it is `qwen3-align`; an alias such as `align` is rejected.
 - HTTP providers (openai-speech, audiocpp-align) and the browser download honour HTTP_PROXY,
   HTTPS_PROXY, ALL_PROXY and NO_PROXY (upper or lower case); https:// goes through a CONNECT tunnel.
   NO_PROXY lists hosts to reach directly.
