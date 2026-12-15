@@ -136,7 +136,7 @@ pub fn contract() -> Contract {
         )
         .doc(
             "shapes",
-            "the shape() presets and a project's shapes/*.svg, with their params",
+            "drawing with the kit, the shape() presets and a project's shapes/*.svg",
             SHAPES_DOC,
         )
         .doc(
@@ -171,18 +171,17 @@ The default listing never shows addressed comments. An unknown scene or id exits
 The file is replaced atomically, but two writers at once can lose an update.
 `esker schema comments` describes the `comments --json` document."#;
 
-const SHAPES_DOC: &str = r#"shape(scene, name, params) inserts a drawn part as real SVG elements. The presets are
+const SHAPES_DOC: &str = r#"Draw the thing you are explaining as your own inline SVG. For labelled boxes, arrows and movement
+along a path, use the kit (`docs kit`) instead of your own geometry: box() and arrow() return
+markup for your <svg> string, flow() keeps marks moving along a path, and connect() draws an arrow
+between two elements. `esker check` reports an unknown literal side of connect() (EX-CONNECT).
+
+shape(scene, name, params) inserts a drawn part as real SVG elements. The presets are
 labelled-box, arrow, node, cells, cog, lock-key, card and cable; every shape also takes x, y and
-into. Run `esker docs shapes` inside a project for each shape's params and defaults, including
-the project's own shapes/<name>.svg. `esker check` reports an unknown shape or param (EX-SHAPE)
-with the nearest valid names.
-
-connect(scene, fromEl, toEl, { side, label }) draws an arrow between two SVG elements in one <svg>
-with the tip on the border of toEl. `esker check` reports an unknown literal side (EX-CONNECT).
-
-Both are optional building blocks. The normal way to draw is your own inline SVG, shaped like the
-thing you are explaining; use a preset or connect() when it is what the picture needs. A preset is
-unfilled unless you pass a fill (fill=, or c1= to c8= for cells), which names a --fill-* token."#;
+into. For a box or an arrow prefer box() and arrow(). Run `esker docs shapes` inside a project for
+each shape's params and defaults, including the project's own shapes/<name>.svg. `esker check`
+reports an unknown shape or param (EX-SHAPE) with the nearest valid names. A preset is unfilled
+unless you pass a fill (fill=, or c1= to c8= for cells), which names a --fill-* token."#;
 
 const STYLE_DOC: &str = r#"A style is a directory that gives a video its look:
 

@@ -27,6 +27,7 @@ row!(kit_fade, "kit-fade", 4);
 row!(kit_mark, "kit-mark", 4);
 row!(kit_count, "kit-count", 4);
 row!(kit_dim, "kit-dim", 4);
+row!(kit_flow, "kit-flow", 4);
 row!(shape_basic, "shape-basic", 4);
 row!(shape_node, "shape-node", 4);
 row!(shape_cells, "shape-cells", 4);
@@ -100,7 +101,8 @@ async fn draw_and_build_reveal_a_connect_arrow_shaft_first() {
         .unwrap();
     // at=250, duration=1000: shaft from 250 to 1050, head and label from 1050 to 1250.
     // "wrapped" is drawn through the <g> around it.
-    for id in ["drawn", "built", "wrapped"] {
+    // "markup" is an arrow() string, the others are connect() arrows.
+    for id in ["drawn", "built", "wrapped", "markup"] {
         // Opacity 0 hides the head's fill and its outline.
         assert_eq!(
             arrow_state(&stage, id, 0.0).await,
@@ -641,8 +643,8 @@ fn kit_d_ts_declares_every_kit_export() {
         found += 1;
     }
     assert_eq!(
-        found, 13,
-        "kit.ts should export the ten effects, shape, connect and page"
+        found, 16,
+        "kit.ts should export the ten effects, box, arrow, flow, shape, connect and page"
     );
 }
 
@@ -757,4 +759,169 @@ async fn connect_rejects_a_bad_side_and_mixed_svgs() {
         "{msg}"
     );
     assert!(msg.contains("must be an SVG graphics element"), "{msg}");
+}
+
+/// Runs `script` against the kit as `k` and the scene's shadow root as `r`; it returns a string.
+async fn with_kit(stage: &Stage, script: &str) -> String {
+    stage
+        .eval_string(&format!(
+            "(async () => {{ const k = await import('/__kit.js'); \
+             const r = document.getElementById('scene-root').shadowRoot; {script} }})()"
+        ))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn box_is_markup_with_escaped_centred_lines() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("style-none/scenes/main"), SIZE)
+        .await
+        .unwrap();
+    let out = with_kit(
+        &stage,
+        "r.innerHTML = '<svg width=\"400\" height=\"240\">' + k.box(20, 40, 160, 100, 'a <b>\\n& \"c\"', { id: 'x' }) + '</svg>'; \
+         const g = r.getElementById('x'); const [a, b] = g.querySelectorAll('tspan'); \
+         const t = g.querySelector('text').getBBox(); const s = getComputedStyle(g.querySelector('rect')); \
+         return [a.textContent, b.textContent, g.querySelectorAll('b').length, \
+         Math.round(t.x + t.width / 2), Math.abs(t.y + t.height / 2 - 90) < 4, s.fill, s.stroke !== 'none', s.strokeWidth].join('|')",
+    )
+    .await;
+    // No style: unfilled, with a visible 3px outline.
+    assert_eq!(out, "a <b>|& \"c\"|0|100|true|none|true|3px");
+
+    let err = with_kit(
+        &stage,
+        "try { k.arrow([0, 0], [NaN, 1]) } catch (e) { return e.message } return ''",
+    )
+    .await;
+    assert!(err.contains("arrow: coordinates"), "{err}");
+    let err = with_kit(
+        &stage,
+        "try { k.flow({}, null) } catch (e) { return e.message } return ''",
+    )
+    .await;
+    assert!(err.contains("flow: path must be"), "{err}");
+    stage.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn box_and_arrow_paint_follows_the_style_and_classes() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-helpers/scenes/main"), (1280, 720))
+        .await
+        .unwrap();
+    // The paper style: --color-fg #2b2b2e, --color-accent #2f5fa8, --color-muted and --fill-*.
+    let (fg, accent) = ("rgb(43, 43, 46)", "rgb(47, 95, 168)");
+    for (selector, properties, want) in [
+        (
+            "#web rect",
+            &["fill", "stroke", "stroke-width"][..],
+            format!("none|{fg}|4px"),
+        ),
+        ("#db rect", &["fill"], "rgb(203, 224, 243)".into()),
+        (
+            "#disk rect",
+            &["fill", "stroke"],
+            format!("rgb(247, 207, 214)|{fg}"),
+        ),
+        (
+            "#web text",
+            &["fill", "stroke", "font-size"],
+            format!("{fg}|none|32px"),
+        ),
+        (
+            "#across line",
+            &["stroke", "stroke-width"],
+            format!("{fg}|3px"),
+        ),
+        ("#across path", &["fill", "stroke"], format!("{fg}|{fg}")),
+        ("#diagonal line", &["stroke"], accent.into()),
+        ("#diagonal path", &["fill"], accent.into()),
+        (
+            "#diagonal text",
+            &["fill", "stroke"],
+            format!("{accent}|none"),
+        ),
+    ] {
+        assert_eq!(
+            computed(&stage, selector, properties).await,
+            want,
+            "{selector}"
+        );
+    }
+    stage.close().await.unwrap();
+}
+
+/// The head of an arrow() reaches its target point: data-tip says so, and so does the head's own
+/// geometry (its getBBox extreme plus half the stroke width).
+#[tokio::test]
+async fn arrow_tips_land_on_the_target_point() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("style-none/scenes/main"), SIZE)
+        .await
+        .unwrap();
+    let out = with_kit(
+        &stage,
+        "const o = { strokeWidth: 8 }; \
+         r.innerHTML = '<svg width=\"400\" height=\"240\">' + k.arrow([20, 20], [200, 20], { ...o, id: 'right' }) + \
+         k.arrow([300, 20], [300, 200], { ...o, id: 'down' }) + '</svg>'; \
+         const right = r.querySelector('#right path'); const down = r.querySelector('#down path'); \
+         const a = right.getBBox(), b = down.getBBox(); \
+         return [right.dataset.tip, down.dataset.tip, a.x + a.width + 4, b.y + b.height + 4].join('|')",
+    )
+    .await;
+    assert_eq!(out, "200,20|300,200|200|200");
+    stage.close().await.unwrap();
+}
+
+/// The x of each mark of flow group `id` at `ms`, and its opacity.
+async fn marks(stage: &Stage, id: &str, ms: f64) -> String {
+    stage.seek(ms).await.unwrap();
+    with_kit(
+        stage,
+        &format!(
+            "const g = r.getElementById('{id}'); return g.getAttribute('visibility') + ' ' + [...g.children].map((m) => \
+             Math.round(m.transform.baseVal.getItem(0).matrix.e) + ':' + (+m.getAttribute('opacity')).toFixed(1)).join(' ')"
+        ),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn flow_marks_move_evenly_and_wrap_as_a_function_of_t() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-flow"), SIZE)
+        .await
+        .unwrap();
+    // A 200 long path, at=250, 100 per second, marks every 50. An open path fades at its ends.
+    let start = "visible 20:0.0 70:1.0 120:1.0 170:1.0";
+    let later = "visible 32:0.5 82:1.0 132:1.0 182:1.0";
+    let wrapped = "visible 70:1.0 120:1.0 170:1.0 20:0.0";
+    assert!(marks(&stage, "f-open", 0.0).await.starts_with("hidden "));
+    assert_eq!(marks(&stage, "f-open", 250.0).await, start);
+    assert_eq!(marks(&stage, "f-open", 370.0).await, later);
+    assert_eq!(marks(&stage, "f-open", 750.0).await, wrapped);
+    assert_eq!(marks(&stage, "f-open", 370.0).await, later, "seeking back");
+    // draw() sets pathLength=1 on the path; the marks still travel in real units.
+    assert_eq!(marks(&stage, "f-drawn", 750.0).await, wrapped);
+    // A closed path never fades, and its arrow marks turn to the tangent: a circle starts at three
+    // o'clock and runs clockwise, so its first mark heads down.
+    let ring = marks(&stage, "f-ring", 250.0).await;
+    assert_eq!(ring.matches(":1.0").count(), 5, "{ring}");
+    let heading = with_kit(
+        &stage,
+        "const m = r.getElementById('f-ring').children[0].transform.baseVal.consolidate().matrix; \
+         return String(Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI / 5) * 5)",
+    )
+    .await;
+    assert_eq!(heading, "90");
+    let placed = with_kit(
+        &stage,
+        "const g = r.getElementById('f-drawn'); return [g.previousElementSibling.id, \
+         g.getAttribute('transform'), g.hasAttribute('data-overlap-ok')].join('|')",
+    )
+    .await;
+    assert_eq!(placed, "drawn|translate(0 10)|true");
+    stage.close().await.unwrap();
 }

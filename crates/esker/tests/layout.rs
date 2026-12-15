@@ -480,3 +480,19 @@ fn normally_spaced_lines_are_clean_and_colliding_lines_are_found() {
         );
     }
 }
+
+/// No label of box(), arrow() or connect() is crossed by a line, a vertical or slanting arrow's
+/// included, and flow() marks passing under a label are not reported.
+#[test]
+fn labelled_kit_helpers_are_clean() {
+    if !has_browser() {
+        return;
+    }
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kit-helpers");
+    let out = common::esker().arg("layout").arg(project).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

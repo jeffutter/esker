@@ -22,10 +22,10 @@ Fixed values:
    - Write one sentence, "the viewer should understand ...", as a comment at the top of `scene.ts`.
    - Choose the visual that shows it:
      - the thing itself, or a cutaway of its parts;
-     - movement, such as flowing or filling;
+     - movement, such as flowing (`flow()` along a path) or filling;
      - a before and after comparison;
      - amounts drawn to scale;
-     - boxes and arrows, when the sentence is about connections.
+     - boxes and arrows (`box()` and `arrow()`), when the sentence is about connections.
 5. Write the project.
    - `video.toml`: title, size, fps, `voice = "<name>"` and one `[[scene]]` with an `id` per scene.
      `<name>` is a table key in the voice config file. For `[voice.kokoro.speech]` it is `kokoro`.
@@ -34,22 +34,32 @@ Fixed values:
    - Add a directory under `scenes/` for each further scene and list it in `video.toml`.
    - `scenes/<id>/index.html`: copy it unchanged from the first scene. `render` fails without it.
    - `scenes/<id>/narration.xml`: a `<speak>` element. `<mark name="x"/>` names a cue.
-   - `scenes/<id>/scene.ts`: `export default { mount(root, scene) { ... } }`. Start from the kit's
+   - `scenes/<id>/scene.ts`: a default export with `mount(root, scene)`. Start from the kit's
      page and draw your own HTML, SVG and CSS into the element it returns, mostly inline SVG.
-     Animate the part that changes.
+     Animate the part that changes. Draw the thing itself with your own SVG. For labelled boxes,
+     arrows and things that move along a path, use the kit rather than your own geometry:
+     `box(x, y, w, h, label)` and `arrow(from, to, { label })` return markup for the `<svg>` string,
+     and `flow(scene, path)` keeps dots or arrowheads moving along a path.
 
      ```ts
-     import { page } from "/__kit.js";
+     import type { SceneModule } from "../../scene";
+     import { arrow, box, flow, page } from "/__kit.js";
 
-     export default {
-       mount(root, scene) {
+     const scene: SceneModule = {
+       mount(_root, scene) {
          const content = page(scene, "How it heats"); // no heading: page(scene)
          content.innerHTML = `<svg viewBox="0 0 1152 460">
-           <rect class="fill-pink" x="40" y="40" width="240" height="120"/>
-           <text class="label" x="40" y="220">element</text>
+           <rect class="fill-pink" x="40" y="160" width="240" height="120"/>
+           <text class="label" x="40" y="320">element</text>
+           <path id="heat" d="M280 260 H800"/>
+           ${arrow([280, 200], [800, 200], { label: "warms" })}
+           ${box(800, 160, 240, 120, "water", { fill: "blue" })}
          </svg>`;
+         flow(scene, content.querySelector("#heat"), { at: 500 });
        },
      };
+
+     export default scene;
      ```
    - `lib/<file>.ts`: code that scenes share. Import it with the full name, `"../lib/x.ts"`.
      A scene imports only from its own directory and `lib/`.
@@ -120,13 +130,6 @@ Fixed values:
 - Leave `overflow` unset on an `svg`. Setting `hidden` cuts strokes and `layout` reports
   `clipped-shape`.
 - Animate `transform` and `opacity`, so neighbors do not move.
-
-## Optional drawing helpers
-
-- `shape(scene, name, params)` inserts a preset: labelled-box, arrow, node, cells, cog, lock-key,
-  card or cable. `esker docs shapes` lists the params. A `shapes/<name>.svg` file adds your own.
-- `connect(scene, fromEl, toEl, { side, label })` draws an arrow between two SVG elements, with its
-  tip on the border of `toEl`.
 
 ## Command reference
 

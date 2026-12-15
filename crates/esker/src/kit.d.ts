@@ -41,15 +41,15 @@ export function swing(scene: SceneLike, el: Element, o?: EffectOptions & { angle
  * no outline, fill, text, image or marker. Outlines draw over the whole duration, markers appear at
  * `at`, and fills, text, images, `<use>` and `<foreignObject>` fade in over the last 20%, each ending
  * at its own fill-opacity or opacity. So an element in a group cannot be shown earlier by its own
- * fade(); put content that must be visible before `at` outside the group. A connect() arrow (given
+ * fade(); put content that must be visible before `at` outside the group. An arrow() or connect() arrow (given
  * directly or inside `el`) is revealed as one: its shaft draws from start to tip over the first 80%
  * of the duration, then its head and label fade in.
  */
 export function draw(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /**
  * Like draw(), but outlines draw over the first 60% of the duration and then fills, text and images
- * fade in over the rest. Nothing in `el` shows before `at`. A connect() arrow is revealed as draw()
- * does it.
+ * fade in over the rest. Nothing in `el` shows before `at`. An arrow() or connect() arrow is
+ * revealed as draw() does it.
  */
 export function build(scene: SceneLike, el: Element, o?: EffectOptions): void;
 /** Highlighter sweep behind text. `color` is any CSS color, default yellow. */
@@ -64,6 +64,76 @@ export function count(
 	el: Element,
 	o: EffectOptions & { from?: number; to: number; decimals?: number; prefix?: string; suffix?: string },
 ): void;
+
+/**
+ * A rounded box with its top left corner at x,y and `label` centred in it, returned as SVG markup
+ * (a <g> with a <rect> and a <text>) to put inside an <svg> string:
+ *
+ *   content.innerHTML = `<svg viewBox="0 0 1152 460">
+ *     ${box(40, 160, 260, 120, "web server")}
+ *     ${arrow([300, 220], [780, 220], { label: "query" })}
+ *     ${box(780, 160, 260, 120, "database\n(primary)", { fill: "blue", id: "db" })}
+ *     <path id="wire" d="M300 260 H780"/>
+ *   </svg>`;
+ *   flow(scene, content.querySelector("#wire"), { at: 500 });
+ *
+ * "\n" in `label` starts a new line. `fill` names a --fill-* token ("blue" is var(--fill-blue));
+ * without it the box is unfilled. `class` goes on the <g>, so page() classes such as "muted" or
+ * "fill-pink" apply to the box. The label does not wrap or shrink: make the box wide enough.
+ */
+export function box(
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	label?: string,
+	o?: { fill?: string; class?: string; id?: string },
+): string;
+
+/** Options of `arrow()`. */
+export interface ArrowOptions {
+	/** One line of text beside the middle of the shaft: above it, or right of a vertical one. */
+	label?: string;
+	/** Class of the arrow's <g>; "muted" and "accent" recolour the whole arrow. */
+	class?: string;
+	id?: string;
+	/** Any CSS colour or token, default var(--color-fg). */
+	stroke?: string;
+	/** Shaft and head outline width in SVG units, default 3. */
+	strokeWidth?: number;
+	/** Head length in SVG units, default 10 + 2 * strokeWidth. */
+	headSize?: number;
+}
+/**
+ * An arrow from the point [x, y] `from` to the point `to`, returned as SVG markup to put inside an
+ * <svg> string (see box()). The visible tip lies on `to` whatever the stroke width, and no
+ * <marker> is needed. To animate it, give it an `id`: draw() or build() on it draws the shaft
+ * first and then shows the head and label.
+ */
+export function arrow(from: [number, number], to: [number, number], o?: ArrowOptions): string;
+
+/** Options of `flow()`. */
+export interface FlowOptions {
+	/** When the marks appear and start to move, default 0. */
+	at?: number | string;
+	/** Path units per second, default 80. Negative runs from the end to the start. */
+	speed?: number;
+	/** Path units from one mark to the next, default 40, adjusted to fit a whole number of marks. */
+	spacing?: number;
+	/** Default "dot". "arrow" marks point the way they travel. */
+	mark?: "dot" | "arrow";
+	/** Class of the marks' <g>, such as "muted" or "fill-pink". Default colour var(--color-accent). */
+	class?: string;
+}
+/**
+ * Marks that keep moving along `path`, evenly spaced, for anything that flows: water, current,
+ * requests, heat. `path` is a <path>, <line>, <polyline>, <circle> or other SVG shape already in
+ * the scene. Draw the route as one path and pass it, with no onSeek loop of your own. Returns the
+ * <g> of marks, inserted after the path with its transform attribute and marked data-overlap-ok.
+ * On an open path the marks fade in at the start and out at the end; on a closed one they circle.
+ * Call it from mount, once the path is in the DOM.
+ */
+export function flow(scene: SceneLike, path: Element | null, o?: FlowOptions): SVGGElement;
 
 /** Params of `shape()`: `x`/`y` place the group, `into` is the SVG element to insert in, the rest fill the definition's slots. */
 export interface ShapeParams {
@@ -87,24 +157,15 @@ export interface ShapeParams {
  */
 export function shape(scene: SceneLike, name: string, params?: ShapeParams): SVGGElement;
 
-/** Options of `connect()`. */
-export interface ConnectOptions {
+/** Options of `connect()`: those of `arrow()`, and the side. */
+export interface ConnectOptions extends ArrowOptions {
 	/** Side of `toEl` the tip lands on: "top", "right", "bottom", "left" or "auto" (default: the side facing `fromEl`). */
 	side?: "top" | "right" | "bottom" | "left" | "auto";
-	/** Text drawn above the middle of the arrow. */
-	label?: string;
-	/** Any CSS colour or token, default var(--color-fg). */
-	stroke?: string;
-	/** Shaft and head outline width in SVG units, default 3. */
-	strokeWidth?: number;
-	/** Head length in SVG units, default 10 + 2 * strokeWidth. */
-	headSize?: number;
 }
 /**
- * Draws an arrow from `fromEl` to `toEl` (SVG elements in the same <svg>) whose visible tip lies
- * on the border of `toEl`, independent of stroke width. The head is a closed path drawn by
- * connect (no <marker>, so no refX), which is why to prefer it over a hand-placed line with a
- * marker. Borders are geometric bounding boxes (getBBox, stroke excluded), measured at mount from
+ * Draws an arrow() from `fromEl` to `toEl` (SVG elements in the same <svg>) whose visible tip lies
+ * on the border of `toEl`. Use it when you have the elements and not their coordinates; with
+ * coordinates, use arrow(). Borders are geometric bounding boxes (getBBox, stroke excluded), measured at mount from
  * the elements' resting geometry: their own attributes and CSS with no animation or effect
  * applied, so connect may be called before or after effects on the same elements. The arrow does
  * not follow an element that is animated later. draw() or build() on the returned <g> draws the

@@ -1,4 +1,4 @@
-import { build, connect, draw } from "/__kit.js";
+import { arrow as markup, build, connect, draw } from "/__kit.js";
 import type { SceneLike } from "/__kit.js";
 export default {
   mount(root: ShadowRoot, scene: SceneLike) {
@@ -19,5 +19,7 @@ export default {
     build(scene, arrow("built", "c", "d"), o);
     q("wrap").appendChild(arrow("wrapped", "e", "f"));
     draw(scene, q("wrap"), o);
+    root.querySelector("svg")!.insertAdjacentHTML("beforeend", markup([80, 70], [300, 70], { id: "markup", label: "go" }));
+    draw(scene, q("markup"), o);
   },
 };

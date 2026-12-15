@@ -50,7 +50,7 @@ function hideUntil(scene: SceneLike, el: Element, at: number, duration: number) 
 }
 
 /**
- * Animates every connect() arrow at or inside `el` as one arrow: the shaft is revealed from start
+ * Animates every arrow() or connect() arrow at or inside `el` as one arrow: the shaft is revealed from start
  * to tip over the first 80% of the duration, then the head and the label fade in over the rest.
  * Returns the arrows.
  */
@@ -59,7 +59,7 @@ function revealArrows(scene: SceneLike, el: Element, at: number, duration: numbe
 	if (el.matches("[data-arrow]")) arrows.push(el);
 	const shaftMs = duration * 0.8;
 	for (const arrow of arrows) {
-		// connect() appends the shaft first.
+		// arrowMarkup() writes the shaft first.
 		const [shaft, ...tip] = arrow.children;
 		hideUntil(scene, shaft, at, duration);
 		strokeReveal(scene, shaft as SVGGeometryElement, at, shaftMs, easing);
@@ -196,7 +196,7 @@ export function swing(scene: SceneLike, el: Element, o: EffectOptions & { angle?
 /**
  * Draws the outline of an SVG shape (or of every shape in a group), and fades the fills, text and
  * images in over the last 20% of the duration, as the outlines close. Nothing shows before `at`.
- * A connect() arrow draws its shaft first and shows its head and label when the shaft is there.
+ * An arrow() or connect() arrow draws its shaft first and shows its head and label when the shaft is there.
  */
 export function draw(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const t = opts(scene, o, 800);
@@ -205,7 +205,7 @@ export function draw(scene: SceneLike, el: Element, o: EffectOptions = {}): void
 
 /**
  * Draws the outline over the first 60% of the duration, then fades the fills, text and images in
- * over the rest. Nothing shows before `at`. A connect() arrow is revealed as draw() does it.
+ * over the rest. Nothing shows before `at`. An arrow() or connect() arrow is revealed as draw() does it.
  */
 export function build(scene: SceneLike, el: Element, o: EffectOptions = {}): void {
 	const t = opts(scene, o, 1000);
@@ -310,6 +310,173 @@ export function shape(
 	return g;
 }
 
+// box() and arrow() return markup, so that they fit inside an innerHTML string. Their paint is
+// presentation attributes with token fallbacks: it works without page() or a style, and any class
+// or CSS rule overrides it. It sits on the outer <g> where possible, so that a class there reaches
+// the parts.
+const FG = "var(--color-fg, currentColor)";
+const LABEL_FONT = `font-family="var(--font-body, sans-serif)" font-size="var(--size-label, 24px)"`;
+
+function attributes(o: Record<string, string | undefined>): string {
+	return Object.entries(o)
+		.map(([name, value]) => (value === undefined ? "" : ` ${name}="${xmlEscape(value)}"`))
+		.join("");
+}
+
+function finite(helper: string, values: unknown[]) {
+	if (!values.every((v) => Number.isFinite(v))) {
+		throw new Error(`${helper}: coordinates and sizes must be numbers, got ${values.map(String).join(", ")}`);
+	}
+}
+
+/**
+ * A rounded box with its top left corner at x,y and `label` centred in it, as SVG markup: a <g>
+ * holding a <rect> and a <text>. "\n" in the label starts a new line. `fill` names a --fill-* token.
+ */
+export function box(
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	label?: string,
+	o: { fill?: string; class?: string; id?: string } = {},
+): string {
+	finite("box", [x, y, w, h]);
+	const cx = x + w / 2;
+	let text = "";
+	if (label !== undefined) {
+		const lines = String(label).split("\n");
+		// Offsets are in em, because the font size is only known once the page is styled.
+		const body =
+			lines.length === 1
+				? xmlEscape(lines[0])
+				: lines.map((line, i) => `<tspan x="${cx}" dy="${i ? 1.2 : -0.6 * (lines.length - 1)}em">${xmlEscape(line)}</tspan>`).join("");
+		text = `<text x="${cx}" y="${y + h / 2}" text-anchor="middle" dominant-baseline="central" fill="${FG}" stroke="none">${body}</text>`;
+	}
+	const group = attributes({ id: o.id, class: o.class, fill: o.fill === undefined ? "none" : `var(--fill-${o.fill}, none)` });
+	const rect = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>`;
+	return `<g${group} stroke="${FG}" stroke-width="var(--stroke, 3px)" stroke-linejoin="round" ${LABEL_FONT}>${rect}${text}</g>`;
+}
+
+export interface ArrowOptions {
+	label?: string;
+	class?: string;
+	id?: string;
+	stroke?: string;
+	strokeWidth?: number;
+	headSize?: number;
+}
+
+/**
+ * An arrow's label: beside the middle of the shaft along its normal, on the upper side, or on the
+ * right of a vertical shaft. The text grows away from its anchor point on that side, so the shaft
+ * does not run through it.
+ */
+function arrowLabel(label: string, mid: { x: number; y: number }, d: { x: number; y: number }, gap: number): string {
+	let n = { x: d.y, y: -d.x };
+	if (n.y > 1e-6 || (Math.abs(n.y) <= 1e-6 && n.x < 0)) n = { x: -n.x, y: -n.y };
+	const anchor = n.x > 0.05 ? "start" : n.x < -0.05 ? "end" : "middle";
+	// Beside a steep shaft the text is centred on the middle; otherwise it sits on its baseline.
+	const baseline = Math.abs(n.y) < 0.25 ? ` dominant-baseline="central"` : "";
+	const at = `x="${mid.x + n.x * gap}" y="${mid.y + n.y * gap}" text-anchor="${anchor}"${baseline}`;
+	return `<text ${at} fill="${FG}" stroke="none" ${LABEL_FONT}>${xmlEscape(label)}</text>`;
+}
+
+/** The one arrow geometry, behind arrow() and connect(). Children: shaft, head, then the label. */
+function arrowMarkup(start: { x: number; y: number }, end: { x: number; y: number }, o: ArrowOptions): string {
+	const sw = o.strokeWidth ?? 3;
+	const size = o.headSize ?? 10 + 2 * sw;
+	const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
+	const d = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
+	// The head's round-joined outline extends sw/2 past its geometric tip, so pull the tip back.
+	const tip = { x: end.x - (d.x * sw) / 2, y: end.y - (d.y * sw) / 2 };
+	const base = { x: tip.x - d.x * size, y: tip.y - d.y * size };
+	const hw = size * 0.45;
+	const shaft = `<line x1="${start.x}" y1="${start.y}" x2="${base.x}" y2="${base.y}" stroke="currentColor" stroke-width="${sw}"/>`;
+	const points = `M${tip.x} ${tip.y}L${base.x - d.y * hw} ${base.y + d.x * hw}L${base.x + d.y * hw} ${base.y - d.x * hw}Z`;
+	const paint = `fill="currentColor" stroke="currentColor" stroke-width="${sw}" stroke-linejoin="round"`;
+	const head = `<path d="${points}" ${paint} data-tip="${end.x},${end.y}"/>`;
+	const mid = { x: (start.x + base.x) / 2, y: (start.y + base.y) / 2 };
+	const label = o.label === undefined ? "" : arrowLabel(o.label, mid, d, sw + 6);
+	const group = attributes({ id: o.id, class: o.class, color: o.stroke ?? FG });
+	return `<g data-arrow=""${group}>${shaft}${head}${label}</g>`;
+}
+
+/**
+ * An arrow from the point `from` to the point `to`, as SVG markup. The visible tip lies on `to`
+ * whatever the stroke width. draw() and build() reveal it shaft first.
+ */
+export function arrow(from: [number, number], to: [number, number], o: ArrowOptions = {}): string {
+	finite("arrow", [from?.[0], from?.[1], to?.[0], to?.[1]]);
+	return arrowMarkup({ x: from[0], y: from[1] }, { x: to[0], y: to[1] }, o);
+}
+
+/**
+ * Marks that keep moving along `path` (any SVG shape with an outline), evenly spaced, for things
+ * that flow. They go in a new <g> right after the path, with the path's transform attribute. On an
+ * open path they fade in at the start and out at the end.
+ */
+export function flow(
+	scene: SceneLike,
+	path: Element | null,
+	o: { at?: number | string; speed?: number; spacing?: number; mark?: "dot" | "arrow"; class?: string } = {},
+): SVGGElement {
+	if (!(path instanceof SVGGeometryElement) || !path.ownerSVGElement) {
+		throw new Error("flow: path must be an SVG path, line, polyline or other shape inside an <svg>");
+	}
+	const at = o.at === undefined ? 0 : scene.at(o.at);
+	const speed = o.speed ?? 80;
+	const spacing = o.spacing ?? 40;
+	const mark = o.mark ?? "dot";
+	if (!(spacing > 0) || !Number.isFinite(speed)) throw new Error("flow: spacing must be above 0 and speed a number");
+	if (mark !== "dot" && mark !== "arrow") throw new Error(`flow: unknown mark "${mark}"; valid marks: dot, arrow`);
+	// Real user units, also when draw() has set pathLength=1 for its dashes.
+	const total = path.getTotalLength();
+	const first = path.getPointAtLength(0);
+	const last = path.getPointAtLength(total);
+	const closed = Math.hypot(last.x - first.x, last.y - first.y) <= 1;
+	// A whole number of marks, so the spacing stays even where they wrap round.
+	const count = total > 0 ? Math.max(1, Math.round(total / spacing)) : 0;
+	const fadeLength = Math.min(24, total / 4);
+
+	const NS = "http://www.w3.org/2000/svg";
+	const g = document.createElementNS(NS, "g");
+	g.setAttribute("data-overlap-ok", "");
+	if (o.class !== undefined) g.setAttribute("class", o.class);
+	g.setAttribute("color", "var(--color-accent, currentColor)");
+	g.setAttribute("fill", "currentColor");
+	g.setAttribute("stroke", "none");
+	const transform = path.getAttribute("transform");
+	if (transform !== null) g.setAttribute("transform", transform);
+	const marks = Array.from({ length: count }, () => {
+		const el = document.createElementNS(NS, mark === "dot" ? "circle" : "path");
+		el.setAttribute(mark === "dot" ? "r" : "d", mark === "dot" ? "6" : "M8 0L-6 -7L-6 7Z");
+		g.appendChild(el);
+		return el;
+	});
+	path.after(g);
+
+	const write = (t: number) => {
+		g.setAttribute("visibility", t < at ? "hidden" : "visible");
+		const moved = (speed * Math.max(0, t - at)) / 1000;
+		marks.forEach((el, i) => {
+			const s = ((((i * total) / count + moved) % total) + total) % total;
+			const p = path.getPointAtLength(s);
+			let angle = 0;
+			if (mark === "arrow") {
+				const a = path.getPointAtLength(Math.max(0, s - 0.5));
+				const b = path.getPointAtLength(Math.min(total, s + 0.5));
+				angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI + (speed < 0 ? 180 : 0);
+			}
+			el.setAttribute("transform", `translate(${p.x} ${p.y}) rotate(${angle})`);
+			el.setAttribute("opacity", String(closed ? 1 : Math.min(1, s / fadeLength, (total - s) / fadeLength)));
+		});
+	};
+	write(0);
+	scene.onSeek(write);
+	return g;
+}
+
 const CONNECT_SIDES = ["top", "right", "bottom", "left", "auto"];
 
 /**
@@ -334,8 +501,8 @@ function boxInSvg(el: SVGGraphicsElement, svg: SVGSVGElement): { x0: number; y0:
 
 /**
  * Draws an arrow from `fromEl` to `toEl` (SVG elements in the same <svg>) whose visible tip
- * lies on the border of `toEl`, whatever the stroke width. The head is a closed path drawn here
- * (no <marker>), so no refX or markerUnits is involved. `side` is the side of `toEl` the tip lands
+ * lies on the border of `toEl`, whatever the stroke width. It is the arrow() between those two
+ * points. `side` is the side of `toEl` the tip lands
  * on (default "auto": the side facing `fromEl`). Borders are the geometric bounding boxes (getBBox,
  * stroke excluded), measured at mount from the elements' resting geometry. Returns the new <g>,
  * marked data-arrow for draw() and build(); its head path carries data-tip="x,y", the visible tip in the SVG's user space.
@@ -344,7 +511,7 @@ export function connect(
 	scene: SceneLike,
 	fromEl: Element,
 	toEl: Element,
-	o: { side?: string; label?: string; stroke?: string; strokeWidth?: number; headSize?: number } = {},
+	o: ArrowOptions & { side?: string } = {},
 ): SVGGElement {
 	void scene;
 	for (const [n, el] of [["fromEl", fromEl], ["toEl", toEl]] as const) {
@@ -368,45 +535,9 @@ export function connect(
 	}
 	const end = { left: { x: b.x0, y: bc.y }, right: { x: b.x1, y: bc.y }, top: { x: bc.x, y: b.y0 }, bottom: { x: bc.x, y: b.y1 } }[s]!;
 	const start = { left: { x: a.x1, y: ac.y }, right: { x: a.x0, y: ac.y }, top: { x: ac.x, y: a.y1 }, bottom: { x: ac.x, y: a.y0 } }[s]!;
-	const sw = o.strokeWidth ?? 3;
-	const size = o.headSize ?? 10 + 2 * sw;
-	const stroke = o.stroke ?? "var(--color-fg)";
-	const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
-	const d = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
-	// The head's round-joined outline extends sw/2 past its geometric tip, so pull the tip back.
-	const tip = { x: end.x - (d.x * sw) / 2, y: end.y - (d.y * sw) / 2 };
-	const base = { x: tip.x - d.x * size, y: tip.y - d.y * size };
-	const hw = size * 0.45;
-	const NS = "http://www.w3.org/2000/svg";
-	const g = document.createElementNS(NS, "g");
-	g.setAttribute("data-arrow", "");
-	const line = document.createElementNS(NS, "line");
-	line.setAttribute("x1", String(start.x));
-	line.setAttribute("y1", String(start.y));
-	line.setAttribute("x2", String(base.x));
-	line.setAttribute("y2", String(base.y));
-	line.setAttribute("stroke", stroke);
-	line.setAttribute("stroke-width", String(sw));
-	const head = document.createElementNS(NS, "path");
-	head.setAttribute("d", `M${tip.x} ${tip.y}L${base.x - d.y * hw} ${base.y + d.x * hw}L${base.x + d.y * hw} ${base.y - d.x * hw}Z`);
-	head.setAttribute("fill", stroke);
-	head.setAttribute("stroke", stroke);
-	head.setAttribute("stroke-width", String(sw));
-	head.setAttribute("stroke-linejoin", "round");
-	head.setAttribute("data-tip", `${end.x},${end.y}`);
-	g.append(line, head);
-	if (o.label !== undefined) {
-		const t = document.createElementNS(NS, "text");
-		t.setAttribute("x", String((start.x + base.x) / 2));
-		t.setAttribute("y", String((start.y + base.y) / 2 - sw - 4));
-		t.setAttribute("text-anchor", "middle");
-		t.setAttribute("fill", "var(--color-fg)");
-		t.setAttribute("style", "font-family:var(--font-body);font-size:var(--size-label)");
-		t.textContent = o.label;
-		g.appendChild(t);
-	}
-	svg.appendChild(g);
-	return g;
+	// Parsed in the <svg>'s namespace.
+	svg.insertAdjacentHTML("beforeend", arrowMarkup(start, end, o));
+	return svg.lastElementChild as SVGGElement;
 }
 
 /**
