@@ -39,7 +39,7 @@ Fixed values:
      Animate the part that changes. Draw the thing itself with your own SVG. For labelled boxes,
      arrows and things that move along a path, use the kit rather than your own geometry:
      `box(x, y, w, h, label)` and `arrow(from, to, { label })` return markup for the `<svg>` string,
-     and `flow(scene, path)` keeps dots or arrowheads moving along a path.
+     and `flow(scene, path)` keeps dots or arrowheads moving along a path or an arrow.
 
      ```ts
      import type { SceneModule } from "../../scene";
@@ -52,10 +52,11 @@ Fixed values:
            <rect class="fill-pink" x="40" y="160" width="240" height="120"/>
            <text class="label" x="40" y="320">element</text>
            <path id="heat" d="M280 260 H800"/>
-           ${arrow([280, 200], [800, 200], { label: "warms" })}
+           ${arrow([280, 200], [800, 200], { label: "warms", id: "warms" })}
            ${box(800, 160, 240, 120, "water", { fill: "blue" })}
          </svg>`;
          flow(scene, content.querySelector("#heat"), { at: 500 });
+         flow(scene, content.querySelector("#warms"), { at: 500 });
        },
      };
 

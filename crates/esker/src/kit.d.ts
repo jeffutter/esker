@@ -122,14 +122,16 @@ export interface FlowOptions {
 	spacing?: number;
 	/** Default "dot". "arrow" marks point the way they travel. */
 	mark?: "dot" | "arrow";
-	/** Class of the marks' <g>, such as "muted" or "fill-pink". Default colour var(--color-accent). */
+	/** Class of the marks' <g>, such as "muted". Default colour var(--color-accent); "fill-*" marks are pale. */
 	class?: string;
 }
 /**
  * Marks that keep moving along `path`, evenly spaced, for anything that flows: water, current,
- * requests, heat. `path` is a <path>, <line>, <polyline>, <circle> or other SVG shape already in
- * the scene. Draw the route as one path and pass it, with no onSeek loop of your own. Returns the
- * <g> of marks, inserted after the path with its transform attribute and marked data-overlap-ok.
+ * requests, heat. `path` is an arrow() or connect() group, or a <path>, <line>, <polyline>,
+ * <circle> or other SVG shape already in the scene. To flow along an arrow, pass the arrow itself;
+ * do not draw a second path for it. Otherwise draw the route as one path and pass it, with no
+ * onSeek loop of your own. Returns the <g> of marks, inserted after `path` with its transform
+ * attribute and marked data-overlap-ok.
  * On an open path the marks fade in at the start and out at the end; on a closed one they circle.
  * Call it from mount, once the path is in the DOM.
  */

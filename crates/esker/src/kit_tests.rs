@@ -923,5 +923,18 @@ async fn flow_marks_move_evenly_and_wrap_as_a_function_of_t() {
     )
     .await;
     assert_eq!(placed, "drawn|translate(0 10)|true");
+    // An arrow() group is followed along its shaft, 20 to 202.5 here, and keeps its own children,
+    // which draw() reads by position.
+    assert_eq!(
+        marks(&stage, "f-arrow", 370.0).await,
+        "visible 32:0.5 78:1.0 123:1.0 169:1.0"
+    );
+    let beside = with_kit(
+        &stage,
+        "const g = r.getElementById('f-arrow'); return g.previousElementSibling.id + '|' + \
+         r.getElementById('arrow').children.length",
+    )
+    .await;
+    assert_eq!(beside, "arrow|2");
     stage.close().await.unwrap();
 }

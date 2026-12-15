@@ -412,17 +412,21 @@ export function arrow(from: [number, number], to: [number, number], o: ArrowOpti
 }
 
 /**
- * Marks that keep moving along `path` (any SVG shape with an outline), evenly spaced, for things
- * that flow. They go in a new <g> right after the path, with the path's transform attribute. On an
- * open path they fade in at the start and out at the end.
+ * Marks that keep moving along `path` (any SVG shape with an outline, or an arrow() or connect()
+ * group, followed along its shaft), evenly spaced, for things that flow. They go in a new <g> right
+ * after `path`, with its transform attribute. On an open path they fade in at the start and out at
+ * the end.
  */
 export function flow(
 	scene: SceneLike,
 	path: Element | null,
 	o: { at?: number | string; speed?: number; spacing?: number; mark?: "dot" | "arrow"; class?: string } = {},
 ): SVGGElement {
-	if (!(path instanceof SVGGeometryElement) || !path.ownerSVGElement) {
-		throw new Error("flow: path must be an SVG path, line, polyline or other shape inside an <svg>");
+	// The shaft is an arrow group's first child. The marks still go after the group, because draw()
+	// reads its children by position.
+	const route = path?.matches("[data-arrow]") ? path.firstElementChild : path;
+	if (!path || !(route instanceof SVGGeometryElement) || !route.ownerSVGElement) {
+		throw new Error("flow: path must be an arrow or an SVG path, line, polyline or other shape inside an <svg>");
 	}
 	const at = o.at === undefined ? 0 : scene.at(o.at);
 	const speed = o.speed ?? 80;
@@ -431,9 +435,9 @@ export function flow(
 	if (!(spacing > 0) || !Number.isFinite(speed)) throw new Error("flow: spacing must be above 0 and speed a number");
 	if (mark !== "dot" && mark !== "arrow") throw new Error(`flow: unknown mark "${mark}"; valid marks: dot, arrow`);
 	// Real user units, also when draw() has set pathLength=1 for its dashes.
-	const total = path.getTotalLength();
-	const first = path.getPointAtLength(0);
-	const last = path.getPointAtLength(total);
+	const total = route.getTotalLength();
+	const first = route.getPointAtLength(0);
+	const last = route.getPointAtLength(total);
 	const closed = Math.hypot(last.x - first.x, last.y - first.y) <= 1;
 	// A whole number of marks, so the spacing stays even where they wrap round.
 	const count = total > 0 ? Math.max(1, Math.round(total / spacing)) : 0;
@@ -461,11 +465,11 @@ export function flow(
 		const moved = (speed * Math.max(0, t - at)) / 1000;
 		marks.forEach((el, i) => {
 			const s = ((((i * total) / count + moved) % total) + total) % total;
-			const p = path.getPointAtLength(s);
+			const p = route.getPointAtLength(s);
 			let angle = 0;
 			if (mark === "arrow") {
-				const a = path.getPointAtLength(Math.max(0, s - 0.5));
-				const b = path.getPointAtLength(Math.min(total, s + 0.5));
+				const a = route.getPointAtLength(Math.max(0, s - 0.5));
+				const b = route.getPointAtLength(Math.min(total, s + 0.5));
 				angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI + (speed < 0 ? 180 : 0);
 			}
 			el.setAttribute("transform", `translate(${p.x} ${p.y}) rotate(${angle})`);
