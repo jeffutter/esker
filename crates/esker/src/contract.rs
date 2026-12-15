@@ -374,9 +374,17 @@ and work out the timing themselves; you do not write a timing file.
   in level; the take files are not changed, so word times and cues hold. A speech leveller also
   evens out loudness drift inside a take. It is meant for generated speech: set
   `speech_leveller = false` in video.toml for recorded takes.
-- `music` and `effect` entries in video.toml are mixed in; their `gain_db` is relative to that
-  narration level. The whole mix then gets one linear gain to reach `loudness_lufs` (default
-  -18), and a limiter holds the peaks; render says what it applied.
+- `music` and `effect` entries in video.toml are mixed in. A `[[music]]` entry's `gain_db` is
+  relative to that narration level; an effect has no `gain_db` and plays at its file's own level.
+  The whole mix then gets one linear gain to reach `loudness_lufs` (default -18), and a limiter
+  holds the peaks; render says what it applied.
+- An effect's `at` is "scene:cue+offset": a scene id, `:`, then a time inside that scene (a cue,
+  `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms` or plain milliseconds). `file` is relative to the
+  project directory:
+
+    [[effect]]
+    file = "sounds/tick.wav"
+    at = "intro:subtitle+0.3s"
 - `check` reports each take's loudness and its drift from first to last words, and warns when a
   scene starts more than 3 dB louder or quieter than the previous one ended.
 - The MP4 is written to <dir>/out/video.mp4 unless `--out` says otherwise.
@@ -624,6 +632,48 @@ mod tests {
     }
 
     #[test]
+    fn video_schema_states_the_tail_default_and_the_effect_time_syntax() {
+        let v: serde_json::Value = serde_json::from_str(&schema("video").unwrap()).unwrap();
+        let description = |def: &str, property: &str| {
+            v["$defs"][def]["properties"][property]["description"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{def}.{property} has no description"))
+        };
+        let default = format!("default {}", crate::project::DEFAULT_TAIL_MS);
+        assert!(description("RawScene", "tail_ms").contains(&default));
+        assert!(description("RawEffect", "at").contains("scene:cue+offset"));
+    }
+
+    #[test]
+    fn help_lists_every_schema_name_and_doc_topic() {
+        use belay_cli::ContractReply::Index;
+        let c = contract();
+        let root = <crate::Root as clap::CommandFactory>::command();
+        let skill = skill_text();
+        for (command, arg, reply) in [
+            ("schema", "name", c.schema_reply(None)),
+            ("docs", "topic", c.docs_reply(None)),
+        ] {
+            let Ok(Index(entries)) = reply else {
+                panic!("no name lists the index");
+            };
+            let help = root
+                .find_subcommand(command)
+                .and_then(|s| s.get_arguments().find(|a| a.get_id() == arg))
+                .and_then(|a| a.get_help())
+                .expect(command)
+                .to_string();
+            let listed: Vec<&str> = help.split(|ch: char| !ch.is_alphanumeric()).collect();
+            for e in entries {
+                assert!(listed.contains(&e.name.as_str()), "{command}: {}", e.name);
+            }
+            if command == "docs" {
+                assert!(skill.contains(help.trim_end_matches('.')), "{help}");
+            }
+        }
+    }
+
+    #[test]
     fn video_schema_rejects_unknown_keys() {
         let v: serde_json::Value = serde_json::from_str(&schema("video").unwrap()).unwrap();
         assert_eq!(v["additionalProperties"], false);
@@ -647,6 +697,8 @@ mod tests {
             "[audio]",
             "tail_ms",
             "out/video.mp4",
+            "[[effect]]",
+            "scene:cue+offset",
         ] {
             assert!(t.contains(w), "{w}");
         }

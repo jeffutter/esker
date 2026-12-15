@@ -290,7 +290,7 @@ pub(crate) struct RawScene {
     id: Spanned<String>,
     transition: Option<String>,
     transition_ms: Option<u64>,
-    /// Milliseconds the scene lasts after its narration ends (default 500), for a last animation.
+    /// Milliseconds the scene lasts after its narration ends (default 700), for a last animation.
     tail_ms: Option<u64>,
 }
 
@@ -304,7 +304,11 @@ pub(crate) struct RawMusic {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawEffect {
+    /// Sound file, relative to the project directory.
     file: String,
+    /// Where the effect starts, as "scene:cue+offset": a scene id, `:`, then a time inside that
+    /// scene (a cue, `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms` or plain milliseconds). Example:
+    /// "intro:subtitle+0.3s".
     #[schemars(with = "String")]
     at: Spanned<String>,
 }

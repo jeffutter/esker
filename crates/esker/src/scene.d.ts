@@ -19,7 +19,7 @@ export interface SceneContext {
 	random(): number;
 	/** Narration `<mark>` names to scene-local milliseconds (empty when the project has none). */
 	readonly cues: Readonly<Record<string, number>>;
-	/** Resolve a time ("two-hashes+0.3s", "1.5s", 500) to milliseconds; use it for kit options, which take numbers. */
+	/** Resolve a time ("two-hashes+0.3s", "1.5s", 500) to milliseconds; use it when you need the number; kit options and animate take the string itself. */
 	at(spec: number | string): number;
 	/** A Web Animation, created paused and persisted. The runtime seeks it. Calls on one property apply in start order. */
 	animate(el: Element, keyframes: Keyframe[], o?: AnimateOptions): Animation;

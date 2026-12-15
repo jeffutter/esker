@@ -319,13 +319,13 @@ enum Command {
     /// Print a JSON schema (or TypeScript declarations) for a file or output format.
     #[belay(local)]
     Schema {
-        /// video, take, init, check, layout, review, voice, doctor, render, verify, still, comments, scene or kit. Omit to list them.
+        /// video, timing, take, init, check, layout, review, voice, doctor, render, verify, still, comments, scene or kit. Omit to list them.
         name: Option<String>,
     },
     /// Print authoring documentation. Omit the topic to list the topics.
     #[belay(local)]
     Docs {
-        /// scene, rules, kit, types, preview, timing, voice, layout, style or comments.
+        /// scene, rules, kit, types, preview, timing, voice, layout, style, shapes or comments.
         topic: Option<String>,
         /// With `style`: print only that style's STYLE.md (project styles, then built-in).
         name: Option<String>,

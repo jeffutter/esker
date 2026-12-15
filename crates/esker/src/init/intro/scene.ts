@@ -1,8 +1,8 @@
 // Colours, fonts and sizes come from the project's style (video.toml `style`, tokens in
 // styles/<name>/tokens.css): write var(--token), never a raw colour.
 // Times are milliseconds from the start of the scene. Named cues from narration.xml (the
-// <mark> elements) work here too: `scene.at("subtitle+0.3s")` gives a cue's ms. Kit effects take
-// numbers, so pass `{ at: scene.at("subtitle") }` (only `scene.animate` accepts a string itself).
+// <mark> elements) work here too: `scene.animate` and the kit effects both take a cue string such
+// as "subtitle+0.3s"; `scene.at("subtitle")` gives a cue's ms when you need the number.
 import { fade, rise } from "/__kit.js";
 import type { SceneModule } from "../../scene";
 
@@ -18,7 +18,7 @@ const scene: SceneModule = {
       </style>
       <div class="frame"><h1>A sample esker</h1><p>Three scenes, one cue</p></div>`;
     fade(scene, root.querySelector("h1")!, { at: 200, duration: 600 });
-    rise(scene, root.querySelector("p")!, { at: scene.at("subtitle"), duration: 600, easing: "ease-out" });
+    rise(scene, root.querySelector("p")!, { at: "subtitle", duration: 600, easing: "ease-out" });
   },
 };
 
