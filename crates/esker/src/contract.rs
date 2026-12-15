@@ -253,6 +253,12 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
 - Each scene mounts in its own open shadow root, so styles cannot leak between scenes.
 - scene.animate(el, keyframes, { at, duration, easing }) makes a paused Web Animation.
   `at` is milliseconds, or a string: a cue name, `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms`.
+- Several animations on one element (scene.animate calls made in mount, kit effects included)
+  combine per CSS property as a timeline, in any call order. Before the earliest start the
+  earliest animation's first keyframe shows. From then on the animation with the latest start
+  wins, and a finished one holds its end state until the next starts. With equal starts the
+  later call wins; composite "add" still adds. Each animation begins from its own first
+  keyframe, so fadeOut after dim jumps back to opacity 1 before it fades.
 - Cue names come from `<mark name="x"/>` in narration.xml; each is the start of the word after
   the mark, from the take's word times. They work in scene code (`scene.animate(el, kf,
   { at: "x+0.3s" })`), in `esker still --at x` and in the preview. An unknown name is an
@@ -676,6 +682,22 @@ mod tests {
             assert!(t.contains(w), "{w}");
         }
         assert!(!t.contains("named cues are not supported"));
+    }
+
+    #[test]
+    fn scene_and_kit_docs_say_how_animations_combine() {
+        for topic in ["scene", "kit"] {
+            let t = docs(topic).unwrap();
+            for w in [
+                "Several animations on one element",
+                "latest start wins",
+                "equal starts",
+            ] {
+                // The text is wrapped, and kit.d.ts has it in line comments.
+                let t = t.replace("\n// ", " ").replace("\n  ", " ");
+                assert!(t.contains(w), "{topic}: {w}");
+            }
+        }
     }
 
     #[test]

@@ -21,7 +21,7 @@ export interface SceneContext {
 	readonly cues: Readonly<Record<string, number>>;
 	/** Resolve a time ("two-hashes+0.3s", "1.5s", 500) to milliseconds; use it for kit options, which take numbers. */
 	at(spec: number | string): number;
-	/** A Web Animation, created paused and persisted. The runtime seeks it. */
+	/** A Web Animation, created paused and persisted. The runtime seeks it. Calls on one property apply in start order. */
 	animate(el: Element, keyframes: Keyframe[], o?: AnimateOptions): Animation;
 	/** `fn(t)` runs on every seek before the scene's own `seek`; a returned promise is awaited. */
 	onSeek(fn: (t: number) => void | Promise<void>): void;

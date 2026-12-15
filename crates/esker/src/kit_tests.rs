@@ -36,6 +36,7 @@ row!(shape_card, "shape-card", 4);
 row!(shape_cable, "shape-cable", 4);
 // kit-fadeout passes at: "250ms", so this also covers a string `at` resolved through scene.at.
 row!(kit_fadeout, "kit-fadeout", 4);
+row!(kit_sequence, "kit-sequence", 4);
 
 /// Reads "dashoffset,fillopacity" of the first shape (the circle) at time `ms`.
 async fn circle_state(stage: &Stage, ms: f64) -> (f64, f64) {
@@ -447,6 +448,65 @@ async fn cells_boxes_do_not_overlap_at_a_larger_width() {
         .await
         .unwrap();
     assert_eq!(s, "0+96 96+96 192+96 288+96 384+96 480+96 576+96 672+96");
+    stage.close().await.unwrap();
+}
+
+/// The opacity of element `id` at time `ms`, and the b, e and f of its transform matrix (the
+/// sine of its rotation and its x and y offsets), rounded to hundredths.
+async fn motion_state(stage: &Stage, id: &str, ms: f64) -> (f64, f64, f64, f64) {
+    stage.seek(ms).await.unwrap();
+    let s = stage
+        .eval_string(&format!(
+            "(() => {{ const s = getComputedStyle(document.getElementById('scene-root').shadowRoot.getElementById('{id}')); \
+             const m = new DOMMatrix(s.transform); \
+             return [s.opacity, m.b, m.e, m.f].map((v) => Math.round(v * 100) / 100).join(',') }})()"
+        ))
+        .await
+        .unwrap();
+    let v: Vec<f64> = s.split(',').map(|n| n.parse().unwrap()).collect();
+    (v[0], v[1], v[2], v[3])
+}
+
+/// Before the first start, during the first, between the two, during the second, after both, and
+/// then backwards.
+const SEQUENCE_TIMES: [f64; 7] = [0.0, 500.0, 1000.0, 1500.0, 2000.0, 1000.0, 0.0];
+
+#[tokio::test]
+async fn several_animations_on_one_element_apply_in_start_order() {
+    let Some(path) = browser() else { return };
+    let stage = Stage::launch(&path, &fixture("kit-sequence"), SIZE)
+        .await
+        .unwrap();
+    for (i, ms) in SEQUENCE_TIMES.into_iter().enumerate() {
+        // Index into the five distinct times; the last two repeat earlier ones.
+        let k = [0, 1, 2, 3, 4, 2, 0][i];
+
+        let (opacity, ..) = motion_state(&stage, "fades", ms).await;
+        assert_eq!(opacity, [0.0, 0.5, 1.0, 0.5, 0.0][k], "fades at {ms}");
+
+        // "reversed" calls the later-starting animation first.
+        for id in ["moves", "reversed"] {
+            let (_, _, x, _) = motion_state(&stage, id, ms).await;
+            assert_eq!(x, [20.0, 60.0, 100.0, 250.0, 300.0][k], "{id} at {ms}");
+        }
+
+        let (opacity, _, _, y) = motion_state(&stage, "mixed", ms).await;
+        assert_eq!(opacity, [0.2, 0.4, 0.6, 0.9, 1.0][k], "mixed at {ms}");
+        assert_eq!(y, [40.0, 40.0, 40.0, 20.0, 0.0][k], "mixed at {ms}");
+
+        // rise adds 24px to 0, then swing adds a rotation that starts and ends away from 0.
+        let (_, sine, _, y) = motion_state(&stage, "swung", ms).await;
+        if k == 3 {
+            assert!(sine > 0.01, "swung at {ms}: {sine}");
+        } else {
+            assert_eq!(sine, 0.0, "swung at {ms}");
+            assert_eq!(y, [24.0, 12.0, 0.0, 0.0, 0.0][k], "swung at {ms}");
+        }
+
+        // Equal starts: the later call wins.
+        let (_, _, x, _) = motion_state(&stage, "tie", ms).await;
+        assert_eq!(x, [2.0, 26.0, 50.0, 50.0, 50.0][k], "tie at {ms}");
+    }
     stage.close().await.unwrap();
 }
 

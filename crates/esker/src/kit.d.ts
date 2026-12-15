@@ -1,6 +1,13 @@
 // Declarations for the effect kit that scenes import from "/__kit.js".
 // Map the specifier to this file with tsconfig `paths`: { "/__kit.js": ["./kit.d.ts"] }.
 // It imports scene.d.ts, so keep the two files in one directory.
+//
+// Several animations on one element (effects and scene.animate calls made in mount) combine per
+// CSS property as a timeline, in any call order. Before the earliest start the earliest one's
+// first keyframe shows. From then on the one with the latest start wins, and a finished one holds
+// its end state until the next starts. With equal starts the later call wins; composite "add"
+// still adds. Each begins from its own first keyframe, so fadeOut after dim jumps back to
+// opacity 1 before it fades.
 import type { SceneContext } from "./scene";
 
 export interface EffectOptions {

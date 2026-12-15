@@ -8,7 +8,9 @@
 //
 // Scene contract: export default { mount(root, scene), seek?(t, scene) }.
 //   scene.animate(el, keyframes, { at, duration, easing }) - Web Animation, paused and persisted;
-//                                                             `at` is ms or "cue", "cue+0.3s", "1.5s"
+//                                                             `at` is ms or "cue", "cue+0.3s", "1.5s".
+//                                                             Calls made in mount combine per element and
+//                                                             property in start order, see sequence()
 //   scene.cues                                              - narration <mark> names to scene-local ms
 //   scene.at(spec)                                          - resolve `at` to ms (for kit options)
 //   scene.random()                                          - seeded PRNG, same sequence every run
@@ -149,6 +151,58 @@ function seekAnimations(t, created) {
 	}
 }
 
+// The names of the CSS properties that a keyframe from getKeyframes() sets.
+function keyframeProperties(keyframe) {
+	return Object.keys(keyframe).filter((k) => !["offset", "computedOffset", "easing", "composite"].includes(k));
+}
+
+// Turns the animations that mount started (`records`, in call order) into one timeline per
+// element and property: before the earliest start its first keyframe shows, from then on the
+// animation with the latest start that has begun wins, and a finished one holds its end state.
+// Equal starts: the later call wins. composite "add" still adds, in start order.
+//
+// Web Animations alone gives neither: fill "backwards" lets a later animation cover earlier
+// ones, and the composite order is creation order, not start order. Properties are matched by
+// name, so a shorthand in one call and its longhand in another are not seen as the same one.
+function sequence(records, created) {
+	const live = records.filter((r) => r.animation.effect);
+	// Array sort is stable, so equal starts stay in call order.
+	const ordered = live.map((r) => ({ effect: r.animation.effect, start: r.start })).sort((a, b) => a.start - b.start);
+	// Composite order belongs to the Animation object, so move the effects between the objects.
+	// The handle that scene.animate returned may then drive another call's effect.
+	if (ordered.some((o, i) => o.effect !== live[i].animation.effect)) {
+		for (const r of live) r.animation.effect = null;
+		live.forEach((r, i) => (r.animation.effect = ordered[i].effect));
+	}
+
+	// Backwards fill is per animation, not per property, so it is replaced by a "hold": an extra
+	// animation over [0, start) of only the properties that this animation is the first to set.
+	const earliest = new Map(); // element -> Map(property -> its earliest start)
+	for (const { effect, start } of ordered) {
+		effect.updateTiming({ fill: "forwards" });
+		const frames = effect.getKeyframes();
+		if (!earliest.has(effect.target)) earliest.set(effect.target, new Map());
+		const first = earliest.get(effect.target);
+		for (const p of frames.flatMap(keyframeProperties)) if (!first.has(p)) first.set(p, start);
+		if (start <= 0) continue;
+		// Without a keyframe at offset 0 the underlying value shows until the start.
+		const held = {};
+		for (const frame of frames) {
+			if (frame.computedOffset !== 0) continue;
+			for (const p of keyframeProperties(frame)) {
+				if (first.get(p) !== start) continue;
+				held[p] = frame[p];
+				held.composite = frame.composite;
+			}
+		}
+		if (Object.keys(held).length === 0) continue;
+		const hold = effect.target.animate([held, held], { duration: start, fill: "none" });
+		hold.pause();
+		// A no-fill animation drops out of getAnimations(), so seekAnimations may never see it.
+		created.push(hold);
+	}
+}
+
 function seekSvg(t) {
 	for (const r of documentOrRoots()) {
 		for (const svg of r.querySelectorAll("svg")) {
@@ -204,6 +258,7 @@ async function boot() {
 	const root = host.attachShadow({ mode: "open" });
 
 	const created = [];
+	const records = [];
 	const seekHooks = [];
 	const scene = {
 		root,
@@ -214,8 +269,10 @@ async function boot() {
 		},
 		random: makeRandom(0x5eed),
 		animate(el, keyframes, { at, duration, easing = "linear" } = {}) {
+			const start = resolveAt(at);
+			// "both" until sequence() runs, so that mount measures elements at their start state.
 			const a = el.animate(keyframes, {
-				delay: resolveAt(at),
+				delay: start,
 				duration,
 				easing,
 				fill: "both",
@@ -223,6 +280,7 @@ async function boot() {
 			a.pause();
 			a.persist();
 			created.push(a);
+			records.push({ animation: a, start });
 			return a;
 		},
 	};
@@ -235,6 +293,7 @@ async function boot() {
 	root.adoptedStyleSheets = [...root.adoptedStyleSheets, base];
 	await loadStyle(root);
 	await def.mount?.(root, scene);
+	sequence(records, created);
 	// Stop every animation at 0 before the first frame is drawn. One that runs in
 	// real time for even a frame hands the compositor a start time that a later
 	// seek does not always replace.
