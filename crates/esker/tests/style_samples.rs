@@ -3,7 +3,7 @@
     clippy::disallowed_macros,
     reason = "tests gate on ESKER_BROWSER from the environment and report skips on stderr; there is no adapter in test code"
 )]
-//! Every sample scene of the built-in `terminal`, `blueprint` and `ledger` styles, run through `check`, `layout` and
+//! Every sample scene of the built-in `terminal`, `blueprint`, `ledger` and `poster` styles, run through `check`, `layout` and
 //! `verify` in a project that has no `styles/` directory, at both densities.
 mod common;
 
@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// A built-in style and two of its sample scenes (the third scene reuses the first).
-const STYLES: [(&str, [&str; 2]); 3] = [
+const STYLES: [(&str, [&str; 2]); 4] = [
     ("terminal", ["diff", "walkthrough"]),
     ("blueprint", ["pipeline", "layers"]),
     ("ledger", ["bars", "ranking"]),
+    ("poster", ["title", "content"]),
 ];
 
 /// An `init` project with its `styles/` removed and `style` set to the built-in `style`, whose

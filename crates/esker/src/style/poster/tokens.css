@@ -1,0 +1,42 @@
+/* Poster: near-black type on a hot red-orange ground, one cream accent. Fonts are bundled with the
+   style; nothing is fetched from the network. Contrast (WCAG) is checked by style_tests: fg passes
+   4.5:1 on bg; accent passes 3:1 on bg and is for large text only (at least 44px). There is no
+   mid-tone on this ground, so muted is the same ink as fg. */
+@font-face {
+  font-family: "Anton";
+  font-weight: 400;
+  font-style: normal;
+  src: url(fonts/anton-400.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Archivo";
+  font-weight: 400;
+  font-style: normal;
+  src: url(fonts/archivo-400.woff2) format("woff2");
+}
+@font-face {
+  font-family: "Archivo";
+  font-weight: 700;
+  font-style: normal;
+  src: url(fonts/archivo-700.woff2) format("woff2");
+}
+
+:root {
+  --color-bg: #e0431f;
+  --color-fg: #0a0a0a;
+  --color-muted: #0a0a0a;
+  --color-accent: #fff4e0;
+  --stroke: 6px;
+  --font-display: "Anton", sans-serif;
+  --font-body: "Archivo", sans-serif;
+  --font-mono: "Archivo", sans-serif;
+  --space-1: 8px;
+  --space-2: 24px;
+  --space-3: 48px;
+  --space-4: 96px;
+  --margin-safe: 96px;
+  --size-title: 144px;
+  --size-heading: 96px;
+  --size-body: 44px;
+  --size-label: 28px;
+}

@@ -138,6 +138,37 @@ const BUILT_IN: &[BuiltIn] = &[
         ],
     },
     BuiltIn {
+        name: "poster",
+        tokens_css: include_str!("style/poster/tokens.css"),
+        compact_css: include_str!("style/poster/compact.css"),
+        style_md: include_str!("style/poster/STYLE.md"),
+        scenes: &[
+            (
+                "closing",
+                include_str!("style/poster/scenes/closing/scene.ts"),
+            ),
+            (
+                "content",
+                include_str!("style/poster/scenes/content/scene.ts"),
+            ),
+            ("title", include_str!("style/poster/scenes/title/scene.ts")),
+        ],
+        files: &[
+            (
+                "fonts/anton-400.woff2",
+                include_bytes!("style/poster/fonts/anton-400.woff2"),
+            ),
+            (
+                "fonts/archivo-400.woff2",
+                include_bytes!("style/poster/fonts/archivo-400.woff2"),
+            ),
+            (
+                "fonts/archivo-700.woff2",
+                include_bytes!("style/poster/fonts/archivo-700.woff2"),
+            ),
+        ],
+    },
+    BuiltIn {
         name: "terminal",
         tokens_css: include_str!("style/terminal/tokens.css"),
         compact_css: include_str!("style/terminal/compact.css"),

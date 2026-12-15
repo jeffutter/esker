@@ -40,7 +40,7 @@ fn missing_style_names_the_directory_and_lists_available() {
     let e = err(tmp.path(), "ghost");
     assert!(
         e.contains("styles/ghost")
-            && e.contains("available: blueprint, ink, ledger, paper, terminal"),
+            && e.contains("available: blueprint, ink, ledger, paper, poster, terminal"),
         "{e}"
     );
     assert!(e.contains("tokens.css and STYLE.md"), "{e}");
@@ -338,7 +338,7 @@ fn the_built_in_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
     // Per style: the surfaces each text colour is used on. Muted is kept off the coloured fills
     // of terminal, where it does not reach 4.5:1.
     type Uses<'a> = Vec<(&'a str, Vec<&'a str>)>;
-    let cases: [(&str, Uses); 3] = [
+    let cases: [(&str, Uses); 4] = [
         (
             "terminal",
             vec![
@@ -375,6 +375,13 @@ fn the_built_in_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
                 .map(|text| (text, vec!["--color-bg"]))
                 .into(),
         ),
+        // The cream accent is large text only and is checked at 3:1 below.
+        (
+            "poster",
+            ["--color-fg", "--color-muted"]
+                .map(|text| (text, vec!["--color-bg"]))
+                .into(),
+        ),
     ];
     for (name, texts) in cases {
         let style = Style::resolve(empty.path(), name, Density::Normal).unwrap();
@@ -387,6 +394,17 @@ fn the_built_in_text_colours_pass_4_5_to_1_on_the_surfaces_they_sit_on() {
             }
         }
     }
+}
+
+/// The poster accent is for large text only (display lines and numerals), where WCAG asks 3:1.
+#[test]
+fn the_poster_accent_passes_3_to_1_on_its_background_for_large_text() {
+    let empty = tempfile::tempdir().unwrap();
+    let style = Style::resolve(empty.path(), "poster", Density::Normal).unwrap();
+    let tokens = style.color_tokens();
+    let rgb = |token: &str| tokens.iter().find(|t| t.name == token).unwrap().rgb;
+    let ratio = contrast(rgb("--color-accent"), rgb("--color-bg"));
+    assert!(ratio >= 3.0, "poster accent on bg is {ratio:.2}:1");
 }
 
 /// The kit's page() reads tokens by name, so a built-in style that lacks one renders wrong.
