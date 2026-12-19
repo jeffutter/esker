@@ -228,3 +228,250 @@ fn consumers_agree_on_starts() {
         assert!((f64::from(*frame) * 1000.0 / 30.0 - *ms as f64).abs() < 1.0);
     }
 }
+
+// ---- beat and bar positions inside a scene ----
+
+/// 120 BPM at 30 fps: a 500 ms beat. Silent scene `n` ends at 1700 ms, off the grid, so scene
+/// `a` starts mid-beat and its first beat is the one at 2000 ms, 300 ms in.
+fn positions_project(beats: &str) -> (tempfile::TempDir, PathBuf) {
+    project(
+        30,
+        beats,
+        &[
+            ("n", "duration = \"1700ms\""),
+            ("a", "duration = \"4 beats\""),
+            ("b", "duration = \"1 beat\""),
+        ],
+    )
+}
+
+/// Scene `a`'s grid and the scene itself, for `beats` in video.toml.
+fn scene_a(dir: &Path) -> (Video, crate::project::BeatGrid) {
+    let video = Video::load(dir).unwrap();
+    let d = scene_durations(dir, &video).unwrap();
+    let s = scene_starts(&d.ms, &overlaps_ms(&video));
+    let grid = crate::mix::scene_grids(&video, &s)[1].unwrap();
+    (video, grid)
+}
+
+fn at(dir: &Path, text: &str) -> Result<u64, String> {
+    let (video, grid) = scene_a(dir);
+    video.scenes[1].resolve_with(text, Some(&grid))
+}
+
+#[test]
+fn beats_and_bars_count_from_one_at_the_scenes_first_beat_and_downbeat() {
+    let (_t, dir) = positions_project("bpm = 120");
+    assert_eq!(at(&dir, "beat:1"), Ok(300));
+    assert_eq!(at(&dir, "beat:3"), Ok(1300));
+    assert_eq!(at(&dir, "beat:2.5"), Ok(1050));
+    assert_eq!(at(&dir, "bar:1"), Ok(300));
+    assert_eq!(at(&dir, "bar:2"), Ok(2300));
+    assert_eq!(at(&dir, "bar:2+0.1s"), Ok(2400));
+    assert_eq!(at(&dir, "beat:2-200ms"), Ok(600));
+    assert_eq!(at(&dir, " beat:2 "), Ok(800));
+}
+
+#[test]
+fn a_bar_counts_from_the_first_downbeat_not_the_first_beat() {
+    // 3 beats a bar: downbeats at 0, 1500, 3000 ms. Scene a starts at 1700, so its first beat
+    // is 2000 (index 4) and its first downbeat 3000 (index 6), 1300 ms in.
+    let (_t, dir) = positions_project("bpm = 120\nbeats_per_bar = 3");
+    assert_eq!(at(&dir, "beat:1"), Ok(300));
+    assert_eq!(at(&dir, "bar:1"), Ok(1300));
+    assert_eq!(at(&dir, "bar:2"), Ok(2800));
+    // The offset moves the grid: bar 1 beat 1 at 250 ms.
+    let (_t, dir) = positions_project("bpm = 120\noffset_ms = 250");
+    assert_eq!(at(&dir, "beat:1"), Ok(50));
+}
+
+#[test]
+fn bad_positions_are_errors() {
+    let (_t, dir) = positions_project("bpm = 120");
+    for bad in [
+        "beat:0",
+        "bar:0",
+        "beat:",
+        "beat:x",
+        "beat:2*",
+        "bar:1+",
+        "beat:1.2.3",
+    ] {
+        assert!(at(&dir, bad).is_err(), "{bad}");
+    }
+    assert!(
+        at(&dir, "beat:1-1s")
+            .unwrap_err()
+            .contains("before the start")
+    );
+    let video = Video::load(&dir).unwrap();
+    let e = video.scenes[1].resolve("beat:1").unwrap_err();
+    assert!(e.contains("[beats]"), "{e}");
+}
+
+#[test]
+fn fractional_tempo_and_frame_rounding_do_not_shift_a_beat() {
+    // 128 BPM at 24 fps: scene starts are whole frames (41.67 ms), the beats are not. A beat
+    // position plus the scene's start must still be the exact beat, rounded once.
+    let scenes: Vec<(String, &str)> = (0..24)
+        .map(|i| (format!("s{i}"), "duration = \"1 beat\""))
+        .collect();
+    let refs: Vec<(&str, &str)> = scenes.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    let (_t, dir) = project(24, "bpm = 127.5", &refs);
+    let video = Video::load(&dir).unwrap();
+    let d = scene_durations(&dir, &video).unwrap();
+    let s = scene_starts(&d.ms, &overlaps_ms(&video));
+    let grids = crate::mix::scene_grids(&video, &s);
+    let beat = 60_000.0 / 127.5;
+    for (k, (start, grid)) in s.iter().zip(&grids).enumerate() {
+        let local = video.scenes[k]
+            .resolve_with("beat:1", grid.as_ref())
+            .unwrap();
+        // A first beat up to half a frame before the start counts as at the start.
+        let exact = (k as f64 * beat).round() as u64;
+        assert_eq!(start + local, exact.max(*start), "scene {k}");
+    }
+}
+
+#[test]
+fn marks_named_like_beat_positions_stay_marks() {
+    let mut scene = Video::load(&positions_project("bpm = 120").1)
+        .unwrap()
+        .scenes
+        .remove(1);
+    scene.cues.insert("beat".into(), 111);
+    scene.cues.insert("bar-2".into(), 222);
+    assert_eq!(scene.resolve("beat"), Ok(111));
+    assert_eq!(scene.resolve("bar-2"), Ok(222));
+    assert_eq!(scene.resolve("beat+0.1s"), Ok(211));
+
+    // A mark cannot be named in the position form: ':' is not allowed in a mark name.
+    let (_t, dir) = positions_project("bpm = 120");
+    put(
+        &dir,
+        "scenes/a/narration.xml",
+        "<speak>Hi <mark name=\"beat:3\"/>there</speak>",
+    );
+    assert!(Video::load(&dir).is_err());
+}
+
+#[test]
+fn an_effect_at_a_beat_resolves_against_its_scenes_start() {
+    let (_t, dir) = positions_project("bpm = 120");
+    put(&dir, "audio/tick.wav", tone_wav(100));
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        format!(
+            "{toml}\n[[effect]]\nfile = \"audio/tick.wav\"\nat = \"a:beat:3\"\n\n[[effect]]\nfile = \"audio/tick.wav\"\nat = \"a:bar:2+0.1s\"\n"
+        ),
+    );
+    let video = Video::load(&dir).unwrap();
+    assert_eq!(video.effects[0].beat_at.as_deref(), Some("beat:3"));
+    let d = scene_durations(&dir, &video).unwrap();
+    let plan = crate::mix::AudioPlan::from_video(&dir, &video, &d.ms, None).unwrap();
+    // Scene a starts at 1700 ms.
+    assert_eq!(plan.effects[0].at_ms, 1700 + 1300);
+    assert_eq!(plan.effects[1].at_ms, 1700 + 2400);
+
+    // Without [beats] the line is named at load.
+    let (_t, dir) = project(30, "", &[("a", "duration = \"1s\"")]);
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        format!("{toml}\n[[effect]]\nfile = \"x.wav\"\nat = \"a:beat:3\"\n"),
+    );
+    let e = Video::load(&dir).unwrap_err().to_string();
+    assert!(e.contains("video.toml") && e.contains("[beats]"), "{e}");
+}
+
+#[test]
+fn still_takes_a_bar_position() {
+    let (_t, dir) = positions_project("bpm = 120");
+    let video = Video::load(&dir).unwrap();
+    let shots = ["a@bar:2+0.1s".to_string(), "a@beat:1".to_string()];
+    let t = crate::still::resolve(&video, &dir, &shots, false, None).unwrap();
+    assert_eq!(t.times_ms(), [2400, 300]);
+    // And is an error, not a wrong time, without a tempo.
+    let (_t, dir) = project(30, "", &[("a", "duration = \"1s\"")]);
+    let video = Video::load(&dir).unwrap();
+    let r = crate::still::resolve(&video, &dir, &["a@beat:1".to_string()], false, None);
+    assert!(r.is_err());
+}
+
+#[test]
+fn a_change_of_tempo_changes_the_frame_cache_key_of_the_scenes_it_touches() {
+    let print = |beats: &str| {
+        let (_t, dir) = positions_project(beats);
+        crate::stage::scene_fingerprint(&dir.join("scenes/a")).unwrap()
+    };
+    let base = print("bpm = 120");
+    assert_eq!(base, print("bpm = 120"));
+    assert_ne!(base, print("bpm = 121"));
+    assert_ne!(base, print("bpm = 120\noffset_ms = 10"));
+    assert_ne!(base, print("bpm = 120\nbeats_per_bar = 3"));
+    // A project with no [beats] adds nothing to the key.
+    let (_t, dir) = project(30, "", &[("a", "duration = \"1s\"")]);
+    let a = crate::stage::scene_fingerprint(&dir.join("scenes/a")).unwrap();
+    assert_eq!(
+        a,
+        crate::stage::scene_fingerprint(&dir.join("scenes/a")).unwrap()
+    );
+}
+
+/// The runtime's resolver and `Scene::resolve_with` return the same milliseconds. Needs a
+/// browser; skipped without ESKER_BROWSER.
+#[tokio::test]
+async fn the_runtime_and_the_rust_resolver_agree() {
+    let Some(browser) = crate::runtime_tests::browser() else {
+        return;
+    };
+    let cases = [
+        "beat:1",
+        "beat:3",
+        "beat:2.5",
+        "bar:1",
+        "bar:2",
+        "bar:2+0.1s",
+        "bar:3-200ms",
+        "beat:7+1500ms",
+        "beat:1.25",
+    ];
+    for beats in [
+        "bpm = 120",
+        "bpm = 127.5\nbeats_per_bar = 3\noffset_ms = 333",
+        "bpm = 93.7\nbeats_per_bar = 7\noffset_ms = 17",
+    ] {
+        let (_t, dir) = positions_project(beats);
+        let page = "<!doctype html><script type=\"module\" src=\"/__runtime.js\"></script>";
+        for id in ["n", "a", "b"] {
+            put(&dir, &format!("scenes/{id}/index.html"), page);
+            put(
+                &dir,
+                &format!("scenes/{id}/scene.ts"),
+                "export default { mount(_root: unknown, scene: any) { (window as any).__at = scene.at; } };\n",
+            );
+        }
+        let video = Video::load(&dir).unwrap();
+        let d = scene_durations(&dir, &video).unwrap();
+        let s = scene_starts(&d.ms, &overlaps_ms(&video));
+        let grids = crate::mix::scene_grids(&video, &s);
+        for (i, id) in ["n", "a", "b"].iter().enumerate() {
+            let stage =
+                crate::stage::Stage::launch(&browser, &dir.join("scenes").join(id), (320, 180))
+                    .await
+                    .unwrap();
+            for c in cases {
+                let want = video.scenes[i].resolve_with(c, grids[i].as_ref()).unwrap();
+                let got = stage
+                    .eval_string(&format!("String(window.__at({c:?}))"))
+                    .await
+                    .unwrap();
+                assert_eq!(got, want.to_string(), "{beats} scene {id} {c}");
+            }
+            stage.close().await.unwrap();
+        }
+    }
+}

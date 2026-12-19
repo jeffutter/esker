@@ -549,6 +549,18 @@ and work out the timing themselves; you do not write a timing file.
   into or out of a beat scene overlaps its end and never moves a start. A narrated scene may use
   a beat `duration` too, with the same "take plus tail must fit" error, and so may a silent one.
   Projects without `[beats]` are timed exactly as before.
+- Beat positions inside a scene. With a `[beats]` table, wherever a time is accepted (`scene.at`,
+  `scene.animate`, kit effect options, an effect's `at`, `esker still SCENE@TIME`) write
+  `beat:3`, `bar:2` or `bar:2+0.1s` (an offset like `-200ms` works too). Counting is 1-based and
+  from the scene's start: `beat:1` is the first beat at or after the scene's start (within half
+  a frame), `bar:1` is the first bar downbeat at or after it, so in a scene that starts on a
+  downbeat `beat:1` and `bar:1` agree and `bar:2` is beats_per_bar beats later. A count may be
+  fractional (`beat:2.5`). The position is an exact grid time minus the scene's real start,
+  rounded once to ms (a first beat up to half a frame before the start counts as at the start), so it lands on the song's beat and not on one shifted by the scene's
+  rounding to a frame. An effect is written `intro:beat:3`; only the first `:` splits scene from
+  time. Mark names cannot contain `:`, so a mark named "beat" or "bar-2" is still a mark. Without
+  `[beats]` these forms are an error. A change of bpm, beats_per_bar or offset_ms, or anything
+  that moves the scene's start, re-renders the scenes it touches.
 - Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
@@ -957,7 +969,14 @@ mod tests {
     #[test]
     fn beat_grid_is_in_the_video_schema_and_the_timing_doc() {
         let schema = schema("video").unwrap();
-        for w in ["beats", "beats_per_bar", "offset_ms", "bpm", "4 bars"] {
+        for w in [
+            "beats",
+            "beats_per_bar",
+            "offset_ms",
+            "bpm",
+            "4 bars",
+            "beat:3",
+        ] {
             assert!(schema.contains(w), "schema: {w}");
         }
         let t = docs("timing").unwrap();
@@ -967,6 +986,9 @@ mod tests {
             "4 bars",
             "offset_ms",
             "absorbs the gap",
+            "beat:3",
+            "bar:2+0.1s",
+            "1-based",
         ] {
             assert!(t.contains(w), "timing doc: {w}");
         }

@@ -11,7 +11,7 @@
 import type { SceneContext } from "./scene";
 
 export interface EffectOptions {
-	/** Start time: milliseconds from scene start, or a cue name such as "intro" or "intro+0.3s". */
+	/** Start time: milliseconds from scene start, or a cue name such as "intro" or "intro+0.3s", or with `[beats]` "beat:3" or "bar:2+0.1s". */
 	at?: number | string;
 	/** Length in milliseconds. */
 	duration?: number;

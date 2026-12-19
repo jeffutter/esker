@@ -105,6 +105,9 @@ pub(crate) fn scene_server(scene_dir: &Path) -> axum::Router {
             if path == "/__cues.json" {
                 return cues_response(&dir).await;
             }
+            if path == "/__beats.json" {
+                return beats_response(&dir).await;
+            }
             if path == "/__style.css" || path == "/__style-fonts.css" {
                 return style_css_response(&dir, path == "/__style-fonts.css").await;
             }
@@ -214,6 +217,47 @@ async fn cues_response(scene_dir: &Path) -> axum::response::Response {
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
+}
+
+/// The `[beats]` grid as this scene sees it, for the pages `at` (`BeatGrid`, scene-local and
+/// exact). 404 for a standalone scene or a project with no `[beats]`; a project that fails to
+/// load answers 500, which the page reports only if the scene uses `beat:` or `bar:`.
+async fn beats_response(scene_dir: &Path) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+
+    let Some(project) = project_of(scene_dir) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(id) = scene_dir.file_name().and_then(|n| n.to_str()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let id = id.to_string();
+    match tokio::task::spawn_blocking(move || scene_grid(&project, &id)).await {
+        Ok(Ok(Some(grid))) => (
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::to_string(&grid).expect("grid serializes"),
+        )
+            .into_response(),
+        Ok(Ok(None)) => StatusCode::NOT_FOUND.into_response(),
+        Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+/// Scene `id`'s beat grid in project `project`, from the same durations and starts render uses
+/// (placeholder takes allowed). `None` without `[beats]` or for an unknown scene.
+fn scene_grid(project: &Path, id: &str) -> Result<Option<crate::project::BeatGrid>, String> {
+    let video = crate::project::Video::load(project).map_err(|e| e.to_string())?;
+    if video.beats.is_none() {
+        return Ok(None);
+    }
+    let Some(idx) = video.scenes.iter().position(|s| s.id == id) else {
+        return Ok(None);
+    };
+    let d = crate::mix::scene_durations(project, &video).map_err(|e| e.to_string())?;
+    let starts = crate::mix::scene_starts(&d.ms, &crate::mix::overlaps_ms(&video));
+    Ok(crate::mix::scene_grids(&video, &starts)[idx])
 }
 
 /// The project's style name, resolved through `Video::load` so a bad style is reported the
@@ -351,6 +395,16 @@ pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("scene directory has no name")?;
+        // Only with `[beats]`, so a project without it keeps the keys it had.
+        if let Some(grid) = scene_grid(&project, id)? {
+            part(
+                &mut h,
+                "beats",
+                serde_json::to_string(&grid)
+                    .expect("grid serializes")
+                    .as_bytes(),
+            );
+        }
         let video = crate::project::Video::load(&project).map_err(|e| e.to_string())?;
         let cues = video
             .scenes

@@ -8,7 +8,8 @@
 //
 // Scene contract: export default { mount(root, scene), seek?(t, scene) }.
 //   scene.animate(el, keyframes, { at, duration, easing }) - Web Animation, paused and persisted;
-//                                                             `at` is ms or "cue", "cue+0.3s", "1.5s".
+//                                                             `at` is ms or "cue", "cue+0.3s", "1.5s",
+//                                                             "beat:3", "bar:2+0.1s" (needs [beats]).
 //                                                             Calls made in mount combine per element and
 //                                                             property in start order, see sequence()
 //   scene.cues                                              - narration <mark> names to scene-local ms
@@ -39,6 +40,10 @@ function makeRandom(seed) {
 // when a scene names a cue, so a scene that uses plain times is unaffected.
 let cues = {};
 let cuesError = null;
+// The beat grid as this scene sees it, from /__beats.json: null without a [beats] table.
+// `beatsError` is set when the project could not be loaded.
+let beats = null;
+let beatsError = null;
 
 // "1.5s" or "500ms" as whole milliseconds; digits and "." only, so cue names never parse.
 function parseDuration(s) {
@@ -54,6 +59,35 @@ function cueMs(name) {
 	throw new Error(`unknown cue ${JSON.stringify(name)} (known: ${known.length ? known.join(", ") : "none"})`);
 }
 
+// "beat:3", "bar:2" or "bar:2+0.1s" (1-based) as scene-local ms, or null when `s` is not that
+// form. Repeats BeatGrid::position in project.rs; keep the two in step.
+function beatMs(s) {
+	const m = /^(beat|bar):([0-9.]*)(?:([+-])(.*))?$/.exec(s);
+	if (!m) {
+		if (/^(beat|bar):/.test(s)) throw new Error(`${JSON.stringify(s)}: expected ${s.split(":")[0]}:<count> with an optional +/- offset`);
+		return null;
+	}
+	if (!beats) {
+		throw new Error(beatsError || `${JSON.stringify(s)} needs a [beats] table (bpm = ...) in video.toml`);
+	}
+	const n = Number(m[2]);
+	if (m[2] === "" || Number.isNaN(n) || n < 1) {
+		throw new Error(`${JSON.stringify(s)} needs a count of 1 or more, such as "${m[1]}:1"`);
+	}
+	let offset = 0;
+	if (m[3] !== undefined) {
+		const d = parseDuration(m[4]);
+		if (d === null) throw new Error(`${JSON.stringify(s)}: the offset after the count must be like +0.1s or -200ms`);
+		offset = m[3] === "+" ? d : -d;
+	}
+	const base = m[1] === "beat"
+		? beats.first_beat_ms + (n - 1) * beats.beat_ms
+		: beats.first_downbeat_ms + (n - 1) * beats.beats_per_bar * beats.beat_ms;
+	const ms = Math.round(Math.max(0, base) + offset);
+	if (ms < 0) throw new Error(`${JSON.stringify(s)} is before the start of the scene`);
+	return ms;
+}
+
 // Scene-local milliseconds from a number or a string: a cue ("two-hashes"), a cue with an
 // offset ("two-hashes+0.3s", "two-hashes-200ms"), "1.5s", "500ms" or plain milliseconds.
 // The same grammar as the TIME of `esker still SCENE@TIME`. Cue names may contain "-"; a trailing
@@ -63,6 +97,8 @@ function resolveAt(at) {
 	if (typeof at === "number") return at;
 	const s = String(at).trim();
 	if (/^[0-9]+$/.test(s)) return Number(s);
+	const b = beatMs(s);
+	if (b !== null) return b;
 	const d = parseDuration(s);
 	if (d !== null) return d;
 	if (s in cues) return cues[s];
@@ -87,6 +123,13 @@ async function loadCues() {
 	}
 	if (res.ok) cues = await res.json();
 	else if (res.status !== 404) cuesError = await res.text();
+	try {
+		res = await fetch(new URL("__beats.json", location.href));
+	} catch {
+		return;
+	}
+	if (res.ok) beats = await res.json();
+	else if (res.status !== 404) beatsError = await res.text();
 }
 
 // The project's style, if video.toml names one: tokens as :host rules are adopted by the shadow

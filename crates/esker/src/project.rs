@@ -120,6 +120,92 @@ pub struct Beats {
     pub offset_ms: Ms,
 }
 
+/// The `[beats]` grid as one scene sees it: times are scene-local and exact (not rounded to
+/// ms), so a beat position is rounded once, after the offset, and never drifts by the scene's own
+/// rounding to a frame. The same numbers go to the runtime as `/__beats.json`, whose `resolveAt`
+/// repeats `BeatGrid::position`; keep the two in step.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct BeatGrid {
+    /// The first beat at or after the scene's start (within half a frame), counted from it.
+    pub first_beat_ms: f64,
+    /// The first bar downbeat at or after that beat.
+    pub first_downbeat_ms: f64,
+    pub beat_ms: f64,
+    pub beats_per_bar: u32,
+}
+
+impl Beats {
+    /// The grid seen from a scene that starts at `start_ms` of the finished video. A beat within
+    /// half a frame before the start counts as at the start, the rule beat durations use.
+    pub fn grid_for(&self, start_ms: Ms, fps: u32) -> BeatGrid {
+        let beat = 60_000.0 / self.bpm;
+        let offset = self.offset_ms as f64;
+        let half_frame = 500.0 / f64::from(fps);
+        let k = ((start_ms as f64 - offset - half_frame - 1.0) / beat)
+            .ceil()
+            .max(0.0);
+        let bar = f64::from(self.beats_per_bar);
+        let j = (k / bar).ceil() * bar;
+        BeatGrid {
+            first_beat_ms: offset + k * beat - start_ms as f64,
+            first_downbeat_ms: offset + j * beat - start_ms as f64,
+            beat_ms: beat,
+            beats_per_bar: self.beats_per_bar,
+        }
+    }
+}
+
+impl BeatGrid {
+    /// `beat:3`, `bar:2` or `bar:2+0.1s`, 1-based: `None` when `at` is not that form, else the
+    /// scene-local time in ms. `beat:1` is the grid's first beat, `bar:1` its first downbeat; a
+    /// count may be fractional. One rounding, after the offset.
+    pub fn position(&self, at: &str) -> Option<Result<Ms, String>> {
+        let (unit, rest) = at
+            .strip_prefix("beat:")
+            .map(|r| ("beat", r))
+            .or_else(|| at.strip_prefix("bar:").map(|r| ("bar", r)))?;
+        let n_end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        let Some(n) = rest[..n_end].parse::<f64>().ok().filter(|n| *n >= 1.0) else {
+            return Some(Err(format!(
+                "\"{at}\" needs a count of 1 or more, such as \"{unit}:1\" or \"{unit}:2+0.1s\""
+            )));
+        };
+        let tail = &rest[n_end..];
+        let offset = match tail.chars().next() {
+            None => 0,
+            Some(c @ ('+' | '-')) => match parse_duration(&tail[1..]) {
+                Some(d) if c == '+' => d,
+                Some(d) => -d,
+                None => {
+                    return Some(Err(format!(
+                        "\"{at}\": the offset after the count must be like +0.1s or -200ms"
+                    )));
+                }
+            },
+            Some(_) => {
+                return Some(Err(format!(
+                    "\"{at}\": expected {unit}:<count> with an optional +/- offset"
+                )));
+            }
+        };
+        let base = if unit == "beat" {
+            self.first_beat_ms + (n - 1.0) * self.beat_ms
+        } else {
+            self.first_downbeat_ms + (n - 1.0) * f64::from(self.beats_per_bar) * self.beat_ms
+        };
+        // The first beat may fall up to half a frame before the scene starts (the scene's start
+        // is a whole frame); it then counts as at the start. Later beats are never negative.
+        let ms = (base.max(0.0) + offset as f64).round();
+        Some(if ms < 0.0 {
+            Err(format!("\"{at}\" is before the start of the scene"))
+        } else {
+            Ok(ms as Ms)
+        })
+    }
+}
+
 /// A scene's declared length: absolute, or in beats of the `[beats]` grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Length {
@@ -138,8 +224,11 @@ pub struct Music {
 pub struct Effect {
     pub file: String,
     pub scene: String,
-    /// Scene-local time the effect plays at.
+    /// Scene-local time the effect plays at; 0 while `beat_at` is set.
     pub at_ms: Ms,
+    /// A `beat:`/`bar:` position (the part after `scene:`), resolved against the scene's beat
+    /// grid when the audio plan is built, because the grid needs the scene's start.
+    pub beat_at: Option<String>,
 }
 
 /// Length of a transition when the scene does not say.
@@ -190,7 +279,21 @@ impl Scene {
     /// time. Cue names may contain `-`; a trailing `-<duration>` is an offset only when it
     /// parses as one.
     pub fn resolve(&self, at: &str) -> Result<Ms, String> {
+        self.resolve_with(at, None)
+    }
+
+    /// `resolve`, plus `beat:N` and `bar:N[+offset]` against `grid` (the scene's view of the
+    /// `[beats]` grid). Mark names cannot contain `:`, so those forms never clash with a cue.
+    pub fn resolve_with(&self, at: &str, grid: Option<&BeatGrid>) -> Result<Ms, String> {
         let at = at.trim();
+        if at.starts_with("beat:") || at.starts_with("bar:") {
+            return match grid {
+                Some(g) => g.position(at).expect("prefix checked"),
+                None => Err(format!(
+                    "\"{at}\" needs a [beats] table (bpm = ...) in video.toml"
+                )),
+            };
+        }
         if let Ok(ms) = at.parse::<Ms>() {
             return Ok(ms);
         }
@@ -362,8 +465,9 @@ pub(crate) struct RawEffect {
     /// Sound file, relative to the project directory.
     file: String,
     /// Where the effect starts, as "scene:cue+offset": a scene id, `:`, then a time inside that
-    /// scene (a cue, `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms` or plain milliseconds). Example:
-    /// "intro:subtitle+0.3s".
+    /// scene (a cue, `cue+0.3s`, `cue-200ms`, `1.5s`, `500ms`, plain milliseconds, or with a
+    /// `[beats]` table `beat:3`, `bar:2` or `bar:2+0.1s`, counted from 1 from the scene's first
+    /// beat or bar). Examples: "intro:subtitle+0.3s", "intro:beat:3".
     #[schemars(with = "String")]
     at: Spanned<String>,
 }
@@ -620,11 +724,20 @@ impl Video {
                 .iter()
                 .find(|s| s.id == scene_id)
                 .ok_or_else(|| err(&toml_path, line, format!("unknown scene \"{scene_id}\"")))?;
-            let at_ms = scene.resolve(rest).map_err(|m| err(&toml_path, line, m))?;
+            // A beat position needs the scene's start, known only once takes are measured, so
+            // it is checked here against a grid starting at 0 and resolved when the plan is built.
+            let rest = rest.trim();
+            let beat_at =
+                (rest.starts_with("beat:") || rest.starts_with("bar:")).then(|| rest.to_string());
+            let check_grid = beats.as_ref().map(|b| b.grid_for(0, raw.fps));
+            let at_ms = scene
+                .resolve_with(rest, check_grid.as_ref())
+                .map_err(|m| err(&toml_path, line, m))?;
             effects.push(Effect {
                 file: e.file.clone(),
                 scene: scene_id.to_string(),
-                at_ms,
+                at_ms: if beat_at.is_some() { 0 } else { at_ms },
+                beat_at,
             });
         }
 

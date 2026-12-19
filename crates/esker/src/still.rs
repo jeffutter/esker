@@ -101,6 +101,14 @@ impl Categorize for StillError {
     }
 }
 
+#[cfg(test)]
+impl Target {
+    /// The scene-local time of each shot, in ms.
+    pub(crate) fn times_ms(&self) -> Vec<u64> {
+        self.shots.iter().map(|s| s.at_ms).collect()
+    }
+}
+
 fn scene_dir(dir: &Path, scene: &str) -> PathBuf {
     dir.join("scenes").join(scene)
 }
@@ -127,9 +135,19 @@ pub fn resolve(
     let shots = if shots.is_empty() {
         sampled(video, dir)?
     } else {
+        // Beat positions need each scene's start, which needs the scene durations; skip that
+        // work for projects with no `[beats]` grid.
+        let grids = if video.beats.is_some() {
+            let d = crate::mix::scene_durations(dir, video)
+                .map_err(|e| StillError::Input(e.to_string()))?;
+            let starts = crate::mix::scene_starts(&d.ms, &crate::mix::overlaps_ms(video));
+            crate::mix::scene_grids(video, &starts)
+        } else {
+            Vec::new()
+        };
         shots
             .iter()
-            .map(|arg| parse(video, arg))
+            .map(|arg| parse(video, &grids, arg))
             .collect::<Result<_, _>>()?
     };
     for shot in &shots {
@@ -162,21 +180,28 @@ pub fn resolve(
 }
 
 /// One `SCENE@TIME` argument. Scene ids cannot contain `@`, so the first one ends the id.
-fn parse(video: &Video, arg: &str) -> Result<Shot, StillError> {
+fn parse(
+    video: &Video,
+    grids: &[Option<crate::project::BeatGrid>],
+    arg: &str,
+) -> Result<Shot, StillError> {
     let Some((id, at)) = arg.split_once('@') else {
         return Err(StillError::Usage(format!(
             "\"{arg}\" is not SCENE@TIME (for example intro@1.5s)"
         )));
     };
-    let Some(scene) = video.scenes.iter().find(|s| s.id == id) else {
+    let Some(idx) = video.scenes.iter().position(|s| s.id == id) else {
         return Err(StillError::UnknownScene {
             scene: id.to_string(),
             known: video.scenes.iter().map(|s| s.id.clone()).collect(),
         });
     };
+    let scene = &video.scenes[idx];
     Ok(Shot {
         scene: id.to_string(),
-        at_ms: scene.resolve(at).map_err(StillError::BadTime)?,
+        at_ms: scene
+            .resolve_with(at, grids.get(idx).and_then(Option::as_ref))
+            .map_err(StillError::BadTime)?,
     })
 }
 

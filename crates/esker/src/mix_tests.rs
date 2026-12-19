@@ -94,6 +94,7 @@ fn from_video_places_narration_and_effects_on_the_timeline() {
         file: "audio/tick.wav".into(),
         scene: "b".into(),
         at_ms: 250,
+        beat_at: None,
     }]);
     let plan = AudioPlan::from_video(tmp.path(), &v, &[2000, 3000], None).unwrap();
     assert_eq!(plan.total_ms, 5000);

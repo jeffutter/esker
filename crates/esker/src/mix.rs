@@ -122,6 +122,16 @@ pub fn scene_starts(scene_ms: &[Ms], overlap_ms: &[Ms]) -> Vec<Ms> {
     out
 }
 
+/// Each scene's view of the `[beats]` grid, given the scene `starts`; all `None` without
+/// `[beats]`. Beat positions inside a scene resolve against this, so it sits beside
+/// `scene_starts`, the one place starts are decided.
+pub fn scene_grids(video: &Video, starts: &[Ms]) -> Vec<Option<crate::project::BeatGrid>> {
+    starts
+        .iter()
+        .map(|&s| video.beats.as_ref().map(|b| b.grid_for(s, video.fps)))
+        .collect()
+}
+
 /// The overlap into each scene, in ms, frame-rounded the way `render` rounds it.
 pub fn overlaps_ms(video: &Video) -> Vec<Ms> {
     video
@@ -326,6 +336,7 @@ impl AudioPlan {
                 start_ms: *start_ms,
             });
         }
+        let grids = scene_grids(video, &starts);
         let mut effects = Vec::new();
         for e in &video.effects {
             let idx = video
@@ -335,9 +346,15 @@ impl AudioPlan {
                 .ok_or_else(|| {
                     MixError::Input(format!("effect names unknown scene {}", e.scene))
                 })?;
+            let local_ms = match &e.beat_at {
+                Some(at) => video.scenes[idx]
+                    .resolve_with(at, grids[idx].as_ref())
+                    .map_err(MixError::Input)?,
+                None => e.at_ms,
+            };
             effects.push(Cue {
                 path: existing(dir.join(&e.file))?,
-                at_ms: starts[idx] + e.at_ms,
+                at_ms: starts[idx] + local_ms,
             });
         }
         let mut music = Vec::new();
