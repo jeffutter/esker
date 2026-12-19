@@ -579,6 +579,18 @@ and work out the timing themselves; you do not write a timing file.
   compressed against the narration (threshold 0.02, ratio 8, attack 20 ms, release 400 ms), so it
   drops while someone speaks and comes back after. With no narration at all it is not ducked.
   Narration is optional; a project of music only is fine. Several beds are mixed together.
+- Place a bed with `at`, `from_ms`, `to_ms`, `fade_in_ms` and `fade_out_ms`. `at` is the same
+  "scene:cue+offset" as an effect's (so `at = "intro:beat:3"` works with a `[beats]` table) and
+  starts the bed there instead of at 0. `from_ms` and `to_ms` pick the part of the file: with
+  `to_ms` that part plays once and the bed ends; without it the bed runs to the end of the video
+  and loops (the part from `from_ms` to the end of the file, when `from_ms` is set). `fade_in_ms`
+  (default 500) and `fade_out_ms` (default 1000) are measured in the part that plays. To play
+  one song after another, give the first a `to_ms` and the second an `at` after it; to crossfade,
+  overlap them and give the first a `fade_out_ms` and the second a `fade_in_ms`. A placed bed
+  still ducks under narration. These fail with a message naming the bed: `to_ms` not after
+  `from_ms`, `fade_in_ms` + `fade_out_ms` longer than what plays, an `at` at or after the end of
+  the video, and, for a WAV file only, a `from_ms` or `to_ms` past the end of the file. A bed with
+  none of these fields is mixed exactly as before.
   The whole mix then gets one linear gain to reach `loudness_lufs` (default -18), and a limiter
   holds the peaks; render says what it applied.
 - An effect's `at` is "scene:cue+offset": a scene id, `:`, then a time inside that scene (a cue,
@@ -661,7 +673,12 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
   you want), not 2000. A word at 400 ms in b's words.json is at 1700 ms in the video.
 - narration and effect clips need at_ms. music is a bed under everything (gain_db optional,
   relative to the narration level, default 0): it loops to the video length, fades in over 0.5 s
-  and out over the last 1 s, and ducks under narration.
+  and out over the last 1 s, and ducks under narration. A bed may also set at_ms (where it starts
+  on the final timeline, default 0), from_ms and to_ms (the part of the file; with to_ms it plays
+  once, without it the bed loops to the end of the video), fade_in_ms and fade_out_ms. They fail
+  with a message naming the file when to_ms is not after from_ms, the fades are longer than what
+  plays, at_ms is after the video ends, or (WAV files only) from_ms or to_ms is past the end of
+  the file.
 - Narration is optional. A timeline whose [audio] has only [[audio.music]] (and/or effects)
   renders and verifies with no warning and a music track in the MP4. The silent-audio warning
   fires only when there is no [audio] table at all and takes exist.
@@ -913,6 +930,14 @@ mod tests {
         let file = description("RawMusic", "file");
         assert!(file.contains("loops") && file.contains("ducks"));
         assert!(description("RawMusic", "gain_db").contains("narration"));
+        assert!(description("RawMusic", "at").contains("scene:cue+offset"));
+        for p in ["from_ms", "to_ms", "fade_in_ms", "fade_out_ms"] {
+            assert!(!description("RawMusic", p).is_empty(), "{p}");
+        }
+        let t: serde_json::Value = serde_json::from_str(&schema("timing").unwrap()).unwrap();
+        let bed = |p: &str| t["$defs"]["RawBed"]["properties"][p]["description"].as_str();
+        assert!(bed("at_ms").unwrap().contains("finished video"));
+        assert!(bed("to_ms").unwrap().contains("once"));
     }
 
     #[test]
@@ -921,7 +946,11 @@ mod tests {
         for w in ["hard cut", "loops", "fades in", "ducks under narration"] {
             assert!(t.contains(w), "{w}");
         }
+        for w in ["from_ms", "to_ms", "fade_in_ms", "fade_out_ms", "crossfade"] {
+            assert!(t.contains(w), "{w}");
+        }
         let f = docs("timing-file").unwrap();
+        assert!(f.contains("at_ms") && f.contains("from_ms") && f.contains("to_ms"));
         assert!(f.contains("Narration is optional") && f.contains("with no warning"));
         let s = docs("scene").unwrap();
         for w in ["WebGL", "SVG filters", "canvas", "seek(t)", "feTurbulence"] {

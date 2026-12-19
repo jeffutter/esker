@@ -49,6 +49,7 @@ fn video(effects: Vec<crate::project::Effect>) -> Video {
         music: vec![crate::project::Music {
             file: "audio/bed.wav".into(),
             gain_db: Some(-12.0),
+            ..Default::default()
         }],
         effects,
     }
@@ -133,10 +134,7 @@ fn small_plan() -> AudioPlan {
             path: "n.wav".into(),
             start_ms: 1000,
         }],
-        music: vec![Bed {
-            path: "m.wav".into(),
-            gain_db: -6.0,
-        }],
+        music: vec![Bed::new("m.wav".into(), -6.0)],
         effects: vec![Cue {
             path: "e.wav".into(),
             at_ms: 6500,
@@ -216,10 +214,7 @@ fn plan(dir: &Path, music_gain_db: f64) -> AudioPlan {
                 start_ms: 5000,
             },
         ],
-        music: vec![Bed {
-            path: dir.join("bed.wav"),
-            gain_db: music_gain_db,
-        }],
+        music: vec![Bed::new(dir.join("bed.wav"), music_gain_db)],
         effects: vec![Cue {
             path: dir.join("tick.wav"),
             at_ms: 7500,
@@ -476,4 +471,230 @@ async fn render_adds_an_aac_track_and_leaves_the_video_alone() {
     // AAC shifts loudness a little; the re-measure on the mp4 keeps within 1 LU.
     let (i, _) = measure(&ff, &tmp.path().join("audio.mp4")).unwrap();
     assert!((i + 18.0).abs() <= 1.0, "mp4 integrated {i}");
+}
+
+// ---- placed beds ----
+
+fn placed(path: PathBuf, f: impl FnOnce(&mut Bed)) -> Bed {
+    let mut b = Bed::new(path, 0.0);
+    f(&mut b);
+    b
+}
+
+fn music_plan(total_ms: u64, narration: Vec<Narration>, music: Vec<Bed>) -> AudioPlan {
+    AudioPlan {
+        total_ms,
+        narration,
+        music,
+        effects: vec![],
+        target_lufs: -16.0,
+        level_speech: true,
+    }
+}
+
+#[test]
+fn a_placed_and_trimmed_bed_has_its_own_graph() {
+    let bed = placed("m.wav".into(), |b| {
+        b.start_ms = 3000;
+        b.from_ms = 2000;
+        b.to_ms = Some(6000);
+        b.fade_in_ms = Some(250);
+        b.fade_out_ms = Some(1500);
+    });
+    let graph = crate::mix::graph_for_test(&music_plan(9000, vec![], vec![bed]));
+    assert!(
+        graph.contains(
+            "[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0dB,atrim=start=2.000:end=6.000,asetpts=N/SR/TB,afade=t=in:st=0:d=0.250,afade=t=out:st=2.500:d=1.500,adelay=3000|3000[m0]"
+        ),
+        "{graph}"
+    );
+    // Loops only the part from from_ms when the bed has no to_ms.
+    let open = placed("m.wav".into(), |b| b.from_ms = 1000);
+    let graph = crate::mix::graph_for_test(&music_plan(9000, vec![], vec![open]));
+    assert!(graph.contains("atrim=start=1.000,asetpts=N/SR/TB,aloop=loop=-1:size=2147483647"));
+}
+
+/// Silence for 2 s, then a 440 Hz tone for 2 s.
+const SILENCE_THEN_TONE: &str = "aevalsrc='if(lt(t,2),0,0.5*sin(2*PI*440*t))':d=4:s=48000";
+
+#[test]
+fn beds_are_audible_only_in_their_window_and_start_at_the_source_offset() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    synth(&ff, &tmp.path().join("a.wav"), SILENCE_THEN_TONE);
+    synth(&ff, &tmp.path().join("b.wav"), "sine=f=1760:d=4:r=48000");
+    // A plays source 2.0-4.0 s (the tone) at 3 s. B plays 1.0-3.0 s of its file at 6 s: one
+    // song after the other, with a gap.
+    let p = music_plan(
+        9000,
+        vec![],
+        vec![
+            placed(tmp.path().join("a.wav"), |b| {
+                b.start_ms = 3000;
+                b.from_ms = 2000;
+                b.to_ms = Some(4000);
+                b.fade_in_ms = Some(0);
+                b.fade_out_ms = Some(0);
+            }),
+            placed(tmp.path().join("b.wav"), |b| {
+                b.start_ms = 6000;
+                b.from_ms = 1000;
+                b.to_ms = Some(3000);
+                b.fade_in_ms = Some(0);
+                b.fade_out_ms = Some(0);
+            }),
+        ],
+    );
+    let out = tmp.path().join("mix.wav");
+    mix(&p, &ff, &out).unwrap();
+    let frame = 1.0 / 30.0;
+
+    let a = decode(&ff, &out, "bandpass=f=440:width_type=h:w=40");
+    let a_on = onset_s(&a);
+    assert!((a_on - 3.0).abs() <= frame, "A starts at {a_on}, not 3.0");
+    let inside = rms_db(&a, 3.2, 4.8);
+    assert!(rms_db(&a, 0.2, 2.8) < inside - 40.0, "A before its window");
+    assert!(rms_db(&a, 5.2, 8.8) < inside - 40.0, "A after its window");
+
+    let b = decode(&ff, &out, "bandpass=f=1760:width_type=h:w=100");
+    let b_on = onset_s(&b);
+    assert!((b_on - 6.0).abs() <= frame, "B starts at {b_on}, not 6.0");
+    let inside = rms_db(&b, 6.2, 7.8);
+    // A's 440 Hz leaks a little through the band-pass while it plays (3-5 s), so skip that span.
+    assert!(rms_db(&b, 0.2, 2.8) < inside - 40.0, "B before its window");
+    assert!(rms_db(&b, 5.2, 5.8) < inside - 40.0, "B before its window");
+    assert!(rms_db(&b, 8.2, 8.8) < inside - 40.0, "B after its window");
+}
+
+#[test]
+fn overlapping_beds_crossfade() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    synth(&ff, &tmp.path().join("a.wav"), "sine=f=440:d=6:r=48000");
+    synth(&ff, &tmp.path().join("b.wav"), "sine=f=1760:d=6:r=48000");
+    let p = music_plan(
+        8000,
+        vec![],
+        vec![
+            placed(tmp.path().join("a.wav"), |b| {
+                b.to_ms = Some(4000);
+                b.fade_out_ms = Some(2000);
+            }),
+            placed(tmp.path().join("b.wav"), |b| {
+                b.start_ms = 2000;
+                b.to_ms = Some(4000);
+                b.fade_in_ms = Some(2000);
+            }),
+        ],
+    );
+    let out = tmp.path().join("mix.wav");
+    mix(&p, &ff, &out).unwrap();
+    let a = decode(&ff, &out, "bandpass=f=440:width_type=h:w=40");
+    let b = decode(&ff, &out, "bandpass=f=1760:width_type=h:w=100");
+    let a_full = rms_db(&a, 1.0, 1.4);
+    let a_mid = rms_db(&a, 2.9, 3.1);
+    assert!(
+        (a_full - a_mid - 6.0).abs() < 2.0,
+        "A halfway through its fade: {a_full} -> {a_mid}"
+    );
+    let b_full = rms_db(&b, 5.0, 5.4);
+    let b_mid = rms_db(&b, 2.9, 3.1);
+    assert!(
+        (b_full - b_mid - 6.0).abs() < 2.0,
+        "B halfway through its fade: {b_mid} vs {b_full}"
+    );
+}
+
+#[test]
+fn placed_beds_still_duck_under_narration() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    gen_inputs(&ff, tmp.path());
+    let bed = || {
+        placed(tmp.path().join("bed.wav"), |b| {
+            b.start_ms = 500;
+            b.from_ms = 500;
+            b.to_ms = Some(5500);
+        })
+    };
+    let nar = vec![Narration {
+        path: tmp.path().join("nar1.wav"),
+        start_ms: 2000,
+    }];
+    let depth = |narration: Vec<Narration>| {
+        let out = tmp.path().join("mix.wav");
+        mix(&music_plan(7000, narration, vec![bed()]), &ff, &out).unwrap();
+        let bed = decode(&ff, &out, "bandpass=f=220:width_type=h:w=20");
+        rms_db(&bed, 1.2, 1.8) - rms_db(&bed, 3.0, 3.6)
+    };
+    let ducked = depth(nar);
+    let free = depth(vec![]);
+    assert!(ducked > 6.0, "ducked only {ducked:.1} dB");
+    assert!(free.abs() < 1.0, "unducked bed moved {free:.1} dB");
+}
+
+#[test]
+fn impossible_bed_values_are_refused_and_name_the_bed() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    synth(&ff, &tmp.path().join("song.wav"), "sine=f=440:d=4:r=48000");
+    let bed = |f: &dyn Fn(&mut Bed)| {
+        let mut b = Bed::new(tmp.path().join("song.wav"), 0.0);
+        f(&mut b);
+        b.validate(10_000).unwrap_err().to_string()
+    };
+    let cases: [(&str, String); 5] = [
+        (
+            "must be after from_ms",
+            bed(&|b| {
+                b.from_ms = 2000;
+                b.to_ms = Some(2000);
+            }),
+        ),
+        ("past the end of the file", bed(&|b| b.from_ms = 4500)),
+        ("past the end of the file", bed(&|b| b.to_ms = Some(9000))),
+        (
+            "longer than the 2000 ms it plays",
+            bed(&|b| {
+                b.to_ms = Some(2000);
+                b.fade_in_ms = Some(1500);
+                b.fade_out_ms = Some(1000);
+            }),
+        ),
+        ("after the video ends", bed(&|b| b.start_ms = 10_000)),
+    ];
+    for (want, got) in cases {
+        assert!(got.contains(want), "{got}");
+        assert!(got.contains("song.wav"), "does not name the bed: {got}");
+    }
+    // A long open-ended fade is checked against the time left in the video.
+    let late = bed(&|b| {
+        b.start_ms = 9000;
+        b.fade_out_ms = Some(1500);
+    });
+    assert!(late.contains("longer than the 1000 ms it plays"), "{late}");
+}
+
+#[test]
+fn an_open_ended_bed_from_an_offset_loops_only_that_part() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    synth(&ff, &tmp.path().join("a.wav"), SILENCE_THEN_TONE);
+    let p = music_plan(
+        9000,
+        vec![],
+        vec![placed(tmp.path().join("a.wav"), |b| b.from_ms = 2000)],
+    );
+    let out = tmp.path().join("mix.wav");
+    mix(&p, &ff, &out).unwrap();
+    let a = decode(&ff, &out, "bandpass=f=440:width_type=h:w=40");
+    // The 2 s tone repeats past its end; the silent first half of the file never comes back.
+    let first = rms_db(&a, 1.0, 1.8);
+    for (from, to) in [(2.2, 3.8), (4.2, 5.8), (6.2, 7.8)] {
+        assert!(
+            (rms_db(&a, from, to) - first).abs() < 2.0,
+            "{from}-{to}: {} vs {first}",
+            rms_db(&a, from, to)
+        );
+    }
 }

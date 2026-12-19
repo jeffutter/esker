@@ -9,8 +9,8 @@
 //! - Each narration clip is brought to one speech loudness on a temporary copy (with
 //!   `level_speech`, its in-take drift is evened out first), then delayed to its start and
 //!   summed. Sample counts do not change, and the take files are only read.
-//! - Each music bed loops to the length of the video, gets its gain and a fade at both
-//!   ends, and is ducked while narration plays (sidechain compression keyed by the
+//! - Each music bed loops to the length of the video (or plays a placed part of its file once),
+//!   gets its gain and a fade at both ends, and is ducked while narration plays (sidechain compression keyed by the
 //!   narration bus).
 //! - Effects are delayed to their cue time.
 //! - The sum is normalised to `target_lufs` integrated loudness by one gain for the whole
@@ -57,6 +57,130 @@ pub struct Narration {
 pub struct Bed {
     pub path: PathBuf,
     pub gain_db: f64,
+    /// Where on the video timeline the bed starts (0 = the start of the video).
+    pub start_ms: Ms,
+    /// Where in the file the played part starts.
+    pub from_ms: Ms,
+    /// Where in the file the played part ends. With it the part plays once and the bed ends;
+    /// without it the bed runs to the end of the video, looping.
+    pub to_ms: Option<Ms>,
+    /// Fade-in length (default 500 ms).
+    pub fade_in_ms: Option<Ms>,
+    /// Fade-out length (default 1000 ms, and only when the bed plays for 2 s or more).
+    pub fade_out_ms: Option<Ms>,
+}
+
+impl Bed {
+    /// A bed under the whole video: looped, 0.5 s fade in, 1 s fade out.
+    #[cfg(test)]
+    pub fn new(path: PathBuf, gain_db: f64) -> Bed {
+        Bed {
+            path,
+            gain_db,
+            start_ms: 0,
+            from_ms: 0,
+            to_ms: None,
+            fade_in_ms: None,
+            fade_out_ms: None,
+        }
+    }
+
+    /// Whether the whole file is looped by the input (`-stream_loop`), as opposed to a bed that
+    /// plays a part once or loops only the part from `from_ms`.
+    fn loops_input(&self) -> bool {
+        self.to_ms.is_none() && self.from_ms == 0
+    }
+
+    /// A bed with none of the placement fields: the graph it gets is the one beds always had.
+    fn is_plain(&self) -> bool {
+        self.start_ms == 0
+            && self.from_ms == 0
+            && self.to_ms.is_none()
+            && self.fade_in_ms.is_none()
+            && self.fade_out_ms.is_none()
+    }
+
+    fn name(&self) -> String {
+        self.path.file_name().map_or_else(
+            || self.path.display().to_string(),
+            |n| n.to_string_lossy().into(),
+        )
+    }
+
+    /// Checks that need the video length (and, for a WAV, the length of the file). Errors name
+    /// the bed. Shared by the `video.toml` and the timing-file builders.
+    pub fn validate(&self, total_ms: Ms) -> Result<(), MixError> {
+        let name = self.name();
+        if self.start_ms > 0 && self.start_ms >= total_ms {
+            return Err(MixError::Input(format!(
+                "music \"{name}\": starts at {} ms, after the video ends ({total_ms} ms)",
+                self.start_ms
+            )));
+        }
+        check_bed_part(
+            &name,
+            self.from_ms,
+            self.to_ms,
+            self.fade_in_ms,
+            self.fade_out_ms,
+            Some(total_ms.saturating_sub(self.start_ms)),
+        )
+        .map_err(MixError::Input)?;
+        // Only a WAV can be measured without ffprobe; other formats skip the length checks.
+        let is_wav = self
+            .path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+        if is_wav && let Ok((_, _, len)) = crate::voice::wav_info(&self.path) {
+            if self.from_ms >= len {
+                return Err(MixError::Input(format!(
+                    "music \"{name}\": from_ms {} is past the end of the file ({len} ms)",
+                    self.from_ms
+                )));
+            }
+            if let Some(to) = self.to_ms
+                && to > len
+            {
+                return Err(MixError::Input(format!(
+                    "music \"{name}\": to_ms {to} is past the end of the file ({len} ms)"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The checks on a bed's part of the file and its fades that need nothing else: `to_ms` after
+/// `from_ms`, and the explicit fades fitting in what plays. `open_len` is how long an
+/// open-ended bed plays (None when not yet known). Errors name the bed.
+pub(crate) fn check_bed_part(
+    name: &str,
+    from_ms: Ms,
+    to_ms: Option<Ms>,
+    fade_in_ms: Option<Ms>,
+    fade_out_ms: Option<Ms>,
+    open_len: Option<Ms>,
+) -> Result<(), String> {
+    if let Some(to) = to_ms
+        && to <= from_ms
+    {
+        return Err(format!(
+            "music \"{name}\": to_ms {to} must be after from_ms {from_ms}"
+        ));
+    }
+    let played = match to_ms {
+        Some(to) => Some(to - from_ms),
+        None => open_len,
+    };
+    let fades = fade_in_ms.unwrap_or(0) + fade_out_ms.unwrap_or(0);
+    if let Some(played) = played
+        && fades > played
+    {
+        return Err(format!(
+            "music \"{name}\": fade_in_ms + fade_out_ms ({fades} ms) is longer than the {played} ms it plays"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -357,15 +481,45 @@ impl AudioPlan {
                 at_ms: starts[idx] + local_ms,
             });
         }
+        let total = total_ms(scene_ms, &overlaps);
         let mut music = Vec::new();
         for m in &video.music {
-            music.push(Bed {
+            let start_ms = match &m.scene {
+                Some(scene) => {
+                    let idx = video
+                        .scenes
+                        .iter()
+                        .position(|s| &s.id == scene)
+                        .ok_or_else(|| {
+                            MixError::Input(format!(
+                                "music \"{}\" names unknown scene {scene}",
+                                m.file
+                            ))
+                        })?;
+                    let local_ms = match &m.beat_at {
+                        Some(at) => video.scenes[idx]
+                            .resolve_with(at, grids[idx].as_ref())
+                            .map_err(MixError::Input)?,
+                        None => m.at_ms,
+                    };
+                    starts[idx] + local_ms
+                }
+                None => 0,
+            };
+            let bed = Bed {
                 path: existing(dir.join(&m.file))?,
                 gain_db: m.gain_db.unwrap_or(0.0),
-            });
+                start_ms,
+                from_ms: m.from_ms.unwrap_or(0),
+                to_ms: m.to_ms,
+                fade_in_ms: m.fade_in_ms,
+                fade_out_ms: m.fade_out_ms,
+            };
+            bed.validate(total)?;
+            music.push(bed);
         }
         Ok(AudioPlan {
-            total_ms: total_ms(scene_ms, &overlaps),
+            total_ms: total,
             narration,
             music,
             effects,
@@ -423,10 +577,14 @@ fn mix_graph(plan: &AudioPlan) -> String {
         };
         let n_mus = plan.music.len();
         for b in &plan.music {
-            parts.push(format!(
-                "[{i}:a]{fmt},volume={g}dB,asetpts=N/SR/TB,atrim=end={total},afade=t=in:d=0.5{fade_out}[m{i}]",
-                g = b.gain_db
-            ));
+            if b.is_plain() {
+                parts.push(format!(
+                    "[{i}:a]{fmt},volume={g}dB,asetpts=N/SR/TB,atrim=end={total},afade=t=in:d=0.5{fade_out}[m{i}]",
+                    g = b.gain_db
+                ));
+            } else {
+                parts.push(placed_bed(b, i, &fmt, plan.total_ms));
+            }
             labels.push_str(&format!("[m{i}]"));
             i += 1;
         }
@@ -476,18 +634,57 @@ fn mix_graph(plan: &AudioPlan) -> String {
     parts.join(";")
 }
 
+/// One bed with a start, a part of the file, or its own fades: trim to the part, bound it to
+/// its window, fade inside the window, then delay it to its start on the video timeline.
+fn placed_bed(b: &Bed, i: usize, fmt: &str, total_ms: Ms) -> String {
+    let len = match b.to_ms {
+        Some(to) => to - b.from_ms,
+        None => total_ms.saturating_sub(b.start_ms),
+    };
+    let mut f = format!("[{i}:a]{fmt},volume={}dB", b.gain_db);
+    if b.from_ms > 0 || b.to_ms.is_some() {
+        f.push_str(&format!(",atrim=start={}", secs(b.from_ms)));
+        if let Some(to) = b.to_ms {
+            f.push_str(&format!(":end={}", secs(to)));
+        }
+    }
+    f.push_str(",asetpts=N/SR/TB");
+    if b.to_ms.is_none() {
+        if b.from_ms > 0 {
+            // Loop only the part from `from_ms` to the end of the file (the input is not looped).
+            f.push_str(",aloop=loop=-1:size=2147483647,asetpts=N/SR/TB");
+        }
+        f.push_str(&format!(",atrim=end={}", secs(len)));
+    }
+    let fade_in = b.fade_in_ms.unwrap_or(500);
+    if fade_in > 0 {
+        f.push_str(&format!(",afade=t=in:st=0:d={}", secs(fade_in)));
+    }
+    let fade_out = b.fade_out_ms.or((len >= 2000).then_some(1000));
+    if let Some(d) = fade_out.filter(|d| *d > 0) {
+        f.push_str(&format!(
+            ",afade=t=out:st={}:d={}",
+            secs(len.saturating_sub(d)),
+            secs(d)
+        ));
+    }
+    if b.start_ms > 0 {
+        f.push_str(&format!(",adelay={0}|{0}", b.start_ms));
+    }
+    f.push_str(&format!("[m{i}]"));
+    f
+}
+
 fn input_args(plan: &AudioPlan) -> Vec<String> {
     let mut a = Vec::new();
     for n in &plan.narration {
         a.extend(["-i".into(), n.path.display().to_string()]);
     }
     for m in &plan.music {
-        a.extend([
-            "-stream_loop".into(),
-            "-1".into(),
-            "-i".into(),
-            m.path.display().to_string(),
-        ]);
+        if m.loops_input() {
+            a.extend(["-stream_loop".into(), "-1".into()]);
+        }
+        a.extend(["-i".into(), m.path.display().to_string()]);
     }
     for e in &plan.effects {
         a.extend(["-i".into(), e.path.display().to_string()]);

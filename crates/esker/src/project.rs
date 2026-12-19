@@ -214,10 +214,19 @@ pub enum Length {
     Beats(f64),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Music {
     pub file: String,
     pub gain_db: Option<f64>,
+    /// Scene the bed starts in, when it has an `at`; None starts it with the video.
+    pub scene: Option<String>,
+    /// Scene-local start; 0 while `beat_at` is set (as on `Effect`).
+    pub at_ms: Ms,
+    pub beat_at: Option<String>,
+    pub from_ms: Option<Ms>,
+    pub to_ms: Option<Ms>,
+    pub fade_in_ms: Option<Ms>,
+    pub fade_out_ms: Option<Ms>,
 }
 
 #[derive(Debug)]
@@ -454,9 +463,28 @@ pub(crate) struct RawScene {
 pub(crate) struct RawMusic {
     /// Audio file, relative to the project directory. It loops to the video length, fades in
     /// over 0.5 s and out over the last 1 s, and ducks under narration.
-    file: String,
+    #[schemars(with = "String")]
+    file: Spanned<String>,
     /// Level in dB relative to the narration level (default 0).
     gain_db: Option<f64>,
+    /// Where the bed starts, in the same "scene:cue+offset" form as an effect's `at` (for
+    /// example "intro:beat:3"). Default: the start of the video. A bed with no `to_ms` runs
+    /// from there to the end of the video.
+    #[schemars(with = "Option<String>")]
+    at: Option<Spanned<String>>,
+    /// Where in the file the played part starts, in milliseconds (default 0). Must be inside
+    /// the file; checked for WAV files only.
+    from_ms: Option<u64>,
+    /// Where in the file the played part ends, in milliseconds. With it the part plays once
+    /// and the bed ends; it must be after from_ms. Without it the bed loops to the end of the
+    /// video (from from_ms when that is set).
+    to_ms: Option<u64>,
+    /// Fade-in length in milliseconds (default 500).
+    fade_in_ms: Option<u64>,
+    /// Fade-out length in milliseconds (default 1000, only when the bed plays 2 s or more).
+    /// fade_in_ms plus fade_out_ms must fit in what plays. To crossfade two beds, overlap
+    /// their windows and give the first a fade_out_ms and the second a fade_in_ms.
+    fade_out_ms: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -709,35 +737,79 @@ impl Video {
 
         let style = resolve_style(dir, &raw, &src, &toml_path)?;
 
-        let mut effects = Vec::new();
-        for e in &raw.effect {
-            let line = line_at(&src, e.at.span().start);
-            let at = e.at.get_ref();
+        // A beat position needs the scene's start, known only once takes are measured, so it is
+        // checked here against a grid starting at 0 and resolved when the plan is built.
+        let check_grid = beats.as_ref().map(|b| b.grid_for(0, raw.fps));
+        let parse_at = |what: &str,
+                        at: &Spanned<String>|
+         -> Result<(String, Ms, Option<String>), ProjectError> {
+            let line = line_at(&src, at.span().start);
+            let at = at.get_ref();
             let Some((scene_id, rest)) = at.split_once(':') else {
                 return Err(err(
                     &toml_path,
                     line,
-                    format!("effect at \"{at}\" must be scene:cue"),
+                    format!("{what} at \"{at}\" must be scene:cue"),
                 ));
             };
             let scene = scenes
                 .iter()
                 .find(|s| s.id == scene_id)
                 .ok_or_else(|| err(&toml_path, line, format!("unknown scene \"{scene_id}\"")))?;
-            // A beat position needs the scene's start, known only once takes are measured, so
-            // it is checked here against a grid starting at 0 and resolved when the plan is built.
             let rest = rest.trim();
             let beat_at =
                 (rest.starts_with("beat:") || rest.starts_with("bar:")).then(|| rest.to_string());
-            let check_grid = beats.as_ref().map(|b| b.grid_for(0, raw.fps));
             let at_ms = scene
                 .resolve_with(rest, check_grid.as_ref())
                 .map_err(|m| err(&toml_path, line, m))?;
+            Ok((
+                scene_id.to_string(),
+                if beat_at.is_some() { 0 } else { at_ms },
+                beat_at,
+            ))
+        };
+
+        let mut effects = Vec::new();
+        for e in &raw.effect {
+            let (scene, at_ms, beat_at) = parse_at("effect", &e.at)?;
             effects.push(Effect {
                 file: e.file.clone(),
-                scene: scene_id.to_string(),
-                at_ms: if beat_at.is_some() { 0 } else { at_ms },
+                scene,
+                at_ms,
                 beat_at,
+            });
+        }
+
+        let mut music = Vec::new();
+        for m in &raw.music {
+            let line = line_at(&src, m.file.span().start);
+            let file = m.file.get_ref();
+            crate::mix::check_bed_part(
+                file,
+                m.from_ms.unwrap_or(0),
+                m.to_ms,
+                m.fade_in_ms,
+                m.fade_out_ms,
+                None,
+            )
+            .map_err(|msg| err(&toml_path, line, msg))?;
+            let (scene, at_ms, beat_at) = match &m.at {
+                Some(at) => {
+                    let (s, a, b) = parse_at("music", at)?;
+                    (Some(s), a, b)
+                }
+                None => (None, 0, None),
+            };
+            music.push(Music {
+                file: file.clone(),
+                gain_db: m.gain_db,
+                scene,
+                at_ms,
+                beat_at,
+                from_ms: m.from_ms,
+                to_ms: m.to_ms,
+                fade_in_ms: m.fade_in_ms,
+                fade_out_ms: m.fade_out_ms,
             });
         }
 
@@ -752,14 +824,7 @@ impl Video {
             style,
             beats,
             scenes,
-            music: raw
-                .music
-                .into_iter()
-                .map(|m| Music {
-                    file: m.file,
-                    gain_db: m.gain_db,
-                })
-                .collect(),
+            music,
             effects,
         })
     }

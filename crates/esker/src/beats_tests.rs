@@ -475,3 +475,43 @@ async fn the_runtime_and_the_rust_resolver_agree() {
         }
     }
 }
+
+#[test]
+fn a_music_bed_at_a_beat_resolves_against_its_scenes_start() {
+    let (_t, dir) = positions_project("bpm = 120");
+    put(&dir, "audio/song.wav", tone_wav(100));
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        format!(
+            "{toml}\n[[music]]\nfile = \"audio/song.wav\"\nat = \"a:beat:3\"\nfrom_ms = 10\nto_ms = 90\nfade_in_ms = 5\nfade_out_ms = 5\n"
+        ),
+    );
+    let video = Video::load(&dir).unwrap();
+    assert_eq!(video.music[0].beat_at.as_deref(), Some("beat:3"));
+    let d = scene_durations(&dir, &video).unwrap();
+    let plan = crate::mix::AudioPlan::from_video(&dir, &video, &d.ms, None).unwrap();
+    // Scene a starts at 1700 ms.
+    assert_eq!(plan.music[0].start_ms, 1700 + 1300);
+    assert_eq!((plan.music[0].from_ms, plan.music[0].to_ms), (10, Some(90)));
+
+    // Impossible values are named at load, with the line.
+    let bad = |extra: &str| {
+        put(
+            &dir,
+            "video.toml",
+            format!("{toml}\n[[music]]\nfile = \"audio/song.wav\"\n{extra}\n"),
+        );
+        Video::load(&dir).unwrap_err().to_string()
+    };
+    let e = bad("from_ms = 500\nto_ms = 500");
+    assert!(
+        e.contains("music \"audio/song.wav\"") && e.contains("must be after from_ms"),
+        "{e}"
+    );
+    let e = bad("to_ms = 1000\nfade_in_ms = 600\nfade_out_ms = 600");
+    assert!(e.contains("longer than the 1000 ms it plays"), "{e}");
+    let e = bad("at = \"nowhere:1s\"");
+    assert!(e.contains("unknown scene"), "{e}");
+}

@@ -171,6 +171,21 @@ pub struct RawBed {
     file: PathBuf,
     /// Level in dB relative to the narration level (default 0).
     gain_db: Option<f64>,
+    /// Milliseconds into the finished video at which the bed starts (default 0). A bed with
+    /// no `to_ms` then runs to the end of the video.
+    at_ms: Option<u64>,
+    /// Where in the file the played part starts, in milliseconds (default 0). Must be inside
+    /// the file; checked for WAV files only.
+    from_ms: Option<u64>,
+    /// Where in the file the played part ends, in milliseconds. With it the part plays once
+    /// and the bed ends; it must be after from_ms. Without it the bed loops to the end of the
+    /// video (from from_ms when that is set).
+    to_ms: Option<u64>,
+    /// Fade-in length in milliseconds (default 500).
+    fade_in_ms: Option<u64>,
+    /// Fade-out length in milliseconds (default 1000, only when the bed plays 2 s or more).
+    /// fade_in_ms plus fade_out_ms must fit in what plays.
+    fade_out_ms: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -335,10 +350,17 @@ impl Timing {
                     });
                 }
                 for m in &a.music {
-                    plan.music.push(Bed {
+                    let bed = Bed {
                         path: at(&m.file)?,
                         gain_db: m.gain_db.unwrap_or(0.0),
-                    });
+                        start_ms: m.at_ms.unwrap_or(0),
+                        from_ms: m.from_ms.unwrap_or(0),
+                        to_ms: m.to_ms,
+                        fade_in_ms: m.fade_in_ms,
+                        fade_out_ms: m.fade_out_ms,
+                    };
+                    bed.validate(total_ms).map_err(|e| e.to_string())?;
+                    plan.music.push(bed);
                 }
                 for e in &a.effect {
                     plan.effects.push(Cue {

@@ -131,7 +131,8 @@ Fixed values:
       music bed under the whole video and place effects: add `[[music]]` (a `file` and an optional
       `gain_db`) and `[[effect]]` (a `file` and `at = "scene:cue+offset"`) entries to video.toml,
       with the audio files in the project. The bed loops for the video's length and ducks under
-      narration. `esker preview` does not play it. `esker render` mixes it. Read
+      narration. A bed can start at `at`, play a part of its file (`from_ms`, `to_ms`) and set its
+      fades, so a song can change between sections. `esker preview` does not play it. `esker render` mixes it. Read
       `esker docs timing` for the fields. Use only audio the user supplied or has the rights to.
     - With real takes, `esker captions <dir>` writes subtitles.
 15. When the user has review comments, run `esker comments --dir <dir>`. For each one:
