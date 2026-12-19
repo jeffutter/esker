@@ -12,6 +12,7 @@
   <select id="scene" aria-label="Scene"></select>
 </header>
 <div id="error" role="alert" hidden></div>
+<div id="mix-status" role="status" hidden></div>
 <main>
   <div id="viewport"><iframe id="frame" title="scene"></iframe></div>
 </main>
@@ -36,6 +37,7 @@
   <output id="time">0 ms</output>
   <select id="cues" aria-label="Jump to cue"><option value="">cue...</option></select>
   <audio id="audio" preload="auto"></audio>
+  <audio id="mix" preload="auto"></audio>
 </footer>
 <script src="/ui/player.js"></script>
 </body>

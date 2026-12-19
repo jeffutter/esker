@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   title: $("title"), scene: $("scene"), error: $("error"), viewport: $("viewport"),
   frame: $("frame"), play: $("play"), scrub: $("scrub"), time: $("time"),
-  cues: $("cues"), audio: $("audio"),
+  cues: $("cues"), audio: $("audio"), mix: $("mix"), mixStatus: $("mix-status"),
   markers: $("markers"), add: $("comment-add"), box: $("comment-box"), text: $("comment-text"),
   at: $("comment-at"), save: $("comment-save"), cancel: $("comment-cancel"),
   detail: $("marker-detail"), dStatus: $("marker-status"), dTime: $("marker-time"),
@@ -24,7 +24,8 @@ let sceneId = null;
 let t = 0;               // ms, scene-local: the only state the picture depends on
 let loaded = null;       // the scene whose iframe is loaded and ready
 let playing = false;
-let playClock = null;    // { wall, from } while playing; the take re-anchors it while it sounds
+let playClock = null;    // { wall, from } while playing; the take or the mix re-anchors it while it sounds
+let mix = null;          // { version, starts } while /api/mix says the mix of what is on disk is ready
 let wanted = null;       // the newest requested time not yet applied
 let applying = null;     // the in-flight apply loop
 let comments = [];       // /api/comments, every status
@@ -210,14 +211,73 @@ function pause() {
   playClock = null;
   els.play.textContent = "Play";
   els.audio.pause();
+  els.mix.pause();
+}
+
+// The sound of the video: the server's mix of narration, music and effects, made with render's
+// own code. Scene time t is video time mixStart() + t. Without a ready mix each scene plays its take.
+const mixStart = () => (mix && sceneId in mix.starts ? mix.starts[sceneId] : null);
+
+function startAudio(from) {
+  const info = sceneInfo();
+  const start = mixStart();
+  if (start !== null) {
+    els.audio.pause();
+    els.mix.currentTime = (start + from) / 1000;
+    els.mix.play().catch(() => {});
+    return;
+  }
+  els.mix.pause();
+  // Past the take's end the seek would clamp to it and drag the picture back. Negated so that
+  // the audio still starts while its duration is unknown (NaN).
+  if (info.take && !(from >= els.audio.duration * 1000)) {
+    els.audio.currentTime = from / 1000;
+    els.audio.play().catch(() => {});
+  }
+}
+
+const MIX_NOTE = {
+  building: "mixing music and effects - playing narration only until it is ready",
+  unavailable: "ffmpeg not found - playing narration only",
+};
+
+// Takes the newest /api/mix answer. Whatever is not the ready mix of the current version is
+// dropped at once, so a mix that is out of date is never played as current.
+function applyMix(s) {
+  const ready = s && s.state === "ready" ? { version: s.version, starts: s.starts } : null;
+  if (!(ready && mix && mix.version === ready.version)) {
+    const was = mix !== null;
+    mix = ready;
+    els.mix.pause();
+    if (ready) els.mix.src = `/mix/${ready.version}`;
+    else els.mix.removeAttribute("src");
+    if (was && playing) startAudio(t);
+  }
+  let note = "";
+  if (!s) note = "";
+  else if (s.state === "failed") note = `mix failed: ${s.message} - playing narration only`;
+  else note = MIX_NOTE[s.state] || "";
+  els.mixStatus.hidden = !note;
+  els.mixStatus.textContent = note;
+}
+
+// Polled, not pushed: audio files outside scenes/ and takes/ are not watched.
+async function pollMix() {
+  let s = null;
+  try { s = await (await fetch("/api/mix")).json(); } catch {}
+  applyMix(s);
+  setTimeout(pollMix, s && s.state === "building" ? 300 : 1000);
 }
 
 function tick() {
   if (!playing) return;
   const info = sceneInfo();
   // A take is shorter than its scene (tail and transition frames): past its end the wall clock
-  // runs on from the last time the audio gave.
-  if (info.take && !els.audio.paused) {
+  // runs on from the last time the audio gave. The mix covers the whole video, so it always gives one.
+  const start = mixStart();
+  if (start !== null && !els.mix.paused) {
+    playClock = { wall: performance.now(), from: els.mix.currentTime * 1000 - start };
+  } else if (start === null && info.take && !els.audio.paused) {
     playClock = { wall: performance.now(), from: els.audio.currentTime * 1000 };
   }
   const ms = playClock.from + (performance.now() - playClock.wall);
@@ -234,12 +294,7 @@ function play() {
   playing = true;
   playClock = { wall: performance.now(), from };
   els.play.textContent = "Pause";
-  // Past the take's end the seek would clamp to it and drag the picture back. Negated so that
-  // the audio still starts while its duration is unknown (NaN).
-  if (info.take && !(from >= els.audio.duration * 1000)) {
-    els.audio.currentTime = from / 1000;
-    els.audio.play().catch(() => {});
-  }
+  startAudio(from);
   requestAnimationFrame(tick);
 }
 
@@ -280,6 +335,21 @@ window.__preview = {
   },
   state: () => ({ sceneId, t, loaded }),
   comments: () => comments,
+  play: () => play(),
+  pause: () => pause(),
+  mix: () => mix,
+  // Which sound plays, and how far it is from where the picture is: ms the mix is ahead of
+  // video time (scene start + t). Null offset unless the mix is the source.
+  audio: () => {
+    const start = mixStart();
+    const source = start !== null ? "mix" : sceneInfo() && sceneInfo().take ? "take" : "none";
+    return {
+      source,
+      playing: source === "mix" ? !els.mix.paused : !els.audio.paused,
+      offsetMs: source === "mix" ? els.mix.currentTime * 1000 - (start + t) : null,
+    };
+  },
 };
 
+pollMix();
 init().catch((e) => showError(String(e)));

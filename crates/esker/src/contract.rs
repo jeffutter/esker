@@ -415,8 +415,8 @@ const PREVIEW_DOC: &str = r#"Previewing a project in your own browser:
   esker preview [DIR] [--port N] [--open]
 
 serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the URL; with
---json it prints {"url": "..."}. It runs until SIGINT or SIGTERM. The page plays one scene at a time with its own narration take
-(takes/<id>.wav) when there is one. Pick a scene, drag the scrubber or press Play.
+--json it prints {"url": "..."}. It runs until SIGINT or SIGTERM. The page plays one scene at a time. Pick a scene, drag
+the scrubber or press Play.
 
 - The page sets the scene's time by calling its window.__seek(ms); it keeps no state but that
   time, so scrubbing in any order gives the same picture.
@@ -425,13 +425,24 @@ serves DIR on 127.0.0.1 (port 0, the default, picks a free one) and prints the U
   When the OS file watcher cannot start (a sandbox), preview polls every 500ms and warns once.
 - A scene lasts as long in preview as render draws it: its take (or its last word when there is
   no take) plus `tail_ms`, plus the frames that sit under the transition into the next scene
-  (`esker docs timing`). The transition itself is not drawn, so those last frames play in
-  silence here, while in the video the next scene is already coming in.
+  (`esker docs timing`). The transition itself is not drawn, but the sound of those last frames
+  is the video's: it can include the next scene's narration and music coming in, under the
+  outgoing scene's picture.
+- Sound: with [[music]] or [[effect]] in video.toml, preview plays the music and effects with
+  the narration from a mix of the whole video made in the background with the code render uses,
+  so levels, ducking, fades and beat-timed effects are the same as in the MP4. It needs ffmpeg
+  and takes a few seconds for a long video (about 7 s for 2.5 minutes); until it is ready the
+  page says "mixing" and plays the narration take, and it starts using the mix when it is ready.
+  Editing video.toml, a take or an audio file (also files outside scenes/ and takes/) makes a new
+  mix; an out-of-date mix is dropped, never played. Without ffmpeg, or when the mix fails
+  (a missing audio file, a beat position that does not resolve), the page shows why and plays the
+  narration take. A project with no music and no effects is not mixed: each scene plays its take.
 - Errors in video.toml, a scene or a take are shown on the page; the server keeps running.
 - A reviewer adds, resolves and reopens comments from the scrubber; they are served at
   /api/comments and stored in comments.json, which is not watched and never affects render or
   verify (`esker docs comments`).
-- This is a viewer for scenes, not the final video: transitions and music are not mixed in.
+- This is a viewer for scenes, not the final video: transitions are not drawn, and only one scene
+  plays at a time (there is no playing the whole video through).
 "#;
 
 fn rules_doc() -> String {

@@ -14,11 +14,15 @@
 //! also served at the root because the interim `index.html` loads the runtime by absolute path.
 //! `/__shapes.js` is served here too, from the project (built-ins plus its `shapes/`).
 //!
+//! The music and effects are mixed in the background by `preview_mix` and served at `/mix/<version>`;
+//! `/api/mix` says what is ready. The temp directory holding the mix is not watched.
+//!
 //! Review comments (`comments.json`, see `comments`) are served under `/api/comments`: list, add,
 //! and resolve/reopen by id. `comments.json` is deliberately outside the watcher's relevant set,
 //! so saving a comment never reloads the scene iframes; the page refetches on focus instead.
 
 use crate::comments::{self, CommentsError};
+use crate::preview_mix::{MixHost, MixStatus};
 use crate::project::{Ms, Video};
 use axum::Router;
 use axum::extract::{Path as UrlPath, Request, State};
@@ -89,14 +93,21 @@ impl Preview {
 
 /// Binds `127.0.0.1:port` (0 picks a free port) and starts watching `dir`; nothing is served
 /// until `Preview::serve` runs.
-pub async fn start(dir: &Path, port: u16) -> Result<Preview, PreviewError> {
-    start_with(dir, port, WatchBackend::Auto).await
+///
+/// `ffmpeg` mixes the project's music and effects for playback; without it the page says so.
+pub async fn start(
+    dir: &Path,
+    port: u16,
+    ffmpeg: Option<PathBuf>,
+) -> Result<Preview, PreviewError> {
+    start_with(dir, port, WatchBackend::Auto, ffmpeg).await
 }
 
 pub(crate) async fn start_with(
     dir: &Path,
     port: u16,
     backend: WatchBackend,
+    ffmpeg: Option<PathBuf>,
 ) -> Result<Preview, PreviewError> {
     // Event paths are canonical (on macOS /tmp is /private/tmp), so compare against that form.
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -107,7 +118,8 @@ pub(crate) async fn start_with(
         .map_err(|source| PreviewError::Bind { port, source })?;
     let url = format!("http://{}/", listener.local_addr()?);
 
-    let state = Arc::new(AppState { dir, reload });
+    let mix = MixHost::new(&dir, ffmpeg)?;
+    let state = Arc::new(AppState { dir, reload, mix });
     let scenes = state.dir.join("scenes");
     let app = Router::new()
         .route("/", get(|| async { ui_file("index.html") }))
@@ -116,6 +128,8 @@ pub(crate) async fn start_with(
             get(|UrlPath(p): UrlPath<String>| async move { ui_file(&p) }),
         )
         .route("/api/project", get(project_json))
+        .route("/api/mix", get(mix_status))
+        .route("/mix/{version}", get(mix_file))
         .route("/api/comments", get(comments_list).post(comments_add))
         .route("/api/comments/{id}/resolve", post(comments_resolve))
         .route("/api/comments/{id}/reopen", post(comments_reopen))
@@ -152,6 +166,7 @@ pub fn open_in_browser(url: &str) {
 struct AppState {
     dir: PathBuf,
     reload: broadcast::Sender<()>,
+    mix: MixHost,
 }
 type Shared = State<Arc<AppState>>;
 
@@ -227,6 +242,27 @@ async fn project_json(State(state): Shared) -> axum::Json<ProjectInfo> {
         error: e.to_string(),
     });
     axum::Json(info)
+}
+
+/// The mix of the project's music and effects, see `preview_mix`. Read on every call, so edits to
+/// audio files (which are not watched) are noticed by the page's polling.
+async fn mix_status(State(state): Shared) -> axum::Json<MixStatus> {
+    let state = state.clone();
+    let status = tokio::task::spawn_blocking(move || state.mix.status())
+        .await
+        .unwrap_or_else(|e| MixStatus::failed(e.to_string()));
+    axum::Json(status)
+}
+
+/// The finished mix of `version`; 404 for any other.
+async fn mix_file(State(state): Shared, UrlPath(version): UrlPath<u64>, req: Request) -> Response {
+    match state.mix.ready_file(version) {
+        Some(path) => tower_http::services::ServeFile::new(path)
+            .oneshot(req)
+            .await
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 type ApiResult<T> = Result<axum::Json<T>, (StatusCode, axum::Json<serde_json::Value>)>;

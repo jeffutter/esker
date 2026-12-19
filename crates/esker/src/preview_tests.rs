@@ -27,6 +27,26 @@ fn watched_server() -> Server {
 
 /// Also returns whether the preview fell back to polling.
 fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
+    server_with_ffmpeg(backend, find_ffmpeg())
+}
+
+fn find_ffmpeg() -> Option<PathBuf> {
+    crate::doctor::find_on_path("ffmpeg", &crate::runtime_tests::process_env())
+}
+
+/// `find_ffmpeg`, or a message on stderr and `None` for a test that cannot run without it.
+fn ffmpeg_or_skip() -> Option<PathBuf> {
+    let f = find_ffmpeg();
+    if f.is_none() {
+        #[expect(clippy::disallowed_macros, reason = "a skip notice a person reads")]
+        {
+            eprintln!("ffmpeg missing: skipping preview mix test");
+        }
+    }
+    f
+}
+
+fn server_with_ffmpeg(backend: preview::WatchBackend, ffmpeg: Option<PathBuf>) -> (Server, bool) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("proj");
     init::run(&dir, false).unwrap();
@@ -36,7 +56,7 @@ fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async move {
-            let p = preview::start_with(&d, 0, backend).await.unwrap();
+            let p = preview::start_with(&d, 0, backend, ffmpeg).await.unwrap();
             tx.send((p.url.clone(), p.watch_fallback.is_some()))
                 .unwrap();
             let _ = p.serve().await;
@@ -51,6 +71,11 @@ fn server_with(backend: preview::WatchBackend) -> (Server, bool) {
         _tmp: tmp,
     };
     (s, fell_back)
+}
+
+/// Server with no ffmpeg at all, as on a machine without it.
+fn server_without_ffmpeg() -> Server {
+    server_with_ffmpeg(preview::WatchBackend::ForceFallback, None).0
 }
 
 fn get(url: &str) -> reqwest::blocking::Response {
@@ -489,4 +514,247 @@ fn a_scene_id_of_lib_is_rejected() {
     .unwrap();
     let err = crate::project::Video::load(&dir).err().unwrap().to_string();
     assert!(err.contains("\"lib\" is reserved"), "{err}");
+}
+
+// ---- the mix of music and effects ----
+
+/// The sample project with a take for each scene, a music bed from the start and an effect in
+/// `kit`, the scene that follows a crossfade. Returns the video.toml text before the additions.
+fn add_music(dir: &Path, take_ms: u32) -> String {
+    for id in ["intro", "kit", "outro"] {
+        std::fs::write(dir.join(format!("takes/{id}.wav")), tone_wav(take_ms)).unwrap();
+    }
+    std::fs::write(dir.join("music.wav"), tone_wav(take_ms)).unwrap();
+    std::fs::write(dir.join("tick.wav"), tone_wav(200)).unwrap();
+    let before = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    std::fs::write(
+        dir.join("video.toml"),
+        format!(
+            "{before}\n[[music]]\nfile = \"music.wav\"\ngain_db = -12\n\n[[effect]]\nfile = \"tick.wav\"\nat = \"kit:500ms\"\n"
+        ),
+    )
+    .unwrap();
+    before
+}
+
+fn mix_status(s: &Server) -> serde_json::Value {
+    get(&format!("{}/api/mix", s.url)).json().unwrap()
+}
+
+/// Polls `/api/mix` until the state is not `building`.
+fn mix_settled(s: &Server) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let v = mix_status(s);
+        if v["state"] != "building" {
+            return v;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mix never finished: {v}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn preview_mix_is_built_with_render_scene_starts_and_served() {
+    let Some(_) = ffmpeg_or_skip() else { return };
+    let s = server();
+    add_music(&s.dir, 2000);
+    let first = mix_status(&s);
+    assert_eq!(first["state"], "building", "{first}");
+    let v = mix_settled(&s);
+    assert_eq!(v["state"], "ready", "{v}");
+
+    // Starts are `mix::scene_starts`: `kit` follows a crossfade, so it starts earlier than the
+    // end of `intro` by the transition.
+    let video = crate::project::Video::load(&s.dir).unwrap();
+    let durations = crate::mix::scene_durations(&s.dir, &video).unwrap();
+    let starts = crate::mix::scene_starts(&durations.ms, &crate::mix::overlaps_ms(&video));
+    for (scene, start) in video.scenes.iter().zip(&starts) {
+        assert_eq!(v["starts"][&scene.id], *start, "{v}");
+    }
+    assert!(starts[1] < durations.ms[0], "kit overlaps the end of intro");
+
+    // The WAV is as long as the video, and a Range request (what seeking sends) is honoured.
+    let version = v["version"].as_u64().unwrap();
+    let url = format!("{}/mix/{version}", s.url);
+    let body = get(&url).bytes().unwrap();
+    let out = s._tmp.path().join("served.wav");
+    std::fs::write(&out, &body).unwrap();
+    let len_ms = crate::voice::wav_info(&out).unwrap().2;
+    let total = v["total_ms"].as_u64().unwrap();
+    assert!(len_ms.abs_diff(total) <= 25, "{len_ms} ms vs {total} ms");
+    let part = reqwest::blocking::Client::new()
+        .get(&url)
+        .header("range", "bytes=100-199")
+        .send()
+        .unwrap();
+    assert_eq!(part.status(), 206);
+    assert_eq!(part.bytes().unwrap().len(), 100);
+
+    // Any other version is not served.
+    assert_eq!(get(&format!("{}/mix/{}", s.url, version + 1)).status(), 404);
+    // With nothing changed a second look is the same mix, not a new build.
+    assert_eq!(mix_status(&s)["version"], v["version"]);
+}
+
+#[test]
+fn preview_mix_follows_edits_and_never_reports_an_old_one_as_ready() {
+    let Some(_) = ffmpeg_or_skip() else { return };
+    let s = server();
+    let before = add_music(&s.dir, 2000);
+    let v1 = mix_settled(&s);
+    assert_eq!(v1["state"], "ready", "{v1}");
+    let version1 = v1["version"].as_u64().unwrap();
+
+    // The audio file is not watched; its bytes changing is still noticed.
+    std::fs::write(s.dir.join("music.wav"), tone_wav(2500)).unwrap();
+    let during = mix_status(&s);
+    assert_ne!(during["version"], v1["version"], "{during}");
+    assert_ne!(
+        during["state"], "ready",
+        "the old mix must not stand in: {during}"
+    );
+    assert_eq!(
+        get(&format!("{}/mix/{version1}", s.url)).status(),
+        404,
+        "the old mix is gone"
+    );
+    let v2 = mix_settled(&s);
+    assert_eq!(v2["state"], "ready", "{v2}");
+
+    // A change to video.toml (here the music gain) is a new mix too.
+    let toml = std::fs::read_to_string(s.dir.join("video.toml")).unwrap();
+    std::fs::write(
+        s.dir.join("video.toml"),
+        toml.replace("gain_db = -12", "gain_db = -6"),
+    )
+    .unwrap();
+    let during = mix_status(&s);
+    assert_ne!(during["version"], v2["version"], "{during}");
+    assert_ne!(during["state"], "ready", "{during}");
+    assert_eq!(mix_settled(&s)["state"], "ready");
+
+    // Removing the music and the effect leaves nothing to mix.
+    std::fs::write(s.dir.join("video.toml"), before).unwrap();
+    assert_eq!(mix_status(&s)["state"], "none");
+}
+
+#[test]
+fn preview_without_music_or_effects_makes_no_mix() {
+    let Some(ffmpeg) = ffmpeg_or_skip() else {
+        return;
+    };
+    let s = server();
+    for id in ["intro", "kit", "outro"] {
+        std::fs::write(s.dir.join(format!("takes/{id}.wav")), tone_wav(2000)).unwrap();
+    }
+    let v = mix_status(&s);
+    assert_eq!(v["state"], "none", "{v}");
+    assert_eq!(v["starts"].as_object().unwrap().len(), 3);
+    // The host itself: no build, no file.
+    let host = crate::preview_mix::MixHost::new(&s.dir, Some(ffmpeg)).unwrap();
+    assert_eq!(host.status().state, crate::preview_mix::MixState::None);
+    assert_eq!(std::fs::read_dir(host.dir()).unwrap().count(), 0);
+}
+
+#[test]
+fn preview_mix_says_so_without_ffmpeg_or_when_it_fails() {
+    let s = server_without_ffmpeg();
+    add_music(&s.dir, 2000);
+    let v = mix_status(&s);
+    assert_eq!(v["state"], "unavailable", "{v}");
+    assert!(v["message"].as_str().unwrap().contains("ffmpeg"), "{v}");
+    assert_eq!(get(&format!("{}/api/project", s.url)).status(), 200);
+
+    // A music file that is not there fails the plan; the project itself still loads.
+    let Some(_) = ffmpeg_or_skip() else { return };
+    let s = server();
+    add_music(&s.dir, 2000);
+    std::fs::remove_file(s.dir.join("music.wav")).unwrap();
+    let v = mix_status(&s);
+    assert_eq!(v["state"], "failed", "{v}");
+    assert!(v["message"].as_str().unwrap().contains("music.wav"), "{v}");
+    let project: serde_json::Value = get(&format!("{}/api/project", s.url)).json().unwrap();
+    assert_eq!(project["scenes"].as_array().unwrap().len(), 3);
+
+    // A file ffmpeg cannot read fails the build, with its message.
+    std::fs::write(s.dir.join("music.wav"), b"not audio").unwrap();
+    let v = mix_settled(&s);
+    assert_eq!(v["state"], "failed", "{v}");
+    assert!(!v["message"].as_str().unwrap().is_empty(), "{v}");
+}
+
+/// Measures how long the mix of a video of 2 minutes or more takes, and that the server keeps
+/// answering while it is made. Run with `--ignored --nocapture`; the number is the point.
+#[test]
+#[ignore = "measurement: prints the time to mix a 2.5 minute project"]
+fn preview_mix_time_for_a_two_minute_project() {
+    let Some(_) = ffmpeg_or_skip() else { return };
+    let s = server();
+    // Six scenes of 24 s narration each: 144 s plus tails.
+    let mut toml = String::from("schema = 1\ntitle = \"Long\"\nsize = [640, 360]\nfps = 30\n");
+    for i in 0..6 {
+        toml.push_str(&format!("\n[[scene]]\nid = \"s{i}\"\n"));
+        if i > 0 {
+            toml.push_str("transition = \"crossfade\"\n");
+        }
+        std::fs::create_dir_all(s.dir.join(format!("scenes/s{i}"))).unwrap();
+        std::fs::copy(
+            s.dir.join("scenes/intro/index.html"),
+            s.dir.join(format!("scenes/s{i}/index.html")),
+        )
+        .unwrap();
+        for file in ["scene.ts", "narration.xml"] {
+            std::fs::copy(
+                s.dir.join("scenes/intro").join(file),
+                s.dir.join(format!("scenes/s{i}")).join(file),
+            )
+            .unwrap();
+        }
+        std::fs::write(s.dir.join(format!("takes/s{i}.wav")), tone_wav(24_000)).unwrap();
+        std::fs::copy(
+            s.dir.join("takes/intro.words.json"),
+            s.dir.join(format!("takes/s{i}.words.json")),
+        )
+        .unwrap();
+    }
+    std::fs::write(s.dir.join("music.wav"), tone_wav(30_000)).unwrap();
+    std::fs::write(s.dir.join("tick.wav"), tone_wav(200)).unwrap();
+    toml.push_str("\n[[music]]\nfile = \"music.wav\"\ngain_db = -12\n");
+    for i in 0..6 {
+        toml.push_str(&format!(
+            "\n[[effect]]\nfile = \"tick.wav\"\nat = \"s{i}:1s\"\n"
+        ));
+    }
+    std::fs::write(s.dir.join("video.toml"), toml).unwrap();
+
+    let began = std::time::Instant::now();
+    let mut slowest = Duration::ZERO;
+    let ready = loop {
+        let asked = std::time::Instant::now();
+        let v = mix_status(&s);
+        let project = std::time::Instant::now();
+        get(&format!("{}/api/project", s.url));
+        slowest = slowest.max(asked.elapsed()).max(project.elapsed());
+        if v["state"] != "building" {
+            break v;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let took = began.elapsed();
+    #[expect(clippy::disallowed_macros, reason = "a measurement a person reads")]
+    {
+        eprintln!(
+            "MIX TIME: {:.1} s for {:.1} s of video; slowest /api/mix or /api/project answer while building: {} ms",
+            took.as_secs_f64(),
+            ready["total_ms"].as_f64().unwrap() / 1000.0,
+            slowest.as_millis()
+        );
+    }
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert!(ready["total_ms"].as_u64().unwrap() >= 120_000);
+    assert!(slowest < Duration::from_secs(2), "{slowest:?}");
 }

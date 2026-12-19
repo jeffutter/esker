@@ -11,6 +11,7 @@ main { flex: 1; min-height: 0; display: flex; align-items: center; justify-conte
 #viewport { position: relative; overflow: hidden; background: #000; }
 #frame { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; background: #000; }
 #error { margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--err); color: var(--err); white-space: pre-wrap; font-family: ui-monospace, monospace; }
+#mix-status { margin: 8px 16px; padding: 4px 12px; border: 1px solid var(--line); color: var(--c-open); }
 output { min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
 button, select { font: inherit; color: inherit; background: #1d232a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; }
 #markers { position: absolute; left: 8px; right: 8px; top: -6px; height: 0; pointer-events: none; }

@@ -42,7 +42,11 @@ impl Drop for Preview {
 }
 
 fn preview(dir: &Path) -> Preview {
-    let mut child = bin()
+    preview_with(dir, bin())
+}
+
+fn preview_with(dir: &Path, mut cmd: Command) -> Preview {
+    let mut child = cmd
         .args(["--json", "preview"])
         .arg(dir)
         .stdout(Stdio::piped())
@@ -405,6 +409,153 @@ fn preview_plays_the_tail_past_the_end_of_the_take_on_the_wall_clock() {
         assert!(whole.samples.is_sorted(), "{whole:?}");
         assert_eq!(whole.playing, 1, "{whole:?}");
 
+        let _ = browser.close().await;
+        handler.abort();
+    });
+}
+
+/// A 16 bit mono PCM WAV of a 440 Hz tone of `ms` milliseconds.
+fn tone_wav(ms: u32) -> Vec<u8> {
+    let rate = 8000u32;
+    let data = rate * ms / 1000 * 2;
+    let mut b = Vec::new();
+    b.extend(b"RIFF");
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 2).to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    for n in 0..data / 2 {
+        let s = (f64::from(n) * 440.0 * std::f64::consts::TAU / f64::from(rate)).sin() * 8000.0;
+        b.extend((s as i16).to_le_bytes());
+    }
+    b
+}
+
+/// The sample project with a 2 s take per scene, a music bed and an effect in `kit` (the scene
+/// after the crossfade).
+fn music_project(tmp: &Path) -> PathBuf {
+    let dir = init(tmp);
+    for id in ["intro", "kit", "outro"] {
+        std::fs::write(dir.join(format!("takes/{id}.wav")), tone_wav(2000)).unwrap();
+    }
+    std::fs::write(dir.join("music.wav"), tone_wav(3000)).unwrap();
+    std::fs::write(dir.join("tick.wav"), tone_wav(200)).unwrap();
+    let toml = dir.join("video.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        format!(
+            "{text}\n[[music]]\nfile = \"music.wav\"\ngain_db = -12\n\n[[effect]]\nfile = \"tick.wav\"\nat = \"kit:500ms\"\n"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+fn ffmpeg_works() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn preview_plays_the_mix_in_step_with_the_picture_from_any_start_point() {
+    let Some(browser_path) = browser_path() else {
+        return;
+    };
+    if !ffmpeg_works() {
+        eprintln!("ffmpeg missing: skipping preview mix browser test");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = music_project(tmp.path());
+    let p = preview(&dir);
+    let profile = tempfile::tempdir().unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (mut browser, handler, page) = open(&browser_path, profile.path(), &p.url).await;
+        wait_for(
+            &page,
+            "!!window.__preview && window.__preview.state().loaded === 'intro' && window.__preview.mix() !== null",
+        )
+        .await;
+        let starts: serde_json::Value = eval(&page, "window.__preview.mix().starts").await;
+        assert!(starts["kit"].as_u64().unwrap() > 0, "{starts}");
+
+        // Start points in every scene, including the start of `kit`, which follows a crossfade:
+        // the offset is how far the mix is from scene start + scene time, right after Play and
+        // again after half a second of playing.
+        let mut measured = Vec::new();
+        for (scene, from) in [
+            ("intro", 0),
+            ("intro", 1500),
+            ("kit", 0),
+            ("kit", 900),
+            ("outro", 0),
+            ("outro", 1200),
+        ] {
+            let js = format!("window.__preview.seek('{scene}', {from}).then(() => true)");
+            assert!(eval::<bool>(&page, &js).await);
+            page.find_element("#play").await.unwrap().click().await.unwrap();
+            wait_for(&page, "window.__preview.audio().playing").await;
+            let first: serde_json::Value = eval(&page, "window.__preview.audio()").await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let later: serde_json::Value = eval(&page, "window.__preview.audio()").await;
+            page.find_element("#play").await.unwrap().click().await.unwrap();
+            assert_eq!(first["source"], "mix", "{scene}@{from}: {first}");
+            let (a, b) = (first["offsetMs"].as_f64().unwrap(), later["offsetMs"].as_f64().unwrap());
+            assert!(a.abs() < 100.0 && b.abs() < 100.0, "{scene}@{from}: {a} then {b} ms");
+            measured.push(format!("{scene}@{from}ms: {a:.1} ms, then {b:.1} ms"));
+        }
+        eprintln!("MIX OFFSETS (mix minus picture): {measured:#?}");
+
+        // Editing the music (not a watched file) replaces the mix: the old one is dropped.
+        let old: u64 = eval(&page, "window.__preview.mix().version").await;
+        std::fs::write(dir.join("music.wav"), tone_wav(3500)).unwrap();
+        wait_for(
+            &page,
+            &format!("window.__preview.mix() !== null && window.__preview.mix().version > {old}"),
+        )
+        .await;
+
+        let _ = browser.close().await;
+        handler.abort();
+    });
+}
+
+#[test]
+fn preview_says_so_and_plays_the_take_when_there_is_no_ffmpeg() {
+    let Some(browser_path) = browser_path() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = music_project(tmp.path());
+    let empty = tmp.path().join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let mut cmd = bin();
+    cmd.env("PATH", &empty);
+    let p = preview_with(&dir, cmd);
+    let profile = tempfile::tempdir().unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (mut browser, handler, page) = open(&browser_path, profile.path(), &p.url).await;
+        wait_for(
+            &page,
+            "!!window.__preview && window.__preview.state().loaded === 'intro' && !document.getElementById('mix-status').hidden",
+        )
+        .await;
+        let note: String = eval(&page, "document.getElementById('mix-status').textContent").await;
+        assert!(note.contains("ffmpeg not found") && note.contains("narration"), "{note}");
+        page.find_element("#play").await.unwrap().click().await.unwrap();
+        wait_for(&page, "window.__preview.audio().playing").await;
+        let a: serde_json::Value = eval(&page, "window.__preview.audio()").await;
+        assert_eq!(a["source"], "take", "{a}");
         let _ = browser.close().await;
         handler.abort();
     });

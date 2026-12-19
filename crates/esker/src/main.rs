@@ -41,6 +41,7 @@ mod mix_tests;
 #[cfg(test)]
 mod paths_tests;
 mod preview;
+mod preview_mix;
 #[cfg(test)]
 mod preview_tests;
 mod profile;
@@ -935,7 +936,7 @@ fn preview_command(cli: &Cli, dir: PathBuf, port: u16, open: bool) -> Result<(),
         .build()
         .map_err(MainError::Runtime)?;
     runtime.block_on(async {
-        let preview = preview::start(&dir, port).await?;
+        let preview = preview::start(&dir, port, doctor::find_on_path("ffmpeg", cli.env())).await?;
         if let Some(why) = &preview.watch_fallback {
             cli.warn(&Warning(format!(
                 "preview: file watcher unavailable ({why}); polling every {}ms",
