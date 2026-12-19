@@ -144,6 +144,26 @@ Fixed values:
     3. Run `esker comments resolve <id> --note "what you changed"`. If you could not view a still,
        say in the note that the change was not visually confirmed.
 
+## Music-led video
+
+For a video that follows a song and has no narration, take this path instead of the narrated one
+(the steps above still apply, except these):
+
+1. Declare the tempo in `video.toml`: `[beats]` with `bpm`, and optionally `beats_per_bar` and
+   `offset_ms`. The tempo is declared, never detected. `esker docs timing` has the rules.
+2. Give every scene `duration = "4 bars"` (or `"2 beats"`) and no `narration.xml`. Skip step 9:
+   there is nothing to voice, so `esker voice` and `esker captions` have nothing to do.
+3. Put each animation or kit effect on the grid: `at: "beat:3"` or `"bar:2+0.1s"`, counted from 1
+   from the scene's start, wherever a cue is accepted.
+4. Place the songs with `[[music]]`: `at` (where it starts), `from_ms` and `to_ms` (the part of the
+   file), `fade_in_ms` and `fade_out_ms`. For one song after another, give the first a `to_ms` and
+   the second an `at`. Music ducks only under narration, so a music-only video is not ducked.
+5. A scene with no `transition` is a hard cut. `"cut"` is not a value. Use `transition =
+   "flash"`, `"whip"` or `"zoom"` for emphasis.
+6. Set `allow_bleed = true` on a scene that runs type off the canvas or stacks layers on purpose.
+7. Film grain and other post effects have no built-in stage. Draw them in the scene with an SVG
+   or CSS filter. `esker docs author` shows film grain over a whole page.
+
 ## Layout
 
 - Keep text and media 64px inside every edge. `page()` gives that margin and puts the heading in

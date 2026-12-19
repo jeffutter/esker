@@ -1,0 +1,41 @@
+schema = 1
+title = "Music-led fixture"
+size = [640, 360]
+fps = 24
+
+# 120 bpm in 4/4: a beat is 500 ms, a bar is 2 s. No narration anywhere.
+[beats]
+bpm = 120
+
+[[scene]]
+id = "intro"
+duration = "2 bars"
+
+# The only transition: the flash overlaps the end of `intro` and moves no start. Every other scene is a hard cut.
+[[scene]]
+id = "drop"
+duration = "2 bars"
+transition = "flash"
+transition_ms = 500
+
+[[scene]]
+id = "bleed"
+duration = "2 bars"
+allow_bleed = true
+
+[[scene]]
+id = "outro"
+duration = "1 bar"
+
+# The test writes click.wav (a click on every beat) next to this file. The first song plays up to
+# the hard cut into `bleed`, the second starts there.
+[[music]]
+file = "click.wav"
+to_ms = 8000
+fade_in_ms = 0
+fade_out_ms = 0
+
+[[music]]
+file = "click.wav"
+at = "bleed:beat:1"
+fade_in_ms = 0

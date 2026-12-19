@@ -18,6 +18,7 @@ A narrated, minute-long video made with esker: Claude Code reads the esker skill
 - `check`, `layout` and `verify` catch problems before a render: banned scene code, overlapping, clipped or off-canvas boxes, lines through text, text that spills out of its box, text smaller than 24px, low-contrast text, and frames that differ between two rendering paths.
 - `still` writes frames as PNGs, or tiles every scene into one contact sheet; `review` runs `check` and `layout` and writes that sheet. `preview` plays the scenes in your browser and lets you pin review comments to a scene and time.
 - `render` caches finished frames and renders in parallel workers. It also brings each narration take to one speech loudness, evens out drift inside a take (`speech_leveller = false` turns that off for recorded takes), mixes music with ducking under the narration and normalises loudness with one linear gain. `check` reports take loudness and jumps between scenes. Music `gain_db` is relative to narration at -20 LUFS, so the balance of a project made with an earlier version can shift; effects have no `gain_db` and play at their file's own level.
+- Music-led videos: declare a tempo, give scenes lengths in bars, put animations on beats and place or change music beds, with no narration at all. Scenes with no transition are hard cuts, and `flash`, `whip` and `zoom` add emphasis.
 - Frames are identical on one machine and browser build. They are not promised to match across machines.
 
 ## Install
