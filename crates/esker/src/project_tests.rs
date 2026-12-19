@@ -74,7 +74,7 @@ fn resolve_cue_names_that_look_like_offsets() {
         transition: None,
         transition_ms: None,
         tail_ms: None,
-        duration_ms: None,
+        duration: None,
         silent: false,
         words: vec![],
         breaks: vec![],

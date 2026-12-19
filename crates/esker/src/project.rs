@@ -104,9 +104,28 @@ pub struct Video {
         reason = "later EXP-28 subtasks read it; this one loads and validates it"
     )]
     pub style: Option<crate::style::Style>,
+    /// The declared tempo grid, when `[beats]` is present.
+    pub beats: Option<Beats>,
     pub scenes: Vec<Scene>,
     pub music: Vec<Music>,
     pub effects: Vec<Effect>,
+}
+
+/// The tempo grid declared in `[beats]`. Beat `k` falls at `offset_ms + k * 60000 / bpm` on the
+/// finished video's timeline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Beats {
+    pub bpm: f64,
+    pub beats_per_bar: u32,
+    pub offset_ms: Ms,
+}
+
+/// A scene's declared length: absolute, or in beats of the `[beats]` grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Length {
+    Ms(Ms),
+    /// A number of beats (a bar is already multiplied out by `beats_per_bar`).
+    Beats(f64),
 }
 
 #[derive(Debug)]
@@ -141,7 +160,7 @@ pub struct Scene {
     pub tail_ms: Option<Ms>,
     /// The length the scene declared (`duration`), without the transition overlap. Required for a
     /// silent scene; for a narrated one it is a length the speech plus tail must fit in.
-    pub duration_ms: Option<Ms>,
+    pub duration: Option<Length>,
     /// No narration: `duration` is set and narration.xml is missing or has no spoken words. It
     /// has no take, no voice and no captions.
     pub silent: bool,
@@ -281,12 +300,30 @@ pub(crate) struct RawVideo {
     /// needs a style with a compact.css.
     #[schemars(with = "Option<crate::style::Density>")]
     density: Option<Spanned<crate::style::Density>>,
+    /// Tempo grid for beat-aligned cuts. Scenes may then last "4 bars" or "2 beats".
+    #[schemars(with = "Option<RawBeats>")]
+    beats: Option<Spanned<RawBeats>>,
     #[serde(default)]
     scene: Vec<RawScene>,
     #[serde(default)]
     music: Vec<RawMusic>,
     #[serde(default)]
     effect: Vec<RawEffect>,
+}
+
+/// A constant tempo, declared rather than detected. Beat `k` falls at `offset_ms + k * 60000 /
+/// bpm` on the finished video's timeline, independent of how a music file is trimmed.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawBeats {
+    /// Beats per minute, above 0 and at most 1000. It may be fractional, such as 127.5.
+    #[schemars(with = "f64")]
+    bpm: Spanned<f64>,
+    /// Beats in a bar (default 4), so "2 bars" lasts 2 * beats_per_bar beats. At least 1.
+    #[schemars(with = "Option<u32>")]
+    beats_per_bar: Option<Spanned<u32>>,
+    /// Milliseconds into the finished video at which bar 1 beat 1 falls (default 0).
+    offset_ms: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -302,8 +339,8 @@ pub(crate) struct RawScene {
     transition_ms: Option<u64>,
     /// Milliseconds the scene lasts after its narration ends (default 700), for a last animation.
     tail_ms: Option<u64>,
-    /// How long the scene lasts, as "2s" or "1500ms" (excluding the transition into the next
-    /// scene). With it, a scene whose narration.xml is missing or has no spoken words is a silent
+    /// How long the scene lasts, as "2s" or "1500ms", or with a `[beats]` table as "4 bars" or
+    /// "2 beats" (excluding the transition into the next scene). With it, a scene whose narration.xml is missing or has no spoken words is a silent
     /// scene: no narration, no take, no captions. A narrated scene with `duration` must have room
     /// for its take plus the tail, or the load fails; speech is never cut.
     duration: Option<String>,
@@ -485,11 +522,12 @@ pub fn placeholder_take(segments: &[Segment]) -> Take {
 impl Script {
     pub fn load(dir: &Path) -> Result<Script, ProjectError> {
         let (raw, src, toml_path) = read_video_toml(dir)?;
+        let beats = load_beats(&raw, &src, &toml_path)?;
         let mut scenes = Vec::new();
         for rs in &raw.scene {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
-            let duration = scene_duration(rs, &src, &toml_path)?;
+            let duration = scene_duration(rs, beats.as_ref(), &src, &toml_path)?;
             let Some((narration, xml_path)) =
                 read_scene_narration(dir, id, duration.is_some(), &toml_path, line)?
             else {
@@ -524,12 +562,13 @@ impl Video {
         // Fail at load, not at first use, on a malformed project shape.
         crate::shapes::load_project(dir)?;
 
+        let beats = load_beats(&raw, &src, &toml_path)?;
         let mut scenes: Vec<Scene> = Vec::new();
         for rs in &raw.scene {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
-            let duration_ms = scene_duration(rs, &src, &toml_path)?;
-            let mut scene = load_scene(dir, id, duration_ms.is_some(), &toml_path, line)?;
+            let duration = scene_duration(rs, beats.as_ref(), &src, &toml_path)?;
+            let mut scene = load_scene(dir, id, duration.is_some(), &toml_path, line)?;
             if scene.silent && rs.tail_ms.is_some() {
                 return Err(err(
                     &toml_path,
@@ -539,7 +578,7 @@ impl Video {
                     ),
                 ));
             }
-            scene.duration_ms = duration_ms;
+            scene.duration = duration;
             if let Some(name) = &rs.transition {
                 let line = line_at(&src, rs.id.span().start);
                 if !matches!(name.as_str(), "wipe" | "crossfade") {
@@ -598,6 +637,7 @@ impl Video {
             speech_leveller: raw.speech_leveller.unwrap_or(true),
             voice: raw.voice,
             style,
+            beats,
             scenes,
             music: raw
                 .music
@@ -640,20 +680,93 @@ fn resolve_style(
         .map_err(|e| err(toml_path, line, e.message))
 }
 
-/// `duration` of a scene as milliseconds. The one place its text is parsed.
-fn scene_duration(rs: &RawScene, src: &str, toml_path: &Path) -> Result<Option<Ms>, ProjectError> {
+/// `[beats]`, validated, or `None` when absent. Errors name the offending line.
+fn load_beats(raw: &RawVideo, src: &str, toml_path: &Path) -> Result<Option<Beats>, ProjectError> {
+    let Some(table) = &raw.beats else {
+        return Ok(None);
+    };
+    let t = table.get_ref();
+    let bpm = *t.bpm.get_ref();
+    let line = line_at(src, t.bpm.span().start);
+    if !bpm.is_finite() || bpm <= 0.0 || bpm > 1000.0 {
+        return Err(err(
+            toml_path,
+            line,
+            format!("[beats] bpm = {bpm} must be above 0 and at most 1000"),
+        ));
+    }
+    let beats_per_bar = match &t.beats_per_bar {
+        Some(b) if *b.get_ref() == 0 => {
+            return Err(err(
+                toml_path,
+                line_at(src, b.span().start),
+                "[beats] beats_per_bar must be at least 1",
+            ));
+        }
+        Some(b) => *b.get_ref(),
+        None => 4,
+    };
+    Ok(Some(Beats {
+        bpm,
+        beats_per_bar,
+        offset_ms: t.offset_ms.unwrap_or(0),
+    }))
+}
+
+/// "<n> bar(s)" or "<n> beat(s)" as a number of beats; `None` when the text is not that form.
+fn parse_beat_length(text: &str, beats_per_bar: u32) -> Option<f64> {
+    let text = text.trim();
+    let at = text.find(|c: char| c.is_alphabetic())?;
+    let (num, unit) = text.split_at(at);
+    let n: f64 = num.trim().parse().ok()?;
+    let per = match unit.trim() {
+        "beat" | "beats" => 1.0,
+        "bar" | "bars" => f64::from(beats_per_bar),
+        _ => return None,
+    };
+    Some(n * per)
+}
+
+/// `duration` of a scene. The one place its text is parsed.
+fn scene_duration(
+    rs: &RawScene,
+    beats: Option<&Beats>,
+    src: &str,
+    toml_path: &Path,
+) -> Result<Option<Length>, ProjectError> {
     let Some(text) = &rs.duration else {
         return Ok(None);
     };
     let line = line_at(src, rs.id.span().start);
     let id = rs.id.get_ref();
+    if parse_beat_length(text, 1).is_some() {
+        let Some(b) = beats else {
+            return Err(err(
+                toml_path,
+                line,
+                format!(
+                    "scene {id}: duration \"{text}\" needs a [beats] table (bpm = ...) in video.toml"
+                ),
+            ));
+        };
+        return match parse_beat_length(text, b.beats_per_bar) {
+            Some(n) if n.is_finite() && n > 0.0 => Ok(Some(Length::Beats(n))),
+            _ => Err(err(
+                toml_path,
+                line,
+                format!(
+                    "scene {id}: duration \"{text}\" must be a positive length like \"4 bars\" or \"2 beats\""
+                ),
+            )),
+        };
+    }
     match parse_duration(text.trim()) {
-        Some(ms) if ms > 0 => Ok(Some(ms as Ms)),
+        Some(ms) if ms > 0 => Ok(Some(Length::Ms(ms as Ms))),
         _ => Err(err(
             toml_path,
             line,
             format!(
-                "scene {id}: duration \"{text}\" must be a positive length like \"2s\" or \"1500ms\""
+                "scene {id}: duration \"{text}\" must be a positive length like \"2s\", \"1500ms\", \"4 bars\" or \"2 beats\""
             ),
         )),
     }
@@ -719,7 +832,7 @@ fn load_scene(
             transition: None,
             transition_ms: None,
             tail_ms: None,
-            duration_ms: None,
+            duration: None,
             silent: true,
             words: Vec::new(),
             breaks: Vec::new(),
@@ -807,7 +920,7 @@ fn load_scene(
         transition: None,
         transition_ms: None,
         tail_ms: None,
-        duration_ms: None,
+        duration: None,
         silent: false,
         words,
         breaks: narration.breaks,

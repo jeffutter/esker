@@ -16,7 +16,7 @@
 //! - The sum is normalised to `target_lufs` integrated loudness by one gain for the whole
 //!   mix, and a peak limiter holds the true-peak ceiling of `TRUE_PEAK_DBTP`.
 
-use crate::project::{Ms, Video, take_audio_path};
+use crate::project::{Length, Ms, Video, take_audio_path};
 use crate::speech;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -168,48 +168,108 @@ pub struct SceneDurations {
 /// of its last timed word when there is no WAV yet) plus `tail_ms`, rounded up to whole frames,
 /// plus the overlap of the transition into the next scene. The next scene therefore starts, and
 /// speaks, at least `tail_ms` after this take ends, whether it cuts in or transitions.
+///
+/// A scene with a beat or bar `duration` ends on the `[beats]` grid instead: its end is the beat
+/// that is that many beats after the first beat at or after where it starts (within half a
+/// frame), so a scene after one that ended off the grid absorbs the gap, and the first scene
+/// also covers `offset_ms`. The end is rounded to a frame as an exact grid time, and the body is
+/// the difference of two rounded boundaries, so rounding never adds up across many scenes.
 /// Render, audio and captions all call this so they agree on where every scene starts.
 pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixError> {
+    let fps = Ms::from(video.fps);
+    let frame_ms = 1000.0 / f64::from(video.fps);
     let mut ms = Vec::new();
     let mut missing_takes = Vec::new();
+    // Where the current scene starts: the sum of the earlier bodies (transitions overlap the
+    // tail of a body, so they never move a start).
+    let mut cursor_ms: Ms = 0;
     let outgoing = overlaps_ms(video).into_iter().skip(1).chain([0]);
     for (scene, outgoing_ms) in video.scenes.iter().zip(outgoing) {
-        if scene.silent {
-            // Validated at load: a silent scene always has a duration. No take is read or missed.
-            let body_ms = frame_rounded_ms(scene.duration_ms.unwrap_or(0), video.fps);
-            ms.push(body_ms + outgoing_ms);
-            continue;
-        }
-        let wav = take_audio_path(dir, &scene.id);
-        let spoken = if wav.is_file() {
-            crate::voice::wav_info(&wav).map_err(MixError::Input)?.2
-        } else {
-            missing_takes.push(scene.id.clone());
-            scene
-                .words
-                .iter()
-                .filter_map(|w| w.end_ms)
-                .max()
-                .unwrap_or(0)
-        };
-        let tail = scene.tail_ms.unwrap_or(crate::project::DEFAULT_TAIL_MS);
-        // Up, not to nearest: rounding down would cut the quiet short of `tail_ms`.
-        let mut frames = ((spoken + tail) * Ms::from(video.fps)).div_ceil(1000);
-        if let Some(duration) = scene.duration_ms {
-            let fit = (duration * Ms::from(video.fps) + 500) / 1000;
-            if frames > fit {
-                return Err(MixError::Input(format!(
-                    "scene \"{}\": duration {duration} ms is shorter than its narration {spoken} ms plus tail {tail} ms ({} ms); raise duration or shorten the narration",
-                    scene.id,
-                    spoken + tail
-                )));
+        // Frames the scene has available when its end is fixed by the grid.
+        let grid_frames = match scene.duration {
+            Some(Length::Beats(n)) => {
+                let b = video.beats.as_ref().ok_or_else(|| {
+                    MixError::Input(format!(
+                        "scene \"{}\": a beat duration needs a [beats] table",
+                        scene.id
+                    ))
+                })?;
+                let beat = 60_000.0 / b.bpm;
+                let offset = b.offset_ms as f64;
+                let k = ((cursor_ms as f64 - offset - frame_ms / 2.0 - 1.0) / beat)
+                    .ceil()
+                    .max(0.0);
+                let end_ms = offset + (k + n) * beat;
+                let end_frame = (end_ms * f64::from(video.fps) / 1000.0).round() as Ms;
+                let start_frame = (cursor_ms * fps + 500) / 1000;
+                if end_frame <= start_frame {
+                    return Err(MixError::Input(format!(
+                        "scene \"{}\": {n} beats at {} bpm is shorter than one frame at {} fps",
+                        scene.id, b.bpm, video.fps
+                    )));
+                }
+                Some(end_frame)
             }
-            frames = fit;
-        }
-        let body_ms = (frames as f64 * 1000.0 / f64::from(video.fps)).round() as Ms;
+            _ => None,
+        };
+        let body_ms = if scene.silent {
+            // Validated at load: a silent scene always has a duration. No take is read or missed.
+            match (scene.duration, grid_frames) {
+                (_, Some(end)) => frames_to_ms(end, video.fps) - cursor_ms,
+                (Some(Length::Ms(d)), None) => frame_rounded_ms(d, video.fps),
+                _ => 0,
+            }
+        } else {
+            let wav = take_audio_path(dir, &scene.id);
+            let spoken = if wav.is_file() {
+                crate::voice::wav_info(&wav).map_err(MixError::Input)?.2
+            } else {
+                missing_takes.push(scene.id.clone());
+                scene
+                    .words
+                    .iter()
+                    .filter_map(|w| w.end_ms)
+                    .max()
+                    .unwrap_or(0)
+            };
+            let tail = scene.tail_ms.unwrap_or(crate::project::DEFAULT_TAIL_MS);
+            // Up, not to nearest: rounding down would cut the quiet short of `tail_ms`.
+            let needed = ((spoken + tail) * fps).div_ceil(1000);
+            match (scene.duration, grid_frames) {
+                (Some(Length::Ms(duration)), _) => {
+                    let fit = (duration * fps + 500) / 1000;
+                    if needed > fit {
+                        return Err(MixError::Input(format!(
+                            "scene \"{}\": duration {duration} ms is shorter than its narration {spoken} ms plus tail {tail} ms ({} ms); raise duration or shorten the narration",
+                            scene.id,
+                            spoken + tail
+                        )));
+                    }
+                    frames_to_ms(fit, video.fps)
+                }
+                (_, Some(end)) => {
+                    let grid_ms = frames_to_ms(end, video.fps) - cursor_ms;
+                    if needed > end - (cursor_ms * fps + 500) / 1000 {
+                        return Err(MixError::Input(format!(
+                            "scene \"{}\": its beat duration lasts {grid_ms} ms on the grid, shorter than its narration {spoken} ms plus tail {tail} ms ({} ms); lengthen duration or shorten the narration",
+                            scene.id,
+                            spoken + tail
+                        )));
+                    }
+                    grid_ms
+                }
+                (_, None) => frames_to_ms(needed, video.fps),
+            }
+        };
+        cursor_ms += body_ms;
         ms.push(body_ms + outgoing_ms);
     }
     Ok(SceneDurations { ms, missing_takes })
+}
+
+/// Time of a frame boundary, in whole ms.
+fn frames_to_ms(frames: Ms, fps: u32) -> Ms {
+    (frames as f64 * 1000.0 / f64::from(fps)).round() as Ms
 }
 
 impl AudioPlan {

@@ -1,6 +1,8 @@
 mod atomic;
 #[cfg(test)]
 mod atomic_tests;
+#[cfg(test)]
+mod beats_tests;
 mod cache;
 #[cfg(test)]
 #[allow(

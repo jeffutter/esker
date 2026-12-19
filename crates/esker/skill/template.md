@@ -122,6 +122,9 @@ Fixed values:
       and has no narration.xml (or one with no words). `esker voice` and `esker captions` skip
       it. On a narrated scene `duration` is a floor: it fails when the take plus `tail_ms` does
       not fit, and never cuts speech. `duration` excludes the transition into the next scene.
+    - For cuts on the beat, declare the tempo (`[beats]` with `bpm`, optional `beats_per_bar` and
+      `offset_ms`) and give scenes `duration = "4 bars"` or `"2 beats"`. Run `esker docs timing`
+      for how the grid is rounded.
     - Music and sound effects are optional. A video with narration alone is complete. If the
       project suits them (a long talk, or a demo with a bed or a cue sound), esker can play a
       music bed under the whole video and place effects: add `[[music]]` (a `file` and an optional

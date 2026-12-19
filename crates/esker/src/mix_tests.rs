@@ -21,7 +21,7 @@ fn scene(id: &str) -> Scene {
         transition: None,
         transition_ms: None,
         tail_ms: None,
-        duration_ms: None,
+        duration: None,
         silent: false,
         words: vec![],
         breaks: vec![],
@@ -44,6 +44,7 @@ fn video(effects: Vec<crate::project::Effect>) -> Video {
         style: None,
         loudness_lufs: None,
         speech_leveller: true,
+        beats: None,
         scenes: vec![scene("a"), scene("b")],
         music: vec![crate::project::Music {
             file: "audio/bed.wav".into(),

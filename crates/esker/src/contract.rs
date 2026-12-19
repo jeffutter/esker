@@ -517,13 +517,38 @@ and work out the timing themselves; you do not write a timing file.
   after speech before the next scene, or the transition to it, starts. A transition never cuts
   into narration. Leave a longer pause after a dense scene, and raise it too when a last animation
   outlasts the speech.
-- A silent scene sets `duration` ("2s" or "1500ms") in its `[[scene]]` and has no narration.xml,
+- A silent scene sets `duration` ("2s", "1500ms", or "4 bars" with a beat grid, below) in its `[[scene]]` and has no narration.xml,
   or one with no spoken words. It lasts exactly `duration` rounded to whole frames, plus the
   transition into the next scene (so the next scene starts `duration` after it), has no take, no
   warning about a missing take, and `voice` and `captions` skip it. Silence is explicit: without
   `duration`, a missing or empty narration.xml is an error. `tail_ms` is an error on a silent
   scene. On a narrated scene `duration` is the length it lasts instead of take plus `tail_ms`; it
   fails, naming both lengths, when the take plus `tail_ms` does not fit. Speech is never cut.
+- Beat grid. For a music-first video put a tempo table in video.toml and give scenes a length in
+  bars or beats instead of time. The tempo is declared, never detected:
+
+    [beats]
+    bpm = 128            # above 0, at most 1000; may be fractional
+    beats_per_bar = 4    # default 4
+    offset_ms = 1200     # where bar 1 beat 1 falls in the finished video (default 0)
+
+    [[scene]]
+    id = "drop"
+    duration = "4 bars"  # or "2 beats", "1.5 beats"; singular and plural both work
+
+  Beat k falls at offset_ms + k * 60000 / bpm on the finished video's timeline, so the grid does
+  not depend on how a music file is trimmed. One constant tempo per video; there are no tempo
+  changes or named sections. A bar or beat length without a `[beats]` table, or a bad tempo, is an
+  error that names the line in video.toml. A scene with such a `duration` ends N beats after
+  the first beat at or after where it starts (within half a frame). It starts where the previous
+  scene ended, so a scene after a narrated scene that ended off the grid is a little longer than
+  N beats (it absorbs the gap) and every later beat scene is on the grid. The first scene starts at 0
+  and so lasts offset_ms plus N beats; the next starts N beats after the downbeat. Each grid
+  boundary is an exact time rounded once to a frame, and a scene's frames are the difference of
+  two rounded boundaries, so 100 one-beat scenes at 128 BPM and 30 fps never drift. A transition
+  into or out of a beat scene overlaps its end and never moves a start. A narrated scene may use
+  a beat `duration` too, with the same "take plus tail must fit" error, and so may a silent one.
+  Projects without `[beats]` are timed exactly as before.
 - Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
@@ -927,6 +952,24 @@ mod tests {
     fn video_schema_rejects_unknown_keys() {
         let v: serde_json::Value = serde_json::from_str(&schema("video").unwrap()).unwrap();
         assert_eq!(v["additionalProperties"], false);
+    }
+
+    #[test]
+    fn beat_grid_is_in_the_video_schema_and_the_timing_doc() {
+        let schema = schema("video").unwrap();
+        for w in ["beats", "beats_per_bar", "offset_ms", "bpm", "4 bars"] {
+            assert!(schema.contains(w), "schema: {w}");
+        }
+        let t = docs("timing").unwrap();
+        for w in [
+            "[beats]",
+            "Beat grid",
+            "4 bars",
+            "offset_ms",
+            "absorbs the gap",
+        ] {
+            assert!(t.contains(w), "timing doc: {w}");
+        }
     }
 
     #[test]
