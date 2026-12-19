@@ -338,6 +338,40 @@ const SCENE_DOC: &str = r#"A scene is scenes/<id>/scene.ts with a default export
 - Everything a scene shows must be a pure function of the time passed to seek: frames are
   rendered in any order and in parallel. `esker check` rejects code that breaks this
   (`docs rules`).
+- Post-processing works too: SVG filters (feTurbulence, feColorMatrix), CSS filters (sepia, blur),
+  canvas 2D and WebGL all render, as long as whatever changes with time is set inside seek(t):
+  a filter seed or attribute, the canvas redrawn, a shader uniform followed by a draw call. For
+  WebGL create the context with `preserveDrawingBuffer: true`. Tested: a feTurbulence filter with
+  CSS sepia and a WebGL fragment shader, in small scenes (1280x720 and 640x360), and `verify`
+  matched the sampled frames. Heavy WebGL (large textures, many draw calls) is untested.
+  A grain over a whole page, new noise 12 times a second:
+
+    import type { SceneModule } from "../../scene";
+    import { page } from "/__kit.js";
+
+    let noise: Element;
+
+    const scene: SceneModule = {
+      mount(_root, scene) {
+        const content = page(scene, "Grain");
+        content.innerHTML = `<p class="body">Film grain over the whole scene</p>
+          <svg width="0" height="0" style="position:absolute">
+            <filter id="grain" x="0" y="0" width="100%" height="100%">
+              <feTurbulence id="noise" type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="1"/>
+              <feColorMatrix type="saturate" values="0"/>
+              <feComponentTransfer><feFuncA type="linear" slope="0.25"/></feComponentTransfer>
+              <feBlend in="SourceGraphic" mode="multiply"/>
+            </filter>
+          </svg>`;
+        noise = content.querySelector('#noise')!;
+        content.style.filter = "url(#grain) sepia(0.4)";
+      },
+      seek(t) {
+        noise.setAttribute("seed", String(Math.floor(t / (1000 / 12))));
+      },
+    };
+
+    export default scene;
 "#;
 
 const TYPES_DOC: &str = r#"Type-checking scenes. Write the declarations beside your scenes:
@@ -487,12 +521,20 @@ and work out the timing themselves; you do not write a timing file.
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
   cue times of `[[effect]]` entries move with it; you never add the overlap yourself.
+  A scene with no `transition` is a hard cut: it starts when the previous scene ends, with no
+  overlap. The only values are "crossfade" and "wipe"; there is no "cut" value (it is an error),
+  and `transition_ms` without `transition` is an error.
 - Each take is brought to one speech loudness (-20 LUFS) inside the mix, so scenes do not jump
   in level; the take files are not changed, so word times and cues hold. A speech leveller also
   evens out loudness drift inside a take. It is meant for generated speech: set
   `speech_leveller = false` in video.toml for recorded takes.
 - `music` and `effect` entries in video.toml are mixed in. A `[[music]]` entry's `gain_db` is
   relative to that narration level; an effect has no `gain_db` and plays at its file's own level.
+  Each `[[music]]` bed loops to the length of the video, fades in over 0.5 s and out over the
+  last 1 s (the fade-out only when the video is 2 s or longer), and ducks under narration: it is
+  compressed against the narration (threshold 0.02, ratio 8, attack 20 ms, release 400 ms), so it
+  drops while someone speaks and comes back after. With no narration at all it is not ducked.
+  Narration is optional; a project of music only is fine. Several beds are mixed together.
   The whole mix then gets one linear gain to reach `loudness_lufs` (default -18), and a limiter
   holds the peaks; render says what it applied.
 - An effect's `at` is "scene:cue+offset": a scene id, `:`, then a time inside that scene (a cue,
@@ -541,10 +583,12 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
   [[scene]]
   dir = "scenes/middle"
   duration_ms = 4000
-  transition = "crossfade"    # or "wipe"; not allowed on the first scene
+  transition = "crossfade"    # or "wipe"; leave it out for a hard cut; not allowed on the first scene
   transition_ms = 700         # default 700; rounded to whole frames
 
   [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)
+                              # narration is optional: an [audio] with only [[audio.music]] and/or
+                              # [[audio.effect]] renders with no warning
   target_lufs = -18           # the default
   speech_leveller = true      # the default; false for recorded takes
   [[audio.narration]]
@@ -571,7 +615,12 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
   Example: fps 30, scene a 2000 ms, scene b with transition_ms 700 (21 frames = 700 ms). b
   starts at 2000 - 700 = 1300 ms, so b's narration take plays at at_ms = 1300 (plus any pause
   you want), not 2000. A word at 400 ms in b's words.json is at 1700 ms in the video.
-- narration and effect clips need at_ms. music is a bed under everything (gain_db optional).
+- narration and effect clips need at_ms. music is a bed under everything (gain_db optional,
+  relative to the narration level, default 0): it loops to the video length, fades in over 0.5 s
+  and out over the last 1 s, and ducks under narration.
+- Narration is optional. A timeline whose [audio] has only [[audio.music]] (and/or effects)
+  renders and verifies with no warning and a music track in the MP4. The silent-audio warning
+  fires only when there is no [audio] table at all and takes exist.
   Audio is mixed to target_lufs; `render --json` reports what was measured.
 "#;
 
@@ -814,6 +863,25 @@ mod tests {
         let default = format!("default {}", crate::project::DEFAULT_TAIL_MS);
         assert!(description("RawScene", "tail_ms").contains(&default));
         assert!(description("RawEffect", "at").contains("scene:cue+offset"));
+        assert!(description("RawScene", "transition").contains("hard cut"));
+        assert!(description("RawScene", "transition_ms").contains("700"));
+        let file = description("RawMusic", "file");
+        assert!(file.contains("loops") && file.contains("ducks"));
+        assert!(description("RawMusic", "gain_db").contains("narration"));
+    }
+
+    #[test]
+    fn docs_state_the_cut_the_music_bed_and_post_processing() {
+        let t = docs("timing").unwrap();
+        for w in ["hard cut", "loops", "fades in", "ducks under narration"] {
+            assert!(t.contains(w), "{w}");
+        }
+        let f = docs("timing-file").unwrap();
+        assert!(f.contains("Narration is optional") && f.contains("with no warning"));
+        let s = docs("scene").unwrap();
+        for w in ["WebGL", "SVG filters", "canvas", "seek(t)", "feTurbulence"] {
+            assert!(s.contains(w), "{w}");
+        }
     }
 
     #[test]

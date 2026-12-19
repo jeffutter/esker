@@ -288,7 +288,11 @@ pub(crate) struct RawVideo {
 pub(crate) struct RawScene {
     #[schemars(with = "String")]
     id: Spanned<String>,
+    /// How this scene comes in: "wipe" or "crossfade". Leave it out for a hard cut (there is no
+    /// "cut" value). Not allowed on the first scene.
     transition: Option<String>,
+    /// Length of the transition in milliseconds, rounded to whole frames (default 700). Needs
+    /// `transition`.
     transition_ms: Option<u64>,
     /// Milliseconds the scene lasts after its narration ends (default 700), for a last animation.
     tail_ms: Option<u64>,
@@ -297,7 +301,10 @@ pub(crate) struct RawScene {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawMusic {
+    /// Audio file, relative to the project directory. It loops to the video length, fades in
+    /// over 0.5 s and out over the last 1 s, and ducks under narration.
     file: String,
+    /// Level in dB relative to the narration level (default 0).
     gain_db: Option<f64>,
 }
 

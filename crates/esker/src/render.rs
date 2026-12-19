@@ -166,7 +166,10 @@ pub struct RawClip {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RawBed {
+    /// Audio file, relative to the timing file. It loops to the video length, fades in over
+    /// 0.5 s and out over the last 1 s, and ducks under narration.
     file: PathBuf,
+    /// Level in dB relative to the narration level (default 0).
     gain_db: Option<f64>,
 }
 
@@ -175,7 +178,11 @@ pub struct RawBed {
 pub struct RawScene {
     dir: PathBuf,
     duration_ms: u64,
+    /// How this scene comes in: "wipe" or "crossfade". Leave it out for a hard cut (there is no
+    /// "cut" value). Not allowed on the first scene.
     transition: Option<String>,
+    /// Length of the transition in milliseconds, rounded to whole frames (default 700). Needs
+    /// `transition`.
     transition_ms: Option<u64>,
 }
 
