@@ -139,6 +139,12 @@ pub struct Scene {
     /// Quiet after its narration ends, before the next scene or the transition to it starts;
     /// `DEFAULT_TAIL_MS` when absent.
     pub tail_ms: Option<Ms>,
+    /// The length the scene declared (`duration`), without the transition overlap. Required for a
+    /// silent scene; for a narrated one it is a length the speech plus tail must fit in.
+    pub duration_ms: Option<Ms>,
+    /// No narration: `duration` is set and narration.xml is missing or has no spoken words. It
+    /// has no take, no voice and no captions.
+    pub silent: bool,
     /// Spoken words in order, as captioned, with the aligner's times where it found them.
     pub words: Vec<Word>,
     /// Silences from `<break>`: `before_word` is the index of the word that follows.
@@ -296,6 +302,11 @@ pub(crate) struct RawScene {
     transition_ms: Option<u64>,
     /// Milliseconds the scene lasts after its narration ends (default 700), for a last animation.
     tail_ms: Option<u64>,
+    /// How long the scene lasts, as "2s" or "1500ms" (excluding the transition into the next
+    /// scene). With it, a scene whose narration.xml is missing or has no spoken words is a silent
+    /// scene: no narration, no take, no captions. A narrated scene with `duration` must have room
+    /// for its take plus the tail, or the load fails; speech is never cut.
+    duration: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -478,7 +489,12 @@ impl Script {
         for rs in &raw.scene {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
-            let (narration, xml_path) = read_narration(dir, id, &toml_path, line)?;
+            let duration = scene_duration(rs, &src, &toml_path)?;
+            let Some((narration, xml_path)) =
+                read_scene_narration(dir, id, duration.is_some(), &toml_path, line)?
+            else {
+                continue;
+            };
             let segments = narration_segments(&narration);
             if segments.is_empty() {
                 return Err(err(&xml_path, 1, "narration has no spoken words"));
@@ -512,7 +528,18 @@ impl Video {
         for rs in &raw.scene {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
-            let mut scene = load_scene(dir, id, &toml_path, line)?;
+            let duration_ms = scene_duration(rs, &src, &toml_path)?;
+            let mut scene = load_scene(dir, id, duration_ms.is_some(), &toml_path, line)?;
+            if scene.silent && rs.tail_ms.is_some() {
+                return Err(err(
+                    &toml_path,
+                    line,
+                    format!(
+                        "scene {id}: tail_ms on a silent scene (it has no speech to follow; use duration)"
+                    ),
+                ));
+            }
+            scene.duration_ms = duration_ms;
             if let Some(name) = &rs.transition {
                 let line = line_at(&src, rs.id.span().start);
                 if !matches!(name.as_str(), "wipe" | "crossfade") {
@@ -613,6 +640,45 @@ fn resolve_style(
         .map_err(|e| err(toml_path, line, e.message))
 }
 
+/// `duration` of a scene as milliseconds. The one place its text is parsed.
+fn scene_duration(rs: &RawScene, src: &str, toml_path: &Path) -> Result<Option<Ms>, ProjectError> {
+    let Some(text) = &rs.duration else {
+        return Ok(None);
+    };
+    let line = line_at(src, rs.id.span().start);
+    let id = rs.id.get_ref();
+    match parse_duration(text.trim()) {
+        Some(ms) if ms > 0 => Ok(Some(ms as Ms)),
+        _ => Err(err(
+            toml_path,
+            line,
+            format!(
+                "scene {id}: duration \"{text}\" must be a positive length like \"2s\" or \"1500ms\""
+            ),
+        )),
+    }
+}
+
+/// A scene's narration, or `None` for a silent scene: one that declared a `duration` and has no
+/// narration.xml or none with spoken words. Without a `duration` both stay errors, so silence is
+/// always explicit.
+fn read_scene_narration(
+    dir: &Path,
+    id: &str,
+    has_duration: bool,
+    toml_path: &Path,
+    toml_line: usize,
+) -> Result<Option<(Narration, PathBuf)>, ProjectError> {
+    if has_duration && !dir.join("scenes").join(id).join("narration.xml").is_file() {
+        return Ok(None);
+    }
+    let (narration, xml_path) = read_narration(dir, id, toml_path, toml_line)?;
+    if has_duration && narration.words.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((narration, xml_path)))
+}
+
 fn read_narration(
     dir: &Path,
     id: &str,
@@ -641,10 +707,25 @@ pub fn take_audio_path(dir: &Path, id: &str) -> PathBuf {
 fn load_scene(
     dir: &Path,
     id: &str,
+    has_duration: bool,
     toml_path: &Path,
     toml_line: usize,
 ) -> Result<Scene, ProjectError> {
-    let (narration, xml_path) = read_narration(dir, id, toml_path, toml_line)?;
+    let Some((narration, xml_path)) =
+        read_scene_narration(dir, id, has_duration, toml_path, toml_line)?
+    else {
+        return Ok(Scene {
+            id: id.to_string(),
+            transition: None,
+            transition_ms: None,
+            tail_ms: None,
+            duration_ms: None,
+            silent: true,
+            words: Vec::new(),
+            breaks: Vec::new(),
+            cues: BTreeMap::new(),
+        });
+    };
 
     let take_path = take_words_path(dir, id);
     let take: Take = match std::fs::read_to_string(&take_path) {
@@ -726,6 +807,8 @@ fn load_scene(
         transition: None,
         transition_ms: None,
         tail_ms: None,
+        duration_ms: None,
+        silent: false,
         words,
         breaks: narration.breaks,
         cues,

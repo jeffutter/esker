@@ -824,6 +824,10 @@ pub fn run(
             format!("no scene \"{id}\" in video.toml"),
         );
     }
+    // Only silent scenes (or none): there is no speech to voice.
+    if script.scenes.is_empty() {
+        return Ok(Vec::new());
+    }
     let Some(name) = script.voice.as_deref() else {
         return fail(Category::Usage, "video.toml names no voice");
     };

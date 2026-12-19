@@ -268,7 +268,7 @@ fn build_scenes(fps: u32, specs: &[SceneSpec]) -> Result<Vec<SceneTiming>, Strin
         let need = scenes[n].overlap_frames + next;
         if need > scenes[n].frames {
             return Err(format!(
-                "scene {n}: transitions in and out take {need} frames but the scene has {} (raise tail_ms or shorten transition_ms)",
+                "scene {n}: transitions in and out take {need} frames but the scene has {} (raise tail_ms, or duration on a silent scene, or shorten transition_ms)",
                 scenes[n].frames
             ));
         }

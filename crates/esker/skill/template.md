@@ -118,6 +118,10 @@ Fixed values:
 
 14. Run `esker render <dir>`. If a frame looks stale, add `--no-cache`.
     - Raise a scene's `tail_ms` (default 700) when the scene is dense or an animation outlasts speech.
+    - A scene with no narration (a title card, a silent demo) sets `duration = "2s"` in video.toml
+      and has no narration.xml (or one with no words). `esker voice` and `esker captions` skip
+      it. On a narrated scene `duration` is a floor: it fails when the take plus `tail_ms` does
+      not fit, and never cuts speech. `duration` excludes the transition into the next scene.
     - Music and sound effects are optional. A video with narration alone is complete. If the
       project suits them (a long talk, or a demo with a bed or a cue sound), esker can play a
       music bed under the whole video and place effects: add `[[music]]` (a `file` and an optional

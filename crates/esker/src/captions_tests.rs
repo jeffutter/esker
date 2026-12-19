@@ -21,6 +21,8 @@ fn scene(id: &str, words: Vec<Word>, breaks: Vec<Break>) -> Scene {
         transition: None,
         transition_ms: None,
         tail_ms: None,
+        duration_ms: None,
+        silent: false,
         words,
         breaks,
         cues: BTreeMap::new(),

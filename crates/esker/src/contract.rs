@@ -517,6 +517,13 @@ and work out the timing themselves; you do not write a timing file.
   after speech before the next scene, or the transition to it, starts. A transition never cuts
   into narration. Leave a longer pause after a dense scene, and raise it too when a last animation
   outlasts the speech.
+- A silent scene sets `duration` ("2s" or "1500ms") in its `[[scene]]` and has no narration.xml,
+  or one with no spoken words. It lasts exactly `duration` rounded to whole frames, plus the
+  transition into the next scene (so the next scene starts `duration` after it), has no take, no
+  warning about a missing take, and `voice` and `captions` skip it. Silence is explicit: without
+  `duration`, a missing or empty narration.xml is an error. `tail_ms` is an error on a silent
+  scene. On a narrated scene `duration` is the length it lasts instead of take plus `tail_ms`; it
+  fails, naming both lengths, when the take plus `tail_ms` does not fit. Speech is never cut.
 - Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
@@ -862,6 +869,7 @@ mod tests {
         };
         let default = format!("default {}", crate::project::DEFAULT_TAIL_MS);
         assert!(description("RawScene", "tail_ms").contains(&default));
+        assert!(description("RawScene", "duration").contains("silent"));
         assert!(description("RawEffect", "at").contains("scene:cue+offset"));
         assert!(description("RawScene", "transition").contains("hard cut"));
         assert!(description("RawScene", "transition_ms").contains("700"));
@@ -947,6 +955,8 @@ mod tests {
         for w in [
             "transition_ms",
             "tail_ms",
+            "duration",
+            "silent scene",
             "out/video.mp4",
             "[[effect]]",
             "scene:cue+offset",
@@ -980,6 +990,7 @@ mod tests {
         for w in [
             "index.html",
             "tail_ms",
+            "duration = ",
             "[[effect]]",
             "docs voice",
             "docs timing",

@@ -273,3 +273,164 @@ fn resolve_takes_a_directory_a_video_toml_or_a_timing_file() {
     assert_eq!(by_file.scenes.len(), 1);
     assert!(by_file.audio.is_none());
 }
+
+// ---- silent scenes (`duration`) ----
+
+/// Appends a scene to the fixture's video.toml with the given extra lines, and its page files.
+fn add_scene(dir: &Path, id: &str, extra: &str) {
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        dir,
+        "video.toml",
+        format!("{toml}\n[[scene]]\nid = \"{id}\"\n{extra}\n"),
+    );
+    put(dir, &format!("scenes/{id}/index.html"), "<!doctype html>");
+    put(
+        dir,
+        &format!("scenes/{id}/scene.ts"),
+        "export default {};\n",
+    );
+}
+
+#[test]
+fn a_silent_scene_lasts_its_duration_rounded_to_frames_and_is_not_a_missing_take() {
+    let (_tmp, dir) = project();
+    // 1030 ms at 25 fps is 25.75 -> 26 frames; no narration.xml, no take.
+    add_scene(&dir, "d", "duration = \"1030ms\"");
+    let t = Timing::from_project(&dir).unwrap();
+    assert_eq!(t.scenes[3].frames, 26);
+    assert!(t.missing_takes.is_empty(), "{:?}", t.missing_takes);
+    assert_eq!(t.audio.as_ref().unwrap().narration.len(), 3);
+    // Starts exactly after c, which ends at 7400 ms; total adds 1040 ms.
+    assert_eq!(t.audio.unwrap().total_ms, 7400 + 1040);
+}
+
+#[test]
+fn a_silent_scene_may_have_an_empty_speak_and_in_seconds() {
+    let (_tmp, dir) = project();
+    add_scene(&dir, "d", "duration = \"2s\"");
+    put(&dir, "scenes/d/narration.xml", "<speak></speak>");
+    let t = Timing::from_project(&dir).unwrap();
+    assert_eq!(t.scenes[3].frames, 50);
+    assert!(t.missing_takes.is_empty());
+}
+
+#[test]
+fn the_scene_after_a_silent_one_starts_exactly_duration_later_with_a_transition_or_a_cut() {
+    for (transition, overlap) in [
+        ("", 0),
+        ("transition = \"crossfade\"\ntransition_ms = 400", 10),
+    ] {
+        let (_tmp, dir) = project();
+        add_scene(&dir, "s", "duration = \"2s\"");
+        add_scene(&dir, "e", transition);
+        put(&dir, "scenes/e/narration.xml", "<speak>One two</speak>");
+        let t = Timing::from_project(&dir).unwrap();
+        // s holds its 50 frames plus the frames under e's transition, which e overlaps.
+        assert_eq!(t.scenes[3].frames, 50 + overlap);
+        assert_eq!(t.scenes[4].overlap_frames, overlap);
+        assert_eq!(t.scenes[3].frames - t.scenes[4].overlap_frames, 50);
+    }
+}
+
+#[test]
+fn a_narrated_scene_without_a_take_still_warns_beside_silent_ones() {
+    let (_tmp, dir) = project();
+    add_scene(&dir, "s", "duration = \"2s\"");
+    add_scene(&dir, "e", "");
+    put(&dir, "scenes/e/narration.xml", "<speak>One two</speak>");
+    let t = Timing::from_project(&dir).unwrap();
+    assert_eq!(t.missing_takes, ["e"]);
+}
+
+#[test]
+fn a_narrated_scene_with_a_duration_that_does_not_fit_fails_naming_both_lengths() {
+    let (_tmp, dir) = project();
+    // Scene a: take 1980 ms + tail 700 = 2680 ms.
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        toml.replacen("id = \"a\"", "id = \"a\"\nduration = \"2s\"", 1),
+    );
+    let e = Timing::from_project(&dir).unwrap_err();
+    assert!(e.message.contains("2000 ms"), "{}", e.message);
+    assert!(e.message.contains("2680 ms"), "{}", e.message);
+    assert!(e.message.contains("\"a\""), "{}", e.message);
+}
+
+#[test]
+fn a_narrated_scene_with_a_longer_duration_lasts_the_duration() {
+    let (_tmp, dir) = project();
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        toml.replacen("id = \"a\"", "id = \"a\"\nduration = \"4s\"", 1),
+    );
+    let t = Timing::from_project(&dir).unwrap();
+    // 4 s = 100 frames, plus b's 18-frame crossfade.
+    assert_eq!(t.scenes[0].frames, 118);
+}
+
+#[test]
+fn silence_needs_a_duration() {
+    let (_tmp, dir) = project();
+    add_scene(&dir, "d", "");
+    let e = Timing::from_project(&dir).unwrap_err();
+    assert!(e.message.contains("cannot read"), "{}", e.message);
+    put(&dir, "scenes/d/narration.xml", "<speak></speak>");
+    // An empty speak without duration still loads here (voice is where it fails).
+    assert!(crate::project::Script::load(&dir).is_err());
+}
+
+#[test]
+fn a_bad_duration_or_a_tail_on_a_silent_scene_is_an_error() {
+    let (_tmp, dir) = project();
+    add_scene(&dir, "d", "duration = \"4 bars\"");
+    let e = Timing::from_project(&dir).unwrap_err();
+    assert!(e.message.contains("duration"), "{}", e.message);
+    let (_tmp, dir) = project();
+    add_scene(&dir, "d", "duration = \"1s\"\ntail_ms = 100");
+    let e = Timing::from_project(&dir).unwrap_err();
+    assert!(e.message.contains("tail_ms"), "{}", e.message);
+}
+
+#[test]
+fn script_and_captions_skip_silent_scenes_but_captions_fail_for_a_narrated_one_without_a_take() {
+    let (_tmp, dir) = project();
+    add_scene(&dir, "s", "duration = \"2s\"");
+    let script = crate::project::Script::load(&dir).unwrap();
+    assert_eq!(script.scenes.len(), 3);
+    let out = dir.join("out/c.srt");
+    crate::captions::write(&dir, crate::captions::Format::Srt, &out).unwrap();
+    add_scene(&dir, "e", "");
+    put(&dir, "scenes/e/narration.xml", "<speak>One two</speak>");
+    let err = crate::captions::write(&dir, crate::captions::Format::Srt, &out)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("scene \"e\" has no take audio"), "{err}");
+}
+
+#[test]
+fn a_project_of_only_silent_scenes_loads_with_no_audio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("p");
+    put(
+        &dir,
+        "video.toml",
+        "schema = 1\ntitle = \"S\"\nsize = [320, 180]\nfps = 25\n\n[[scene]]\nid = \"a\"\nduration = \"1s\"\n\n[[scene]]\nid = \"b\"\nduration = \"2s\"\ntransition = \"crossfade\"\n",
+    );
+    put(&dir, "scenes/a/index.html", "<!doctype html>");
+    put(&dir, "scenes/b/index.html", "<!doctype html>");
+    let t = Timing::from_project(&dir).unwrap();
+    assert!(t.audio.is_none());
+    assert!(t.missing_takes.is_empty());
+    assert_eq!(t.scenes[0].frames, 25 + 18);
+    assert!(
+        crate::project::Script::load(&dir)
+            .unwrap()
+            .scenes
+            .is_empty()
+    );
+}

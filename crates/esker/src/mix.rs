@@ -174,6 +174,12 @@ pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixE
     let mut missing_takes = Vec::new();
     let outgoing = overlaps_ms(video).into_iter().skip(1).chain([0]);
     for (scene, outgoing_ms) in video.scenes.iter().zip(outgoing) {
+        if scene.silent {
+            // Validated at load: a silent scene always has a duration. No take is read or missed.
+            let body_ms = frame_rounded_ms(scene.duration_ms.unwrap_or(0), video.fps);
+            ms.push(body_ms + outgoing_ms);
+            continue;
+        }
         let wav = take_audio_path(dir, &scene.id);
         let spoken = if wav.is_file() {
             crate::voice::wav_info(&wav).map_err(MixError::Input)?.2
@@ -188,7 +194,18 @@ pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixE
         };
         let tail = scene.tail_ms.unwrap_or(crate::project::DEFAULT_TAIL_MS);
         // Up, not to nearest: rounding down would cut the quiet short of `tail_ms`.
-        let frames = ((spoken + tail) * Ms::from(video.fps)).div_ceil(1000);
+        let mut frames = ((spoken + tail) * Ms::from(video.fps)).div_ceil(1000);
+        if let Some(duration) = scene.duration_ms {
+            let fit = (duration * Ms::from(video.fps) + 500) / 1000;
+            if frames > fit {
+                return Err(MixError::Input(format!(
+                    "scene \"{}\": duration {duration} ms is shorter than its narration {spoken} ms plus tail {tail} ms ({} ms); raise duration or shorten the narration",
+                    scene.id,
+                    spoken + tail
+                )));
+            }
+            frames = fit;
+        }
         let body_ms = (frames as f64 * 1000.0 / f64::from(video.fps)).round() as Ms;
         ms.push(body_ms + outgoing_ms);
     }
@@ -237,6 +254,9 @@ impl AudioPlan {
         let starts = scene_starts(scene_ms, &overlaps);
         let mut narration = Vec::new();
         for (scene, start_ms) in video.scenes.iter().zip(&starts) {
+            if scene.silent {
+                continue;
+            }
             let wav = take_audio_path(dir, &scene.id);
             if skip_missing_takes && !wav.is_file() {
                 continue;
