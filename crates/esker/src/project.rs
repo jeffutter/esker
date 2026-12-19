@@ -259,6 +259,9 @@ pub struct Scene {
     /// The length the scene declared (`duration`), without the transition overlap. Required for a
     /// silent scene; for a narrated one it is a length the speech plus tail must fit in.
     pub duration: Option<Length>,
+    /// `allow_bleed`: `esker layout` lists overlap and off-canvas findings for this scene in
+    /// `allowed` instead of `findings`. Legibility findings still count.
+    pub allow_bleed: bool,
     /// No narration: `duration` is set and narration.xml is missing or has no spoken words. It
     /// has no take, no voice and no captions.
     pub silent: bool,
@@ -456,6 +459,12 @@ pub(crate) struct RawScene {
     /// scene: no narration, no take, no captions. A narrated scene with `duration` must have room
     /// for its take plus the tail, or the load fails; speech is never cut.
     duration: Option<String>,
+    /// Allows deliberate bleed and stacking in this scene (default false). `esker layout` and
+    /// `esker review` then list text-text, text-media, stroke-text, off-canvas and
+    /// overflowing-text findings in `allowed` instead of `findings`, so they do not fail. The
+    /// legibility findings small-text, low-contrast, clipped-text and clipped-shape still fail.
+    /// Prefer it to `data-overlap-ok` on a whole scene, which silences every kind of finding.
+    allow_bleed: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -711,6 +720,7 @@ impl Video {
                 ));
             }
             scene.duration = duration;
+            scene.allow_bleed = rs.allow_bleed.unwrap_or(false);
             if let Some(name) = &rs.transition {
                 let line = line_at(&src, rs.id.span().start);
                 if !matches!(name.as_str(), "wipe" | "crossfade") {
@@ -1011,6 +1021,7 @@ fn load_scene(
             transition_ms: None,
             tail_ms: None,
             duration: None,
+            allow_bleed: false,
             silent: true,
             words: Vec::new(),
             breaks: Vec::new(),
@@ -1099,6 +1110,7 @@ fn load_scene(
         transition_ms: None,
         tail_ms: None,
         duration: None,
+        allow_bleed: false,
         silent: false,
         words,
         breaks: narration.breaks,

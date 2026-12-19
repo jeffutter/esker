@@ -22,6 +22,7 @@ fn scene(id: &str, words: Vec<Word>, breaks: Vec<Break>) -> Scene {
         transition_ms: None,
         tail_ms: None,
         duration: None,
+        allow_bleed: false,
         silent: false,
         words,
         breaks,

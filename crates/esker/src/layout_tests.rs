@@ -112,6 +112,7 @@ fn text_output_has_scene_times_selectors_rects_and_area() {
         .map(|(_, f)| f)
         .collect(),
         covered: vec![],
+        allowed: vec![],
         scenes: 1,
         sampled: 2,
         min_area: 100.0,
@@ -137,6 +138,7 @@ fn covered_entries_follow_the_findings_behind_a_prefix() {
             .map(|(_, f)| f)
             .collect(),
         covered: covered_entry(),
+        allowed: vec![],
         scenes: 1,
         sampled: 1,
         min_area: 100.0,
@@ -152,6 +154,7 @@ fn the_ok_line_counts_covered_entries_only_when_there_are_some() {
     let out = LayoutOutput {
         findings: vec![],
         covered: covered_entry(),
+        allowed: vec![],
         scenes: 1,
         sampled: 3,
         min_area: 100.0,
@@ -167,6 +170,7 @@ fn a_clean_run_prints_the_ok_line() {
     let out = LayoutOutput {
         findings: vec![],
         covered: vec![],
+        allowed: vec![],
         scenes: 2,
         sampled: 7,
         min_area: 100.0,
@@ -225,4 +229,64 @@ fn plan_rejects_an_unknown_scene_and_a_bad_threshold() {
     assert!(e.contains("over") && e.contains("clean"), "{e}");
     assert!(plan(&video, &dir, None, -1.0).is_err());
     assert!(plan(&video, &dir, None, f64::NAN).is_err());
+}
+
+#[test]
+fn split_allowed_moves_overlap_kinds_and_keeps_legibility_kinds() {
+    let merged = merge(
+        "s",
+        vec![(
+            0,
+            vec![
+                raw("text-text", &["#a", "#b"], 5.0),
+                raw("small-text", &["#c"], 5.0),
+                raw("off-canvas", &["#d"], 5.0),
+                raw("low-contrast", &["#e"], 5.0),
+                raw("clipped-text", &["#f"], 5.0),
+                raw("clipped-shape", &["#g"], 5.0),
+                raw("text-media", &["#h", "#i"], 5.0),
+                raw("stroke-text", &["#j", "#k"], 5.0),
+                raw("overflowing-text", &["#l"], 5.0),
+            ],
+        )],
+    );
+    let (ok, rest) = split_allowed(merged);
+    let kinds = |l: &[(Ms, LayoutFinding)]| -> Vec<String> {
+        l.iter().map(|(_, f)| f.kind.clone()).collect()
+    };
+    assert_eq!(
+        kinds(&ok),
+        [
+            "off-canvas",
+            "overflowing-text",
+            "stroke-text",
+            "text-media",
+            "text-text"
+        ]
+    );
+    assert_eq!(
+        kinds(&rest),
+        [
+            "clipped-shape",
+            "clipped-text",
+            "low-contrast",
+            "small-text"
+        ]
+    );
+}
+
+#[test]
+fn allowed_entries_follow_covered_behind_a_prefix_and_are_counted_in_the_ok_line() {
+    let out = LayoutOutput {
+        findings: vec![],
+        covered: vec![],
+        allowed: covered_entry(),
+        scenes: 1,
+        sampled: 3,
+        min_area: 100.0,
+    };
+    assert_eq!(
+        format_text(&out),
+        "layout: ok - 1 scenes, 3 samples, 1 allowed\nallowed  s@0ms  text-text  #a [1,2 3x4] vs #b [1,2 3x4]  area=5\n"
+    );
 }

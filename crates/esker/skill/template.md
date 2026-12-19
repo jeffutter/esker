@@ -95,7 +95,10 @@ Fixed values:
     tile of every scene at its start, every cue, midpoint and last frame. Open the sheet.
     - Look at the frames at the reported times with one call,
       `esker still <scene>@<ms> <scene>@<ms> --dir <dir>`, then move or resize the elements.
-    - Mark an intended overlap `data-overlap-ok`. An element that is still animating in can be
+    - Mark an intended overlap `data-overlap-ok` on the element. For a scene that is stacked or
+      runs type off the canvas on purpose, set `allow_bleed = true` on its `[[scene]]` in
+      video.toml instead: overlaps and off-canvas go in `allowed`, while small text and low
+      contrast still fail. Do not put `data-overlap-ok` on a whole scene. An element that is still animating in can be
       reported early, so read the times.
     - Delete anything listed as `covered` that should not be in the scene.
     - For `stroke-text`, move the line or the label. For `overflowing-text`, widen the box,

@@ -2,7 +2,9 @@
 //!
 //! Callers see `plan`, `run`, `format_text`, `LayoutOutput`, `LayoutFinding` and `LayoutError`.
 //! Text hidden entirely behind an opaque element is not a finding: it goes in `covered`, which
-//! has the same shape as `findings` but never sets the exit code.
+//! has the same shape as `findings` but never sets the exit code. A scene with `allow_bleed`
+//! moves its overlap and off-canvas findings (`ALLOWED_KINDS`) to `allowed`, which is the same
+//! kind of list; legibility findings stay in `findings`.
 //! The sample times, the in-page measurement (`layout.js`) and the merging of one finding seen
 //! at several times into one are hidden here.
 //!
@@ -53,6 +55,10 @@ pub struct LayoutOutput {
     /// Overlaps where one text is fully hidden behind an opaque element: same fields and kinds as
     /// `findings`, reported for review only.
     pub covered: Vec<LayoutFinding>,
+    /// Overlap and off-canvas findings (`text-text`, `text-media`, `stroke-text`, `off-canvas`,
+    /// `overflowing-text`) in scenes with `allow_bleed = true`: same fields and kinds as
+    /// `findings`, reported for review only.
+    pub allowed: Vec<LayoutFinding>,
     /// Scenes measured.
     pub scenes: usize,
     /// Scene-and-time pairs measured.
@@ -108,8 +114,21 @@ struct RawOutput {
     covered: Vec<RawFinding>,
 }
 
+/// Findings with the first time each was seen.
+type Timed = Vec<(Ms, LayoutFinding)>;
+
+/// The kinds `allow_bleed` moves from `findings` to `allowed`.
+const ALLOWED_KINDS: [&str; 5] = [
+    "text-text",
+    "text-media",
+    "stroke-text",
+    "off-canvas",
+    "overflowing-text",
+];
+
 struct SceneRun {
     id: String,
+    allow_bleed: bool,
     dir: PathBuf,
     times: Vec<Ms>,
 }
@@ -168,6 +187,7 @@ pub fn plan(
         }
         scenes.push(SceneRun {
             id: scene.id.clone(),
+            allow_bleed: scene.allow_bleed,
             dir: scene_dir,
             times: sample_times(&scene.cues, ms, video.fps),
         });
@@ -195,6 +215,7 @@ pub async fn run(
     let expr = format!("({})({opts})", PROBE_JS.trim());
     let mut seen: Vec<(Ms, LayoutFinding)> = Vec::new();
     let mut hidden: Vec<(Ms, LayoutFinding)> = Vec::new();
+    let mut allowed: Vec<(Ms, LayoutFinding)> = Vec::new();
     let mut sampled = 0;
     for scene in &plan.scenes {
         let stage = Stage::launch(browser, &scene.dir, plan.size).await?;
@@ -219,12 +240,20 @@ pub async fn run(
             progress.report(sampled as u64, Some(total), &scene.id);
         }
         let _ = stage.close().await;
-        seen.extend(merge(&scene.id, at_scene));
+        let merged = merge(&scene.id, at_scene);
+        if scene.allow_bleed {
+            let (ok, rest) = split_allowed(merged);
+            allowed.extend(ok);
+            seen.extend(rest);
+        } else {
+            seen.extend(merged);
+        }
         hidden.extend(merge(&scene.id, covered_at_scene));
     }
     Ok(LayoutOutput {
         findings: seen.into_iter().map(|(_, f)| f).collect(),
         covered: hidden.into_iter().map(|(_, f)| f).collect(),
+        allowed: allowed.into_iter().map(|(_, f)| f).collect(),
         scenes: plan.scenes.len(),
         sampled,
         min_area: plan.min_area,
@@ -261,8 +290,17 @@ fn merge(scene: &str, at: Vec<(Ms, Vec<RawFinding>)>) -> Vec<(Ms, LayoutFinding)
     out
 }
 
-/// One line per finding, then one per covered entry behind a `covered  ` prefix. With no findings
-/// the first line is the `ok` line, which names the number of covered entries when there are any.
+/// Splits one scene's merged findings into those `allow_bleed` allows (the `ALLOWED_KINDS`) and
+/// the rest, each keeping its order.
+fn split_allowed(merged: Vec<(Ms, LayoutFinding)>) -> (Timed, Timed) {
+    merged
+        .into_iter()
+        .partition(|(_, f)| ALLOWED_KINDS.contains(&f.kind.as_str()))
+}
+
+/// One line per finding, then one per covered entry behind a `covered  ` prefix and one per
+/// allowed entry behind an `allowed  ` prefix. With no findings the first line is the `ok` line,
+/// which names the number of covered and allowed entries when there are any.
 pub fn format_text(out: &LayoutOutput) -> String {
     let mut text = String::new();
     if out.findings.is_empty() {
@@ -273,9 +311,16 @@ pub fn format_text(out: &LayoutOutput) -> String {
         if !out.covered.is_empty() {
             text.push_str(&format!(", {} covered", out.covered.len()));
         }
+        if !out.allowed.is_empty() {
+            text.push_str(&format!(", {} allowed", out.allowed.len()));
+        }
         text.push('\n');
     }
-    for (prefix, list) in [("", &out.findings), ("covered  ", &out.covered)] {
+    for (prefix, list) in [
+        ("", &out.findings),
+        ("covered  ", &out.covered),
+        ("allowed  ", &out.allowed),
+    ] {
         for f in list {
             let times: Vec<String> = f.times_ms.iter().map(|t| t.to_string()).collect();
             let parts: Vec<String> = f

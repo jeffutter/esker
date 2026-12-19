@@ -568,3 +568,82 @@ fn labelled_kit_helpers_are_clean() {
         String::from_utf8_lossy(&out.stdout)
     );
 }
+
+fn bleed_json(args: &[&str]) -> (Option<i32>, Value, String) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/layout-bleed");
+    let o = common::esker()
+        .arg("--json")
+        .arg("layout")
+        .arg(&dir)
+        .args(args)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"));
+    let text = common::esker()
+        .arg("layout")
+        .arg(&dir)
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code(),
+        v,
+        String::from_utf8_lossy(&text.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn allow_bleed_lists_overlaps_as_allowed_and_keeps_the_legibility_findings() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v, text) = bleed_json(&["--scene", "bleed"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        ["low-contrast div#grey", "small-text div#tiny"]
+    );
+    assert_eq!(
+        kinds_and_ids(v["allowed"].as_array().unwrap()),
+        ["off-canvas div#edge", "text-text div#a | div#b"]
+    );
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("allowed  bleed@") && l.contains("off-canvas")),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_scene_with_only_allowed_overlaps_passes_and_the_ok_line_counts_them() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v, text) = bleed_json(&["--scene", "spectacle"]);
+    assert_eq!(code, Some(0), "{v}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(v["allowed"].as_array().unwrap().len(), 2, "{v}");
+    assert!(
+        text.starts_with("layout: ok - 1 scenes, 3 samples, 2 allowed\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_same_scene_without_allow_bleed_reports_everything_as_findings() {
+    if !has_browser() {
+        return;
+    }
+    let (code, v, _) = bleed_json(&["--scene", "plain"]);
+    assert_eq!(code, Some(1), "{v}");
+    assert_eq!(
+        kinds_and_ids(v["findings"].as_array().unwrap()),
+        [
+            "low-contrast div#grey",
+            "off-canvas div#edge",
+            "small-text div#tiny",
+            "text-text div#a | div#b",
+        ]
+    );
+    assert!(v["allowed"].as_array().unwrap().is_empty(), "{v}");
+}

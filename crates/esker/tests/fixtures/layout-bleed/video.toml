@@ -1,0 +1,15 @@
+schema = 1
+title = "Layout bleed fixture"
+size = [1280, 720]
+fps = 30
+
+[[scene]]
+id = "bleed"
+allow_bleed = true
+
+[[scene]]
+id = "plain"
+
+[[scene]]
+id = "spectacle"
+allow_bleed = true

@@ -75,6 +75,7 @@ fn resolve_cue_names_that_look_like_offsets() {
         transition_ms: None,
         tail_ms: None,
         duration: None,
+        allow_bleed: false,
         silent: false,
         words: vec![],
         breaks: vec![],
@@ -268,4 +269,28 @@ fn a_malformed_project_shape_fails_the_load_with_path_and_fix() {
     let e = Video::load(tmp.path()).unwrap_err().to_string();
     assert!(e.contains("shapes/foo.svg"), "{e}");
     assert!(e.contains("add `<!-- params:"), "{e}");
+}
+
+#[test]
+fn allow_bleed_loads_defaults_to_false_and_must_be_a_boolean() {
+    let dir = fixture("layout-bleed");
+    let video = Video::load(&dir).unwrap();
+    let flags: Vec<(&str, bool)> = video
+        .scenes
+        .iter()
+        .map(|s| (s.id.as_str(), s.allow_bleed))
+        .collect();
+    assert_eq!(
+        flags,
+        [("bleed", true), ("plain", false), ("spectacle", true)]
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    std::fs::write(
+        tmp.path().join("video.toml"),
+        toml.replacen("allow_bleed = true", "allow_bleed = \"yes\"", 1),
+    )
+    .unwrap();
+    assert!(Video::load(tmp.path()).is_err());
 }

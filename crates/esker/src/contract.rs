@@ -774,13 +774,20 @@ Reading and silencing findings:
 - Intentional overlaps (a label on a picture, stacked layers) are marked with the attribute
   data-overlap-ok on the element. It silences the element and everything inside it, for every
   kind of finding.
+- A scene that is deliberately stacked or runs type off the canvas as a whole takes
+  `allow_bleed = true` on its `[[scene]]` in video.toml instead. Prefer it to `data-overlap-ok`
+  on the scene's main element: text-text, text-media, stroke-text, off-canvas and
+  overflowing-text findings in that scene go in a separate `allowed` list (same fields and
+  kinds, an `allowed  ` prefix in text output) and do not set the exit code, while small-text,
+  low-contrast, clipped-text and clipped-shape still do. Review the `allowed` list: an accident
+  shows up there.
 - Slivers are ignored below --min-area (default 100 square pixels, about a 10 by 10 box); raise
   it to ignore more. For off-canvas it applies to the part outside the canvas.
 - Elements animating in (rise, fade, build) can overlap or sit off-canvas at time 0 or mid-way
   through an animation; the finding's times say when. Mark intended ones with data-overlap-ok.
   Transitions between scenes are not measured, only each scene alone.
 
-Exit codes: 0 clean (covered entries do not count), 1 findings, 3 unknown --scene, 4 the project
+Exit codes: 0 clean (covered and allowed entries do not count), 1 findings, 3 unknown --scene, 4 the project
 cannot load, 6 no browser. With --json the document is `esker schema layout`. The same project
 gives the same output on one machine, run after run; text widths depend on installed fonts, so
 other machines may differ slightly.
@@ -855,6 +862,12 @@ not an <img>, <canvas> or <video>; the browser's own hit test (elementsFromPoint
 text counts by its glyph box and an element with pointer-events: none is never a cover.
 Semi-transparent, partial and picture covers stay findings.
 
+Allowed: in a scene with `allow_bleed = true` in video.toml, findings of the kinds text-text,
+text-media, stroke-text, off-canvas and overflowing-text go in the `allowed` list (same fields,
+an `allowed  ` prefix in text output) and never set the exit code. They are measured the same
+way as any finding; only where they are listed changes. small-text, low-contrast, clipped-text
+and clipped-shape stay findings, and `data-overlap-ok` works as before.
+
 Text is measured line by line: each line's box is as wide as the line, so a wide block with a short
 line does not count as wide, and as tall as its glyphs (ascenders to descenders), not the font's
 full height, so lines whose baselines are 1.2 x the font size apart do not overlap. Rotated, skewed,
@@ -924,6 +937,7 @@ mod tests {
         let default = format!("default {}", crate::project::DEFAULT_TAIL_MS);
         assert!(description("RawScene", "tail_ms").contains(&default));
         assert!(description("RawScene", "duration").contains("silent"));
+        assert!(description("RawScene", "allow_bleed").contains("data-overlap-ok"));
         assert!(description("RawEffect", "at").contains("scene:cue+offset"));
         assert!(description("RawScene", "transition").contains("hard cut"));
         assert!(description("RawScene", "transition_ms").contains("700"));
@@ -1156,6 +1170,8 @@ mod tests {
         let skill = skill_text();
         for w in [
             "data-overlap-ok",
+            "allow_bleed",
+            "allowed",
             "--min-area",
             "100",
             "covered",
@@ -1171,6 +1187,7 @@ mod tests {
         for w in [
             "esker layout",
             "data-overlap-ok",
+            "allow_bleed",
             "--min-area",
             "covered",
             "clipped-shape",
