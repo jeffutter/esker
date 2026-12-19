@@ -1,0 +1,14 @@
+# 320x180 at 10 fps: two 2 s scenes with a 1 s flash into the second (20 + 20 - 10 = 30 frames).
+schema = 1
+size = [320, 180]
+fps = 10
+
+[[scene]]
+dir = "scene-a"
+duration_ms = 2000
+
+[[scene]]
+dir = "scene-b"
+duration_ms = 2000
+transition = "flash"
+transition_ms = 1000

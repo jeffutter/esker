@@ -446,7 +446,7 @@ pub(crate) struct RawBeats {
 pub(crate) struct RawScene {
     #[schemars(with = "String")]
     id: Spanned<String>,
-    /// How this scene comes in: "wipe" or "crossfade". Leave it out for a hard cut (there is no
+    /// How this scene comes in. "crossfade" (a calm blend), "wipe" (a hard edge sweeps left to right), "flash" (dip to white, for an emphatic beat), "whip" (a fast sideways slide with motion blur, for quick pacing), or "zoom" (push into the old scene and land in the new one). Leave it out for a hard cut (there is no
     /// "cut" value). Not allowed on the first scene.
     transition: Option<String>,
     /// Length of the transition in milliseconds, rounded to whole frames (default 700). Needs
@@ -723,12 +723,13 @@ impl Video {
             scene.allow_bleed = rs.allow_bleed.unwrap_or(false);
             if let Some(name) = &rs.transition {
                 let line = line_at(&src, rs.id.span().start);
-                if !matches!(name.as_str(), "wipe" | "crossfade") {
+                if crate::transition::Kind::parse(name).is_none() {
                     return Err(err(
                         &toml_path,
                         line,
                         format!(
-                            "scene {id}: unknown transition {name:?} (expected \"wipe\" or \"crossfade\")"
+                            "scene {id}: {}",
+                            crate::transition::Kind::unknown_message(name)
                         ),
                     ));
                 }

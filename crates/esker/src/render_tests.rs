@@ -664,7 +664,10 @@ fn transition_validation_rejects_bad_files() {
             "nothing to transition from",
             format!("{HEAD}[[scene]]\ndir = \"a\"\nduration_ms = 2000\ntransition = \"wipe\"\n"),
         ),
-        ("unknown transition", second("transition = \"spin\"\n")),
+        (
+            "\"flash\", \"whip\" or \"zoom\"; leave `transition` out for a hard cut",
+            second("transition = \"spin\"\n"),
+        ),
         (
             "take",
             // 700 ms is 21 frames at 30 fps; the second scene has 15.
@@ -712,6 +715,21 @@ async fn crossfade_fixture_has_zero_differing_frames_across_workers_reruns_and_s
     check_zero_differing_frames(&transition_fixtures().join("crossfade.toml")).await;
 }
 
+#[tokio::test]
+async fn flash_fixture_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&transition_fixtures().join("flash.toml")).await;
+}
+
+#[tokio::test]
+async fn whip_fixture_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&transition_fixtures().join("whip.toml")).await;
+}
+
+#[tokio::test]
+async fn zoom_fixture_has_zero_differing_frames_across_workers_reruns_and_shuffles() {
+    check_zero_differing_frames(&transition_fixtures().join("zoom.toml")).await;
+}
+
 /// The overlap frames are exactly the composite of the cut render's outgoing and incoming
 /// frames; the plain frames around them are untouched.
 #[tokio::test]
@@ -720,7 +738,7 @@ async fn transition_frames_are_the_composite_of_the_cut_frames() {
     let Some(env) = env() else { return };
     let cut = render_frames(&env, &transition_fixtures().join("cut.toml")).await;
     assert_eq!(cut.len(), 40);
-    for (name, kind) in [("wipe", Kind::Wipe), ("crossfade", Kind::Crossfade)] {
+    for (name, kind) in Kind::ALL {
         let got = render_frames(&env, &transition_fixtures().join(format!("{name}.toml"))).await;
         assert_eq!(got.len(), 30, "{name}: sum of scenes minus overlap");
         for i in 0..10 {

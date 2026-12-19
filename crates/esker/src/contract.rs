@@ -561,12 +561,14 @@ and work out the timing themselves; you do not write a timing file.
   time. Mark names cannot contain `:`, so a mark named "beat" or "bar-2" is still a mark. Without
   `[beats]` these forms are an error. A change of bpm, beats_per_bar or offset_ms, or anything
   that moves the scene's start, re-renders the scenes it touches.
-- Each take plays where its scene starts. A transition (`transition = "crossfade"` or "wipe",
+- Each take plays where its scene starts. A transition (`transition = "crossfade"`, "wipe", "flash", "whip" or "zoom",
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
   cue times of `[[effect]]` entries move with it; you never add the overlap yourself.
   A scene with no `transition` is a hard cut: it starts when the previous scene ends, with no
-  overlap. The only values are "crossfade" and "wipe"; there is no "cut" value (it is an error),
+  overlap. The values are "crossfade" (a calm blend), "wipe" (a hard edge sweeps left to right), "flash"
+  (dips to white: an emphatic beat), "whip" (fast sideways slide with motion blur: quick pacing)
+  and "zoom" (pushes into the old scene and lands in the new one); there is no "cut" value (it is an error),
   and `transition_ms` without `transition` is an error.
 - Each take is brought to one speech loudness (-20 LUFS) inside the mix, so scenes do not jump
   in level; the take files are not changed, so word times and cues hold. A speech leveller also
@@ -639,7 +641,7 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
   [[scene]]
   dir = "scenes/middle"
   duration_ms = 4000
-  transition = "crossfade"    # or "wipe"; leave it out for a hard cut; not allowed on the first scene
+  transition = "crossfade"    # or "wipe", "flash", "whip", "zoom"; leave it out for a hard cut; not allowed on the first scene
   transition_ms = 700         # default 700; rounded to whole frames
 
   [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)

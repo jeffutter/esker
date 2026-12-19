@@ -13,6 +13,18 @@
 //! - `Crossfade`: every channel is `(a * (256 - w) + b * w + 128) >> 8` with `w =
 //!   round(progress * 256)`, `a` outgoing and `b` incoming. Integer arithmetic only.
 //!
+//! - `Flash`: the first half fades the outgoing frame to white and the second fades white to the
+//!   incoming one, with the crossfade blend (`w = round(2 * progress * 256)` in the first half,
+//!   `round((2 * progress - 1) * 256)` in the second; white is 255 in RGB). Alpha is the crossfade
+//!   of the two frames' alpha.
+//! - `Whip`: the outgoing and incoming frames sit side by side and the pair slides left by
+//!   `round(ease(progress) * width)` columns. Each row is then box-blurred horizontally (edges
+//!   clamped) with radius `round(0.06 * width * 4 * progress * (1 - progress))`, so the blur peaks
+//!   mid-slide and vanishes at the ends. Integer prefix sums only.
+//! - `Zoom`: with `q = ease(progress)`, the outgoing frame is scaled about the centre by `1 + q/2`
+//!   and the incoming frame by `1 + (1 - q)/2` (16.16 fixed point, nearest-neighbour), and the two
+//!   are crossfaded with `w = clamp((q - 0.4) / 0.2, 0, 1)` so the swap happens around the middle.
+//!
 //! Output is 8-bit RGB or RGBA (the colour type of the incoming frame) with fixed encoder
 //! settings, so the bytes are stable.
 
@@ -22,16 +34,88 @@ use std::io::Cursor;
 pub enum Kind {
     Wipe,
     Crossfade,
+    Flash,
+    Whip,
+    Zoom,
 }
 
 impl Kind {
+    /// Every transition name, the one list the parser and the error message are built from.
+    pub const ALL: [(&'static str, Kind); 5] = [
+        ("wipe", Kind::Wipe),
+        ("crossfade", Kind::Crossfade),
+        ("flash", Kind::Flash),
+        ("whip", Kind::Whip),
+        ("zoom", Kind::Zoom),
+    ];
+
     pub fn parse(name: &str) -> Option<Kind> {
-        match name {
-            "wipe" => Some(Kind::Wipe),
-            "crossfade" => Some(Kind::Crossfade),
-            _ => None,
+        Self::ALL.iter().find(|(n, _)| *n == name).map(|&(_, k)| k)
+    }
+
+    /// The error for an unknown `transition` value.
+    pub fn unknown_message(name: &str) -> String {
+        let names: Vec<String> = Self::ALL.iter().map(|(n, _)| format!("{n:?}")).collect();
+        let (last, rest) = names.split_last().expect("ALL is not empty");
+        format!(
+            "unknown transition {name:?} (expected {} or {last}; leave `transition` out for a hard cut)",
+            rest.join(", ")
+        )
+    }
+}
+
+/// `(a * (256 - w) + b * w + 128) >> 8`, the crossfade blend of one channel.
+fn blend(a: u8, b: u8, w: u32) -> u8 {
+    ((a as u32 * (256 - w) + b as u32 * w + 128) >> 8) as u8
+}
+
+/// Horizontal box blur of every row with clamped edges, by prefix sums.
+fn box_blur_rows(data: &mut [u8], width: usize, channels: usize, r: usize) {
+    if r == 0 {
+        return;
+    }
+    let row_len = width * channels;
+    let mut prefix = vec![0u32; (width + 1) * channels];
+    for row in data.chunks_mut(row_len) {
+        for x in 0..width {
+            for c in 0..channels {
+                prefix[(x + 1) * channels + c] =
+                    prefix[x * channels + c] + row[x * channels + c] as u32;
+            }
+        }
+        for x in 0..width {
+            let (lo, hi) = (x.saturating_sub(r), (x + r + 1).min(width));
+            let count = (hi - lo) as u32;
+            for c in 0..channels {
+                let sum = prefix[hi * channels + c] - prefix[lo * channels + c];
+                row[x * channels + c] = ((sum + count / 2) / count) as u8;
+            }
         }
     }
+}
+
+/// `data` scaled about its centre by `scale` (16.16 fixed point, at least 1.0), nearest-neighbour.
+fn scale_about_centre(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    channels: usize,
+    scale: i64,
+) -> Vec<u8> {
+    let mut out = vec![0u8; data.len()];
+    let src = |d: usize, len: usize| -> usize {
+        let half = (2 * d as i64 + 1 - len as i64) * 65536 / scale;
+        ((len as i64 + half - 1).div_euclid(2)).clamp(0, len as i64 - 1) as usize
+    };
+    let xs: Vec<usize> = (0..width).map(|x| src(x, width)).collect();
+    for y in 0..height {
+        let sy = src(y, height);
+        for (x, &sx) in xs.iter().enumerate() {
+            let (o, i) = ((y * width + x) * channels, (sy * width + sx) * channels);
+            out[o..o + channels].copy_from_slice(&data[i..i + channels]);
+        }
+    }
+    out
 }
 
 /// `cubic-bezier(0.45, 0, 0.25, 1)` at `x` in 0..=1, by bisection on the x curve (fixed
@@ -158,7 +242,60 @@ pub fn composite(
         Kind::Crossfade => {
             let w = (progress * 256.0).round() as u32;
             for (o, (&x, &y)) in out.iter_mut().zip(a_data.iter().zip(b_data.iter())) {
-                *o = ((x as u32 * (256 - w) + y as u32 * w + 128) >> 8) as u8;
+                *o = blend(x, y, w);
+            }
+        }
+        Kind::Flash => {
+            let (width, height) = (b.width as usize, b.height as usize);
+            let first_half = progress < 0.5;
+            let w = if first_half {
+                (progress * 2.0 * 256.0).round() as u32
+            } else {
+                ((progress * 2.0 - 1.0) * 256.0).round() as u32
+            };
+            let alpha_w = (progress * 256.0).round() as u32;
+            for i in 0..width * height {
+                for c in 0..channels {
+                    let k = i * channels + c;
+                    out[k] = if c == 3 {
+                        blend(a_data[k], b_data[k], alpha_w)
+                    } else if first_half {
+                        blend(a_data[k], 255, w)
+                    } else {
+                        blend(255, b_data[k], w)
+                    };
+                }
+            }
+        }
+        Kind::Whip => {
+            let (width, height) = (b.width as usize, b.height as usize);
+            let offset = (ease(progress) * width as f64).round() as usize;
+            let row = width * channels;
+            for y in 0..height {
+                let (a_row, b_row) = (&a_data[y * row..][..row], &b_data[y * row..][..row]);
+                let o = &mut out[y * row..][..row];
+                let keep = (width - offset) * channels;
+                o[..keep].copy_from_slice(&a_row[offset * channels..]);
+                o[keep..].copy_from_slice(&b_row[..offset * channels]);
+            }
+            let r = (0.06 * width as f64 * 4.0 * progress * (1.0 - progress)).round() as usize;
+            box_blur_rows(&mut out, width, channels, r);
+        }
+        Kind::Zoom => {
+            let (width, height) = (b.width as usize, b.height as usize);
+            let q = ease(progress);
+            let fixed = |s: f64| (s * 65536.0).round() as i64;
+            let za = scale_about_centre(&a_data, width, height, channels, fixed(1.0 + q * 0.5));
+            let zb = scale_about_centre(
+                b_data,
+                width,
+                height,
+                channels,
+                fixed(1.0 + (1.0 - q) * 0.5),
+            );
+            let w = (((q - 0.4) / 0.2).clamp(0.0, 1.0) * 256.0).round() as u32;
+            for (o, (&x, &y)) in out.iter_mut().zip(za.iter().zip(zb.iter())) {
+                *o = blend(x, y, w);
             }
         }
     }

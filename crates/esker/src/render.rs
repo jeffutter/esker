@@ -43,7 +43,7 @@
 //! [[scene]]
 //! dir = "next"
 //! duration_ms = 4000
-//! transition = "wipe"          # or "crossfade"
+//! transition = "wipe"          # or "crossfade", "flash", "whip", "zoom"
 //! transition_ms = 700          # default; rounded to whole frames
 //! ```
 //!
@@ -193,7 +193,7 @@ pub struct RawBed {
 pub struct RawScene {
     dir: PathBuf,
     duration_ms: u64,
-    /// How this scene comes in: "wipe" or "crossfade". Leave it out for a hard cut (there is no
+    /// How this scene comes in. "crossfade" (a calm blend), "wipe" (a hard edge sweeps left to right), "flash" (dip to white, for an emphatic beat), "whip" (a fast sideways slide with motion blur, for quick pacing), or "zoom" (push into the old scene and land in the new one). Leave it out for a hard cut (there is no
     /// "cut" value). Not allowed on the first scene.
     transition: Option<String>,
     /// Length of the transition in milliseconds, rounded to whole frames (default 700). Needs
@@ -252,11 +252,8 @@ fn build_scenes(fps: u32, specs: &[SceneSpec]) -> Result<Vec<SceneTiming>, Strin
                 (None, 0)
             }
             Some(name) => {
-                let kind = Kind::parse(name).ok_or_else(|| {
-                    format!(
-                        "scene {n}: unknown transition {name:?} (expected \"wipe\" or \"crossfade\")"
-                    )
-                })?;
+                let kind = Kind::parse(name)
+                    .ok_or_else(|| format!("scene {n}: {}", Kind::unknown_message(name)))?;
                 if n == 0 {
                     return Err("scene 0: the first scene has nothing to transition from".into());
                 }
