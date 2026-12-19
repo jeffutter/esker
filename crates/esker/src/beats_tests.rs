@@ -515,3 +515,39 @@ fn a_music_bed_at_a_beat_resolves_against_its_scenes_start() {
     let e = bad("at = \"nowhere:1s\"");
     assert!(e.contains("unknown scene"), "{e}");
 }
+
+#[test]
+fn a_negative_offset_on_a_beat_position_is_judged_against_the_scenes_real_first_beat() {
+    // Scene a's first beat is 300 ms in, so beat:1-200ms is 100 ms in: valid.
+    let (_t, dir) = positions_project("bpm = 120");
+    put(&dir, "audio/tick.wav", tone_wav(100));
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    put(
+        &dir,
+        "video.toml",
+        format!(
+            "{toml}\n[[effect]]\nfile = \"audio/tick.wav\"\nat = \"a:beat:1-200ms\"\n\n[[music]]\nfile = \"audio/tick.wav\"\nat = \"a:beat:1-200ms\"\n"
+        ),
+    );
+    let video = Video::load(&dir).unwrap();
+    let d = scene_durations(&dir, &video).unwrap();
+    let plan = crate::mix::AudioPlan::from_video(&dir, &video, &d.ms, None).unwrap();
+    assert_eq!(plan.effects[0].at_ms, 1700 + 100);
+    assert_eq!(plan.music[0].start_ms, 1700 + 100);
+
+    // Scene n starts at 0 with its first beat at 0: the position is before the scene.
+    put(
+        &dir,
+        "video.toml",
+        format!("{toml}\n[[effect]]\nfile = \"audio/tick.wav\"\nat = \"n:beat:1-200ms\"\n"),
+    );
+    let video = Video::load(&dir).unwrap();
+    let d = scene_durations(&dir, &video).unwrap();
+    let e = crate::mix::AudioPlan::from_video(&dir, &video, &d.ms, None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("beat:1-200ms") && e.contains("before the start"),
+        "{e}"
+    );
+}

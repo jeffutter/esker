@@ -748,9 +748,16 @@ impl Video {
 
         let style = resolve_style(dir, &raw, &src, &toml_path)?;
 
-        // A beat position needs the scene's start, known only once takes are measured, so it is
-        // checked here against a grid starting at 0 and resolved when the plan is built.
-        let check_grid = beats.as_ref().map(|b| b.grid_for(0, raw.fps));
+        // A beat position needs the scene's start, known only once takes are measured, so here
+        // only its syntax is checked and it is resolved when the plan is built. The grid used
+        // puts every beat far from the start, so a negative offset is not judged against a
+        // start of 0 (a scene's real first beat may be well after its start).
+        let check_grid = beats.as_ref().map(|b| BeatGrid {
+            first_beat_ms: 1e9,
+            first_downbeat_ms: 1e9,
+            beat_ms: 60_000.0 / b.bpm,
+            beats_per_bar: b.beats_per_bar,
+        });
         let parse_at = |what: &str,
                         at: &Spanned<String>|
          -> Result<(String, Ms, Option<String>), ProjectError> {
