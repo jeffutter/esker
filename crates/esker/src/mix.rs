@@ -66,7 +66,8 @@ pub struct Bed {
     pub to_ms: Option<Ms>,
     /// Fade-in length (default 500 ms).
     pub fade_in_ms: Option<Ms>,
-    /// Fade-out length (default 1000 ms, and only when the bed plays for 2 s or more).
+    /// Fade-out length (default 1000 ms, and only when the bed is heard for 2 s or more). It
+    /// ends where the bed stops being heard: its part's end, or the video's if that is first.
     pub fade_out_ms: Option<Ms>,
 }
 
@@ -150,9 +151,21 @@ impl Bed {
     }
 }
 
+/// How long a bed is heard: its part of the file (`from_ms` to `to_ms`), cut off after
+/// `open_len`, the time from the bed's start to the end of the video. Either limit may be
+/// unknown; None when both are. `to_ms`, when given, must be after `from_ms`.
+fn heard_ms(from_ms: Ms, to_ms: Option<Ms>, open_len: Option<Ms>) -> Option<Ms> {
+    to_ms
+        .map(|to| to - from_ms)
+        .into_iter()
+        .chain(open_len)
+        .min()
+}
+
 /// The checks on a bed's part of the file and its fades that need nothing else: `to_ms` after
-/// `from_ms`, and the explicit fades fitting in what plays. `open_len` is how long an
-/// open-ended bed plays (None when not yet known). Errors name the bed.
+/// `from_ms`, and the explicit fades fitting in what is heard. `open_len` is the time from the
+/// bed's start to the end of the video (None when not yet known, and then only the part is
+/// checked). Errors name the bed.
 pub(crate) fn check_bed_part(
     name: &str,
     from_ms: Ms,
@@ -168,10 +181,7 @@ pub(crate) fn check_bed_part(
             "music \"{name}\": to_ms {to} must be after from_ms {from_ms}"
         ));
     }
-    let played = match to_ms {
-        Some(to) => Some(to - from_ms),
-        None => open_len,
-    };
+    let played = heard_ms(from_ms, to_ms, open_len);
     let fades = fade_in_ms.unwrap_or(0) + fade_out_ms.unwrap_or(0);
     if let Some(played) = played
         && fades > played
@@ -638,12 +648,11 @@ fn mix_graph(plan: &AudioPlan) -> String {
 }
 
 /// One bed with a start, a part of the file, or its own fades: trim to the part, bound it to
-/// its window, fade inside the window, then delay it to its start on the video timeline.
+/// its window, fade inside what is heard of the window, then delay it to its start on the video
+/// timeline.
 fn placed_bed(b: &Bed, i: usize, fmt: &str, total_ms: Ms) -> String {
-    let len = match b.to_ms {
-        Some(to) => to - b.from_ms,
-        None => total_ms.saturating_sub(b.start_ms),
-    };
+    let open_len = total_ms.saturating_sub(b.start_ms);
+    let len = heard_ms(b.from_ms, b.to_ms, Some(open_len)).unwrap_or(open_len);
     let mut f = format!("[{i}:a]{fmt},volume={}dB", b.gain_db);
     if b.from_ms > 0 || b.to_ms.is_some() {
         f.push_str(&format!(",atrim=start={}", secs(b.from_ms)));

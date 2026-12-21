@@ -183,8 +183,9 @@ pub struct RawBed {
     to_ms: Option<u64>,
     /// Fade-in length in milliseconds (default 500).
     fade_in_ms: Option<u64>,
-    /// Fade-out length in milliseconds (default 1000, only when the bed plays 2 s or more).
-    /// fade_in_ms plus fade_out_ms must fit in what plays.
+    /// Fade-out length in milliseconds (default 1000, only when the bed is heard for 2 s or
+    /// more). A bed cut off by the end of the video fades out there. fade_in_ms plus
+    /// fade_out_ms must fit in what is heard in the video.
     fade_out_ms: Option<u64>,
 }
 

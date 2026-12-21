@@ -635,6 +635,34 @@ fn placed_beds_still_duck_under_narration() {
 }
 
 #[test]
+fn a_part_cut_off_by_the_video_end_fades_out_there() {
+    let Some(ff) = ffmpeg() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    synth(&ff, &tmp.path().join("a.wav"), "sine=f=440:d=4:r=48000");
+    let out = tmp.path().join("mix.wav");
+    // (video length, bed start): the 3000 ms part runs past the end in both.
+    for (total, start) in [(2000, 0), (3000, 1000)] {
+        for fade_out in [None, Some(1000)] {
+            let bed = placed(tmp.path().join("a.wav"), |b| {
+                b.start_ms = start;
+                b.to_ms = Some(3000);
+                b.fade_out_ms = fade_out;
+            });
+            bed.validate(total).unwrap();
+            mix(&music_plan(total, vec![], vec![bed]), &ff, &out).unwrap();
+            let a = decode(&ff, &out, "anull");
+            let end = total as f64 / 1000.0;
+            let full = rms_db(&a, end - 1.4, end - 1.1);
+            let last = rms_db(&a, end - 0.1, end);
+            assert!(
+                full - last > 15.0,
+                "start {start}, fade_out {fade_out:?}: {full} -> {last}"
+            );
+        }
+    }
+}
+
+#[test]
 fn impossible_bed_values_are_refused_and_name_the_bed() {
     let Some(ff) = ffmpeg() else { return };
     let tmp = tempfile::tempdir().unwrap();
@@ -644,7 +672,7 @@ fn impossible_bed_values_are_refused_and_name_the_bed() {
         f(&mut b);
         b.validate(10_000).unwrap_err().to_string()
     };
-    let cases: [(&str, String); 5] = [
+    let cases: [(&str, String); 6] = [
         (
             "must be after from_ms",
             bed(&|b| {
@@ -663,6 +691,16 @@ fn impossible_bed_values_are_refused_and_name_the_bed() {
             }),
         ),
         ("after the video ends", bed(&|b| b.start_ms = 10_000)),
+        // The fades fit the 3000 ms part, but the video ends 1000 ms into it.
+        (
+            "longer than the 1000 ms it plays",
+            bed(&|b| {
+                b.start_ms = 9000;
+                b.to_ms = Some(3000);
+                b.fade_in_ms = Some(600);
+                b.fade_out_ms = Some(600);
+            }),
+        ),
     ];
     for (want, got) in cases {
         assert!(got.contains(want), "{got}");

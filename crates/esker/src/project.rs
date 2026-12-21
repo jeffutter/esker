@@ -490,9 +490,11 @@ pub(crate) struct RawMusic {
     to_ms: Option<u64>,
     /// Fade-in length in milliseconds (default 500).
     fade_in_ms: Option<u64>,
-    /// Fade-out length in milliseconds (default 1000, only when the bed plays 2 s or more).
-    /// fade_in_ms plus fade_out_ms must fit in what plays. To crossfade two beds, overlap
-    /// their windows and give the first a fade_out_ms and the second a fade_in_ms.
+    /// Fade-out length in milliseconds (default 1000, only when the bed is heard for 2 s or
+    /// more). A bed cut off by the end of the video fades out there. fade_in_ms plus
+    /// fade_out_ms must fit in what is heard in the video. To crossfade two
+    /// beds, overlap their windows and give the first a fade_out_ms and the second a
+    /// fade_in_ms.
     fade_out_ms: Option<u64>,
 }
 
