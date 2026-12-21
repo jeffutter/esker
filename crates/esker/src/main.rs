@@ -256,7 +256,7 @@ enum Command {
     /// Write frames of scenes as PNGs, or tile them into one contact sheet.
     #[belay(writes)]
     Still {
-        /// Frames to take. SCENE is an id from video.toml; TIME is scene-local: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from `<mark>` in narration.xml.
+        /// Frames to take. SCENE is an id from video.toml; TIME is scene-local: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds, or with `[beats]` in video.toml `beat:3`, `bar:2` or `bar:2+0.1s` (1-based, optional +/- offset). Cue names come from `<mark>` in narration.xml.
         #[arg(value_name = "SCENE@TIME")]
         shots: Vec<String>,
         /// Write one image of labelled tiles instead of one file per frame. With no SCENE@TIME it takes every scene at its start, every cue, midpoint and last frame, and with `[beats]` every bar downbeat (at most 32 per scene, evenly strided beyond that).

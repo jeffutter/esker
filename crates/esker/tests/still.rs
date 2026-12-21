@@ -54,6 +54,18 @@ fn first_cue(dir: &Path, scene: &str) -> String {
 }
 
 #[test]
+fn help_documents_beat_and_bar_times() {
+    let o = bin().args(["still", "--help"]).output().unwrap();
+    let text = String::from_utf8_lossy(&o.stdout);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains("with `[beats]` in video.toml `beat:3`"),
+        "{text}"
+    );
+    assert!(text.contains("`bar:2` or `bar:2+0.1s`"), "{text}");
+}
+
+#[test]
 fn writes_a_png_of_the_video_size() {
     if !has_browser() {
         return;
