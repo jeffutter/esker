@@ -249,15 +249,24 @@ async fn beats_response(scene_dir: &Path) -> axum::response::Response {
 /// (placeholder takes allowed). `None` without `[beats]` or for an unknown scene.
 fn scene_grid(project: &Path, id: &str) -> Result<Option<crate::project::BeatGrid>, String> {
     let video = crate::project::Video::load(project).map_err(|e| e.to_string())?;
+    grid_in(project, &video, id)
+}
+
+/// `scene_grid` for a `video` already loaded from `project`.
+fn grid_in(
+    project: &Path,
+    video: &crate::project::Video,
+    id: &str,
+) -> Result<Option<crate::project::BeatGrid>, String> {
     if video.beats.is_none() {
         return Ok(None);
     }
     let Some(idx) = video.scenes.iter().position(|s| s.id == id) else {
         return Ok(None);
     };
-    let d = crate::mix::scene_durations(project, &video).map_err(|e| e.to_string())?;
-    let starts = crate::mix::scene_starts(&d.ms, &crate::mix::overlaps_ms(&video));
-    Ok(crate::mix::scene_grids(&video, &starts)[idx])
+    let d = crate::mix::scene_durations(project, video).map_err(|e| e.to_string())?;
+    let starts = crate::mix::scene_starts(&d.ms, &crate::mix::overlaps_ms(video));
+    Ok(crate::mix::scene_grids(video, &starts)[idx])
 }
 
 /// The project's style name, resolved through `Video::load` so a bad style is reported the
@@ -395,8 +404,10 @@ pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or("scene directory has no name")?;
+        // Loaded once: a load reads every scene, and grid, cues and style all come from it.
+        let video = crate::project::Video::load(&project).map_err(|e| e.to_string())?;
         // Only with `[beats]`, so a project without it keeps the keys it had.
-        if let Some(grid) = scene_grid(&project, id)? {
+        if let Some(grid) = grid_in(&project, &video, id)? {
             part(
                 &mut h,
                 "beats",
@@ -405,7 +416,6 @@ pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
                     .as_bytes(),
             );
         }
-        let video = crate::project::Video::load(&project).map_err(|e| e.to_string())?;
         let cues = video
             .scenes
             .into_iter()
@@ -418,7 +428,7 @@ pub(crate) fn scene_fingerprint(scene_dir: &Path) -> Result<[u8; 32], String> {
                 .expect("cues serialize")
                 .as_bytes(),
         );
-        match crate::project::Video::load_style(&project).map_err(|e| e.to_string())? {
+        match video.style {
             None => part(&mut h, "style", b"none"),
             Some(style) => {
                 let (host, fonts) = crate::style::page_css(style.tokens_css());

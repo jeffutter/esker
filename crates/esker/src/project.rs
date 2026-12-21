@@ -710,6 +710,12 @@ impl Script {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// `Video::load` calls on this thread, for tests of how often a path loads.
+    pub(crate) static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Video {
     /// The style named in `video.toml`, resolved and validated, without loading scenes or takes.
     /// Scene pages use this so styling does not depend on narration being ready.
@@ -719,6 +725,8 @@ impl Video {
     }
 
     pub fn load(dir: &Path) -> Result<Video, ProjectError> {
+        #[cfg(test)]
+        LOADS.set(LOADS.get() + 1);
         let (raw, src, toml_path) = read_video_toml(dir)?;
         // Fail at load, not at first use, on a malformed project shape.
         crate::shapes::load_project(dir)?;

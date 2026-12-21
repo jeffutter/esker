@@ -421,6 +421,16 @@ fn a_change_of_tempo_changes_the_frame_cache_key_of_the_scenes_it_touches() {
     );
 }
 
+#[test]
+fn one_fingerprint_loads_the_project_once() {
+    for beats in ["bpm = 120", ""] {
+        let (_t, dir) = project(30, beats, &[("a", "duration = \"1s\"")]);
+        let before = crate::project::LOADS.get();
+        crate::stage::scene_fingerprint(&dir.join("scenes/a")).unwrap();
+        assert_eq!(crate::project::LOADS.get() - before, 1, "beats: {beats:?}");
+    }
+}
+
 /// The runtime's resolver and `Scene::resolve_with` return the same milliseconds. Needs a
 /// browser; skipped without ESKER_BROWSER.
 #[tokio::test]
