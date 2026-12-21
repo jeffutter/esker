@@ -937,7 +937,7 @@ fn load_beats(raw: &RawVideo, src: &str, toml_path: &Path) -> Result<Option<Beat
     }))
 }
 
-/// "<n> bar(s)" or "<n> beat(s)" as a number of beats; `None` when the text is not that form.
+/// `<n> bar(s)` or `<n> beat(s)` as a number of beats; `None` when the text is not that form.
 fn parse_beat_length(text: &str, beats_per_bar: u32) -> Option<f64> {
     let text = text.trim();
     let at = text.find(|c: char| c.is_alphabetic())?;
