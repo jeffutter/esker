@@ -749,6 +749,7 @@ Config file, first that applies:
   kept; word times change, and marks resolve against the new ones. A provider with a fixed seed
   can return the same audio: then change the seed (which makes every take stale) or edit the
   narration. With the `file` provider, record again and then force.
+- `--scene ID` on a silent scene reports `silent` (nothing to voice) and exits 0.
 - With no config or no voice in video.toml, `esker voice` exits 2 (usage). The placeholder takes that
   `init` writes still render; say that no real narration was produced.
 "#;

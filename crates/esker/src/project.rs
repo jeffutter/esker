@@ -602,6 +602,8 @@ pub struct SceneScript {
 pub struct Script {
     pub voice: Option<String>,
     pub scenes: Vec<SceneScript>,
+    /// Ids of the scenes with no speech, in `video.toml` order.
+    pub silent: Vec<String>,
 }
 
 /// The spoken text of a narration as segments: words between `<break>`s, each with the pause
@@ -667,6 +669,7 @@ impl Script {
         let (raw, src, toml_path) = read_video_toml(dir)?;
         let beats = load_beats(&raw, &src, &toml_path)?;
         let mut scenes = Vec::new();
+        let mut silent = Vec::new();
         for rs in &raw.scene {
             let id = rs.id.get_ref().as_str();
             let line = line_at(&src, rs.id.span().start);
@@ -674,6 +677,7 @@ impl Script {
             let Some((narration, xml_path)) =
                 read_scene_narration(dir, id, duration.is_some(), &toml_path, line)?
             else {
+                silent.push(id.to_string());
                 continue;
             };
             let segments = narration_segments(&narration);
@@ -688,6 +692,7 @@ impl Script {
         Ok(Script {
             voice: raw.voice,
             scenes,
+            silent,
         })
     }
 }

@@ -797,7 +797,8 @@ fn generate(dir: &Path, scene: &SceneScript, voice: &Voice, env: &Env) -> Result
 #[derive(Debug, serde::Serialize, schemars::JsonSchema)]
 pub struct SceneReport {
     pub scene: String,
-    /// `generated` after a run; `fresh`, `stale` or `missing` for a dry run or an untouched take.
+    /// `generated` after a run; `fresh`, `stale` or `missing` for a dry run or an untouched take;
+    /// `silent` for a silent scene named by `--scene`, which has nothing to voice.
     pub status: String,
 }
 
@@ -819,6 +820,13 @@ pub fn run(
     if let Some(id) = only_scene
         && !script.scenes.iter().any(|s| s.id == id)
     {
+        // Answered before the voice is looked up: a silent scene needs none.
+        if script.silent.iter().any(|s| s == id) {
+            return Ok(vec![SceneReport {
+                scene: id.to_string(),
+                status: "silent".into(),
+            }]);
+        }
         return fail(
             Category::NotFound,
             format!("no scene \"{id}\" in video.toml"),
@@ -870,7 +878,12 @@ pub fn orphan_warnings(dir: &Path) -> Vec<String> {
     let Ok(script) = Script::load(dir) else {
         return Vec::new();
     };
-    let ids: Vec<String> = script.scenes.iter().map(|s| s.id.clone()).collect();
+    let ids: Vec<String> = script
+        .scenes
+        .iter()
+        .map(|s| s.id.clone())
+        .chain(script.silent)
+        .collect();
     crate::project::orphan_takes(dir, &ids)
         .iter()
         .map(|t| crate::project::orphan_warning(t))

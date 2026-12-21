@@ -659,9 +659,19 @@ fn voice_command(
     };
     let text: String = report
         .iter()
-        .map(|r| format!("{}: {}\n", r.scene, r.status))
+        .map(|r| {
+            let note = if r.status == "silent" {
+                ", nothing to voice"
+            } else {
+                ""
+            };
+            format!("{}: {}{note}\n", r.scene, r.status)
+        })
         .collect();
-    let stale = dry_run && report.iter().any(|r| r.status != "fresh");
+    let stale = dry_run
+        && report
+            .iter()
+            .any(|r| !matches!(r.status.as_str(), "fresh" | "silent"));
     Ok(Output::done(report, text).status(stale).warnings(warnings))
 }
 

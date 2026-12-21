@@ -164,6 +164,46 @@ fn force_makes_one_fresh_take_again_and_needs_a_scene() {
 }
 
 #[test]
+fn a_silent_scene_has_nothing_to_voice_and_an_unknown_one_is_not_found() {
+    // No ffmpeg gate: none of this reaches the provider.
+    let p = Project::new("/nonexistent/provider");
+    let toml = p.dir.join("video.toml");
+    let mut text = std::fs::read_to_string(&toml).unwrap();
+    text.push_str("\n[[scene]]\nid = \"b\"\nduration = \"2s\"\n");
+    std::fs::write(&toml, text).unwrap();
+    std::fs::create_dir_all(p.dir.join("takes")).unwrap();
+    std::fs::write(p.dir.join("takes/b.words.json"), "{}").unwrap();
+
+    for args in [
+        &["--scene", "b"][..],
+        &["--scene", "b", "--dry-run"],
+        &["--scene", "b", "--force"],
+    ] {
+        let out = p.voice(args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "b: silent, nothing to voice\n"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("has no scene"), "{stderr}");
+    }
+
+    let out = p.voice(&["--scene", "nope", "--json"]);
+    assert!(!out.status.success());
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        all.contains("not_found") && all.contains("no scene \\\"nope\\\" in video.toml"),
+        "{all}"
+    );
+    assert_eq!(p.calls(), 0);
+}
+
+#[test]
 fn unreachable_provider_is_unavailable_and_unknown_voice_is_usage() {
     let p = Project::new("/nonexistent/provider");
     let out = p.voice(&[]);
