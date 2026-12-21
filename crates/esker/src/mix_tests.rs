@@ -6,9 +6,9 @@
 use crate::doctor;
 use crate::mix::{
     AudioPlan, Bed, Cue, DEFAULT_TARGET_LUFS, Narration, TRUE_PEAK_DBTP, frame_rounded_ms, measure,
-    mix, scene_starts,
+    mix, scene_durations, scene_starts,
 };
-use crate::project::{Scene, Video};
+use crate::project::{Length, Scene, Video};
 use crate::render::{Options, Output, Timing, render};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -150,7 +150,7 @@ fn filtergraph_snapshot() {
     let graph = crate::mix::graph_for_test(&small_plan());
     let expected = [
         "[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=1000|1000[n0]",
-        "[n0]amix=inputs=1:normalize=0:duration=longest,asplit=2[nar][key0];[key0]asetnsamples=n=1024:p=0[key]",
+        "[n0]amix=inputs=1:normalize=0:duration=longest,asplit=2[nar][key0];[key0]apad=whole_dur=8.000,asetnsamples=n=1024:p=0[key]",
         "[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-6dB,asetpts=N/SR/TB,atrim=end=8.000,afade=t=in:d=0.5,afade=t=out:st=7.000:d=1[m1]",
         "[m1]amix=inputs=1:normalize=0:duration=longest,asetnsamples=n=1024:p=0[beds]",
         "[beds][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400:makeup=1[duck]",
@@ -698,4 +698,66 @@ fn an_open_ended_bed_from_an_offset_loops_only_that_part() {
             rms_db(&a, from, to)
         );
     }
+}
+
+// ---- music after the last take ----
+
+/// Mixes `v` with `nar1.wav` (2 s) as the take of scene `a`, the only narrated one, and
+/// checks what holds for any such video: the mix is exactly as long as the video, the bed is
+/// ducked under the take, and afterwards it comes back and plays into its closing fade.
+fn assert_bed_outlasts_the_narration(ff: &Path, mut v: Video) {
+    // Loud enough that the narration noise in the bed's band does not hide the ducking.
+    v.music[0].gain_db = Some(-6.0);
+    let v = &v;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    gen_inputs(ff, dir);
+    for (from, to) in [("nar1.wav", "takes/a.wav"), ("bed.wav", "audio/bed.wav")] {
+        std::fs::create_dir_all(dir.join(to).parent().unwrap()).unwrap();
+        std::fs::copy(dir.join(from), dir.join(to)).unwrap();
+    }
+    let durations = scene_durations(dir, v).unwrap();
+    let plan = AudioPlan::from_video(dir, v, &durations.ms, None).unwrap();
+    let out = dir.join("mix.wav");
+    mix(&plan, ff, &out).unwrap();
+
+    let bed = decode(ff, &out, "bandpass=f=220:width_type=h:w=20");
+    let total_s = plan.total_ms as f64 / 1000.0;
+    let want = plan.total_ms as usize * 48;
+    assert!(
+        bed.len().abs_diff(want) <= 1,
+        "{} samples, want {want}",
+        bed.len()
+    );
+    // The take runs 0-2 s. From 3.5 s the 400 ms release is well over.
+    let ducked = rms_db(&bed, 1.0, 1.8);
+    let after = rms_db(&bed, 3.5, 3.9);
+    let late = rms_db(&bed, total_s - 1.4, total_s - 1.1);
+    assert!(after > ducked + 6.0, "after {after:.1}, ducked {ducked:.1}");
+    assert!(
+        (after - late).abs() <= 2.0,
+        "after {after:.1}, late {late:.1}"
+    );
+    let fading = rms_db(&bed, total_s - 0.9, total_s - 0.7);
+    let end = rms_db(&bed, total_s - 0.2, total_s);
+    assert!(fading > late - 6.0, "fading {fading:.1}, late {late:.1}");
+    assert!(end < fading - 6.0, "end {end:.1}, fading {fading:.1}");
+}
+
+#[test]
+fn music_plays_on_through_a_silent_scene_after_the_narration() {
+    let Some(ff) = ffmpeg() else { return };
+    let mut v = video(vec![]);
+    v.scenes[1].silent = true;
+    v.scenes[1].duration = Some(Length::Ms(10_000));
+    assert_bed_outlasts_the_narration(&ff, v);
+}
+
+#[test]
+fn music_plays_on_through_a_long_tail_after_the_last_take() {
+    let Some(ff) = ffmpeg() else { return };
+    let mut v = video(vec![]);
+    v.scenes.truncate(1);
+    v.scenes[0].tail_ms = Some(4000);
+    assert_bed_outlasts_the_narration(&ff, v);
 }

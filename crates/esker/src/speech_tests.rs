@@ -2,7 +2,7 @@
 //! the tests are skipped with a message when ffmpeg is missing.
 
 use crate::doctor;
-use crate::mix::{AudioPlan, Narration, TRUE_PEAK_DBTP, measure, mix};
+use crate::mix::{AudioPlan, Bed, Narration, TRUE_PEAK_DBTP, measure, mix};
 use crate::project::Video;
 use crate::speech::{JUMP_WARN_DB, TakeLevel, jump_fixes, level};
 use sha2::{Digest, Sha256};
@@ -221,12 +221,11 @@ fn silent_and_very_short_takes_mix_and_report_minus_70() {
             assert_eq!(l.source_lufs, -70.0, "{name}");
             assert_eq!(decode(&ff, &copy).len(), decode(&ff, &take).len(), "{name}");
         }
-        let r = mix(
-            &narration_plan(&[(&take, 0)], 2000),
-            &ff,
-            &tmp.path().join("m.wav"),
-        );
-        r.unwrap();
+        let mut plan = narration_plan(&[(&take, 0)], 2000);
+        mix(&plan, &ff, &tmp.path().join("m.wav")).unwrap();
+        // With a bed the take also keys the ducking.
+        plan.music = vec![Bed::new(tmp.path().join("silent.wav"), 0.0)];
+        mix(&plan, &ff, &tmp.path().join("m.wav")).unwrap();
     }
 }
 

@@ -562,9 +562,16 @@ fn mix_graph(plan: &AudioPlan) -> String {
             labels.push_str(&format!("[n{i}]"));
             i += 1;
         }
-        parts.push(format!(
-            "{labels}amix=inputs={n_nar}:normalize=0:duration=longest,asplit=2[nar][key0];[key0]asetnsamples=n=1024:p=0[key]"
-        ));
+        let bus = format!("{labels}amix=inputs={n_nar}:normalize=0:duration=longest");
+        parts.push(if plan.music.is_empty() {
+            format!("{bus}[nar]")
+        } else {
+            // The beds are ducked by a copy of the narration. sidechaincompress ends its
+            // output when that key ends, so the key must last as long as the video.
+            format!(
+                "{bus},asplit=2[nar][key0];[key0]apad=whole_dur={total},asetnsamples=n=1024:p=0[key]"
+            )
+        });
         buses.push("[nar]");
     }
 
@@ -627,10 +634,6 @@ fn mix_graph(plan: &AudioPlan) -> String {
         "{}amix=inputs={n}:normalize=0:duration=longest,asetpts=N/SR/TB,apad=whole_dur={total},atrim=end={total}[mix]",
         buses.join("")
     ));
-    // A narration bus that nothing keys still needs a sink when there is no music.
-    if n_nar > 0 && plan.music.is_empty() {
-        parts.push("[key]anullsink".into());
-    }
     parts.join(";")
 }
 
