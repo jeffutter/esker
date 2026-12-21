@@ -92,15 +92,6 @@ impl Bed {
         self.to_ms.is_none() && self.from_ms == 0
     }
 
-    /// A bed with none of the placement fields: the graph it gets is the one beds always had.
-    fn is_plain(&self) -> bool {
-        self.start_ms == 0
-            && self.from_ms == 0
-            && self.to_ms.is_none()
-            && self.fade_in_ms.is_none()
-            && self.fade_out_ms.is_none()
-    }
-
     fn name(&self) -> String {
         self.path.file_name().map_or_else(
             || self.path.display().to_string(),
@@ -584,21 +575,9 @@ fn mix_graph(plan: &AudioPlan) -> String {
 
     if !plan.music.is_empty() {
         let mut labels = String::new();
-        let fade_out = if plan.total_ms >= 2000 {
-            format!(",afade=t=out:st={}:d=1", secs(plan.total_ms - 1000))
-        } else {
-            String::new()
-        };
         let n_mus = plan.music.len();
         for b in &plan.music {
-            if b.is_plain() {
-                parts.push(format!(
-                    "[{i}:a]{fmt},volume={g}dB,asetpts=N/SR/TB,atrim=end={total},afade=t=in:d=0.5{fade_out}[m{i}]",
-                    g = b.gain_db
-                ));
-            } else {
-                parts.push(placed_bed(b, i, &fmt, plan.total_ms));
-            }
+            parts.push(bed_chain(b, i, &fmt, plan.total_ms));
             labels.push_str(&format!("[m{i}]"));
             i += 1;
         }
@@ -644,10 +623,10 @@ fn mix_graph(plan: &AudioPlan) -> String {
     parts.join(";")
 }
 
-/// One bed with a start, a part of the file, or its own fades: trim to the part, bound it to
-/// its window, fade inside what is heard of the window, then delay it to its start on the video
-/// timeline.
-fn placed_bed(b: &Bed, i: usize, fmt: &str, total_ms: Ms) -> String {
+/// One music bed: trim to its part of the file, bound it to its window, fade inside what is
+/// heard of the window, then delay it to its start on the video timeline. A bed with none of
+/// the placement fields has the whole video as its window.
+fn bed_chain(b: &Bed, i: usize, fmt: &str, total_ms: Ms) -> String {
     let open_len = total_ms.saturating_sub(b.start_ms);
     let len = heard_ms(b.from_ms, b.to_ms, Some(open_len)).unwrap_or(open_len);
     let mut f = format!("[{i}:a]{fmt},volume={}dB", b.gain_db);

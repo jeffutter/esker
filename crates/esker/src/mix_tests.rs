@@ -151,7 +151,7 @@ fn filtergraph_snapshot() {
     let expected = [
         "[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=1000|1000[n0]",
         "[n0]amix=inputs=1:normalize=0:duration=longest,asplit=2[nar][key0];[key0]apad=whole_dur=8.000,asetnsamples=n=1024:p=0[key]",
-        "[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-6dB,asetpts=N/SR/TB,atrim=end=8.000,afade=t=in:d=0.5,afade=t=out:st=7.000:d=1[m1]",
+        "[1:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=-6dB,asetpts=N/SR/TB,atrim=end=8.000,afade=t=in:st=0:d=0.500,afade=t=out:st=7.000:d=1.000[m1]",
         "[m1]amix=inputs=1:normalize=0:duration=longest,asetnsamples=n=1024:p=0[beds]",
         "[beds][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400:makeup=1[duck]",
         "[2:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=6500|6500[e2]",
@@ -491,6 +491,24 @@ fn music_plan(total_ms: u64, narration: Vec<Narration>, music: Vec<Bed>) -> Audi
         target_lufs: -16.0,
         level_speech: true,
     }
+}
+
+#[test]
+fn a_bed_with_only_a_file_and_gain_fades_out_from_two_seconds_up() {
+    let graph = |total_ms| {
+        let bed = Bed::new("m.wav".into(), -6.0);
+        crate::mix::graph_for_test(&music_plan(total_ms, vec![], vec![bed]))
+    };
+    let short = graph(1999);
+    assert!(
+        short.contains("atrim=end=1.999,afade=t=in:st=0:d=0.500[m0]"),
+        "{short}"
+    );
+    let long = graph(2000);
+    assert!(
+        long.contains("atrim=end=2.000,afade=t=in:st=0:d=0.500,afade=t=out:st=1.000:d=1.000[m0]"),
+        "{long}"
+    );
 }
 
 #[test]
