@@ -9,20 +9,78 @@ fn cues(pairs: &[(&str, Ms)]) -> BTreeMap<String, Ms> {
 #[test]
 fn samples_are_start_cues_midpoint_and_last_frame_sorted() {
     // 30 fps: the last frame of a 3000 ms scene starts at 2967 ms.
-    let t = sample_times(&cues(&[("b", 2000), ("a", 500)]), 3000, 30);
+    let t = sample_times(&cues(&[("b", 2000), ("a", 500)]), 3000, 30, None);
     assert_eq!(t, vec![0, 500, 1500, 2000, 2967]);
 }
 
 #[test]
 fn samples_drop_repeats_and_clamp_late_cues() {
     // A cue at 0, one on the midpoint and one past the end all fold into existing samples.
-    let t = sample_times(&cues(&[("a", 0), ("b", 1500), ("c", 9000)]), 3000, 30);
+    let t = sample_times(&cues(&[("a", 0), ("b", 1500), ("c", 9000)]), 3000, 30, None);
     assert_eq!(t, vec![0, 1500, 2967]);
 }
 
 #[test]
 fn a_scene_with_no_cues_has_three_samples() {
-    assert_eq!(sample_times(&BTreeMap::new(), 1200, 30), vec![0, 600, 1167]);
+    assert_eq!(
+        sample_times(&BTreeMap::new(), 1200, 30, None),
+        vec![0, 600, 1167]
+    );
+}
+
+/// A 4/4 grid at 120 bpm: a bar is 2000 ms.
+fn grid(first_downbeat_ms: f64) -> BeatGrid {
+    BeatGrid {
+        first_beat_ms: first_downbeat_ms,
+        first_downbeat_ms,
+        beat_ms: 500.0,
+        beats_per_bar: 4,
+    }
+}
+
+#[test]
+fn a_beat_grid_adds_every_bar_downbeat() {
+    let t = sample_times(&BTreeMap::new(), 8000, 30, Some(&grid(0.0)));
+    assert_eq!(t, vec![0, 2000, 4000, 6000, 7967]);
+}
+
+#[test]
+fn downbeats_count_from_the_grids_first_one() {
+    let t = sample_times(&BTreeMap::new(), 5000, 30, Some(&grid(1500.0)));
+    assert_eq!(t, vec![0, 1500, 2500, 3500, 4967]);
+    // Within half a frame before the start counts as at the start.
+    let t = sample_times(&BTreeMap::new(), 5000, 30, Some(&grid(-10.0)));
+    assert_eq!(t, vec![0, 1990, 2500, 3990, 4967]);
+}
+
+#[test]
+fn a_long_scene_takes_a_bounded_stride_of_downbeats() {
+    // 40 downbeats (0..=78 s), more than the cap: every second one.
+    let t = sample_times(&BTreeMap::new(), 80_000, 30, Some(&grid(0.0)));
+    let mut expected: Vec<Ms> = (0..20).map(|i| i * 4000).collect();
+    expected.extend([40_000, 79_967]);
+    expected.sort_unstable();
+    expected.dedup();
+    assert_eq!(t, expected);
+}
+
+#[test]
+fn each_scenes_downbeats_count_from_its_own_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let toml = "schema = 1\ntitle = \"B\"\nsize = [320, 180]\nfps = 30\n\n[beats]\nbpm = 120\n\n\
+        [[scene]]\nid = \"a\"\nduration = \"3s\"\n\n[[scene]]\nid = \"b\"\nduration = \"5s\"\ntransition = \"crossfade\"\ntransition_ms = 500\n";
+    std::fs::write(tmp.path().join("video.toml"), toml).unwrap();
+    for id in ["a", "b"] {
+        let scene = tmp.path().join("scenes").join(id);
+        std::fs::create_dir_all(&scene).unwrap();
+        std::fs::write(scene.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(scene.join("scene.ts"), "export default {};\n").unwrap();
+    }
+    let video = Video::load(tmp.path()).unwrap();
+    // "b" starts at 2500 ms, so the next downbeats of the video are 1500 and 3500 ms into it.
+    let times = scene_times(&video, &[3000, 5000]);
+    assert_eq!(times[0], vec![0, 1500, 2000, 2967]);
+    assert_eq!(times[1], vec![0, 1500, 2500, 3500, 4967]);
 }
 
 fn raw(kind: &str, sel: &[&str], area: f64) -> RawFinding {

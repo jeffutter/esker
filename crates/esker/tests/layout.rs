@@ -647,3 +647,63 @@ fn the_same_scene_without_allow_bleed_reports_everything_as_findings() {
     );
     assert!(v["allowed"].as_array().unwrap().is_empty(), "{v}");
 }
+
+/// A silent four-bar scene at 120 bpm (downbeats at 2000, 4000 and 6000 ms) whose two captions
+/// collide only from 5800 to 6200 ms: away from the start, the midpoint and the last frame.
+const DOWNBEAT_SCENE: &str = r##"export default {
+  mount(root: ShadowRoot, scene: any) {
+    root.innerHTML = `
+      <style>p { position: absolute; margin: 0; left: 200px; font: 40px sans-serif; color: #fff }</style>
+      <p id="under" style="top:200px">First caption</p>
+      <p id="over" style="top:200px">Second caption</p>`;
+    const over = root.querySelector<HTMLElement>("#over")!;
+    scene.onSeek((t: number) => {
+      over.style.top = t >= 5800 && t <= 6200 ? "200px" : "400px";
+    });
+  },
+};
+"##;
+
+#[test]
+fn an_overlap_seen_only_on_a_bar_downbeat_is_found_and_the_sheet_has_the_same_times() {
+    if !has_browser() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let toml = "schema = 1\ntitle = \"Beats\"\nsize = [1280, 720]\nfps = 30\n\n\
+        [beats]\nbpm = 120\n\n[[scene]]\nid = \"bars\"\nduration = \"4 bars\"\n";
+    std::fs::write(dir.join("video.toml"), toml).unwrap();
+    let scene = dir.join("scenes/bars");
+    std::fs::create_dir_all(&scene).unwrap();
+    std::fs::copy(
+        fixture().join("scenes/over/index.html"),
+        scene.join("index.html"),
+    )
+    .unwrap();
+    std::fs::write(scene.join("scene.ts"), DOWNBEAT_SCENE).unwrap();
+
+    let run = |args: &[&str]| -> Value {
+        let o = common::esker()
+            .arg("--json")
+            .args(args)
+            .arg(dir)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {o:?}"))
+    };
+    let layout = run(&["layout"]);
+    let found = layout["findings"].as_array().unwrap();
+    assert_eq!(kinds_and_ids(found), ["text-text p#over | p#under"]);
+    assert_eq!(found[0]["times_ms"], serde_json::json!([6000]));
+
+    let sheet = run(&["still", "--sheet", "--dir"]);
+    let at: Vec<u64> = sheet["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["at_ms"].as_u64().unwrap())
+        .collect();
+    assert_eq!(at, [0, 2000, 4000, 6000, 7967]);
+    assert_eq!(layout["sampled"], at.len());
+}

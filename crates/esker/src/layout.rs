@@ -11,7 +11,7 @@
 //! Each scene is opened alone on a `Stage`, seeked to every sample time and measured with DOM
 //! geometry only. Scenes are seek-only, so the same time always gives the same boxes.
 
-use crate::project::{Ms, Video};
+use crate::project::{BeatGrid, Ms, Video};
 use crate::stage::{Stage, StageError};
 use belay_core::{Categorize, Category};
 use std::collections::BTreeMap;
@@ -140,17 +140,50 @@ pub struct Plan {
     min_area: f64,
 }
 
-/// Start, every cue, the midpoint and the last frame of a scene lasting `duration_ms`, sorted and
-/// without repeats. Cues past the end are clamped to the last frame.
-pub fn sample_times(cues: &BTreeMap<String, Ms>, duration_ms: Ms, fps: u32) -> Vec<Ms> {
+/// The most bar downbeats sampled in one scene, so that a long scene stays quick to measure.
+const MAX_DOWNBEATS: usize = 32;
+
+/// Start, every cue, the midpoint and the last frame of a scene lasting `duration_ms`, and with a
+/// `[beats]` grid every bar downbeat, sorted and without repeats. Cues past the end are clamped to
+/// the last frame. A scene with more than `MAX_DOWNBEATS` downbeats takes every nth one, from the
+/// first.
+pub fn sample_times(
+    cues: &BTreeMap<String, Ms>,
+    duration_ms: Ms,
+    fps: u32,
+    grid: Option<&BeatGrid>,
+) -> Vec<Ms> {
     let last = duration_ms.saturating_sub((1000.0 / fps as f64).round() as Ms);
     let mut times: Vec<Ms> = [0, duration_ms / 2, last]
         .into_iter()
         .chain(cues.values().map(|&c| c.min(last)))
         .collect();
+    if let Some(grid) = grid {
+        // Asked for as `bar:N`, so a downbeat rounds exactly as a cue at it does.
+        let downbeats: Vec<Ms> = (1u32..)
+            .map_while(|n| grid.position(&format!("bar:{n}"))?.ok())
+            .take_while(|&t| t < last)
+            .collect();
+        let stride = downbeats.len().div_ceil(MAX_DOWNBEATS).max(1);
+        times.extend(downbeats.into_iter().step_by(stride));
+    }
     times.sort_unstable();
     times.dedup();
     times
+}
+
+/// The times `layout` and the contact sheet take each scene at, one list per scene in video order.
+/// `scene_ms` is every scene's duration: a scene's downbeats depend on where it starts.
+pub fn scene_times(video: &Video, scene_ms: &[Ms]) -> Vec<Vec<Ms>> {
+    let starts = crate::mix::scene_starts(scene_ms, &crate::mix::overlaps_ms(video));
+    let grids = crate::mix::scene_grids(video, &starts);
+    video
+        .scenes
+        .iter()
+        .zip(scene_ms)
+        .zip(&grids)
+        .map(|((scene, &ms), grid)| sample_times(&scene.cues, ms, video.fps, grid.as_ref()))
+        .collect()
 }
 
 /// Checks everything that needs no browser.
@@ -174,7 +207,8 @@ pub fn plan(
     let durations =
         crate::mix::scene_durations(dir, video).map_err(|e| LayoutError::Input(e.to_string()))?;
     let mut scenes = Vec::new();
-    for (scene, &ms) in video.scenes.iter().zip(&durations.ms) {
+    let times = scene_times(video, &durations.ms);
+    for (scene, times) in video.scenes.iter().zip(times) {
         if only.is_some_and(|id| id != scene.id) {
             continue;
         }
@@ -189,7 +223,7 @@ pub fn plan(
             id: scene.id.clone(),
             allow_bleed: scene.allow_bleed,
             dir: scene_dir,
-            times: sample_times(&scene.cues, ms, video.fps),
+            times,
         });
     }
     Ok(Plan {

@@ -259,7 +259,7 @@ enum Command {
         /// Frames to take. SCENE is an id from video.toml; TIME is scene-local: a cue (`intro-done`), `cue+0.3s`, `1.5s`, `500ms` or plain milliseconds. Cue names come from `<mark>` in narration.xml.
         #[arg(value_name = "SCENE@TIME")]
         shots: Vec<String>,
-        /// Write one image of labelled tiles instead of one file per frame. With no SCENE@TIME it takes every scene at its start, every cue, midpoint and last frame.
+        /// Write one image of labelled tiles instead of one file per frame. With no SCENE@TIME it takes every scene at its start, every cue, midpoint and last frame, and with `[beats]` every bar downbeat (at most 32 per scene, evenly strided beyond that).
         #[arg(long)]
         sheet: bool,
         /// The project directory (holds video.toml).

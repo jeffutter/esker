@@ -758,7 +758,9 @@ const LAYOUT_DOC: &str = r#"`esker layout [DIR] [--scene ID] [--min-area PX2]` m
 things end up on the canvas. Run it after `check` and before `render`. It needs a browser.
 
 Each scene is drawn alone at its start, at every narration mark, at its midpoint and at its last
-frame, and these are reported:
+frame. With `[beats]` it is also drawn at every bar downbeat, at most 32 per scene: a scene with
+more takes every 2nd, 3rd and so on, from its first. What shows only between those times is not
+seen. These are reported:
 
   text-text     two pieces of text overlap
   text-media    text overlaps an image, canvas, video, or an svg shape painted on top of it

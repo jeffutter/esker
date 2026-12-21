@@ -212,14 +212,12 @@ fn sampled(video: &Video, dir: &Path) -> Result<Vec<Shot>, StillError> {
     Ok(video
         .scenes
         .iter()
-        .zip(&durations.ms)
-        .flat_map(|(scene, &ms)| {
-            crate::layout::sample_times(&scene.cues, ms, video.fps)
-                .into_iter()
-                .map(|at_ms| Shot {
-                    scene: scene.id.clone(),
-                    at_ms,
-                })
+        .zip(crate::layout::scene_times(video, &durations.ms))
+        .flat_map(|(scene, times)| {
+            times.into_iter().map(|at_ms| Shot {
+                scene: scene.id.clone(),
+                at_ms,
+            })
         })
         .collect())
 }

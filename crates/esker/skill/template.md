@@ -92,7 +92,8 @@ Fixed values:
       boundary and run `esker voice`, or record again), then run `check` again. If the jump
       remains, report it.
 11. Run `esker review <dir>`. It runs `check` and `layout` and writes `<dir>/out/sheet.png`, a
-    tile of every scene at its start, every cue, midpoint and last frame. Open the sheet.
+    tile of every scene at its start, every cue, midpoint and last frame, and with `[beats]` every
+    bar downbeat (at most 32 per scene, evenly strided beyond that). Open the sheet.
     - Look at the frames at the reported times with one call,
       `esker still <scene>@<ms> <scene>@<ms> --dir <dir>`, then move or resize the elements.
     - Mark an intended overlap `data-overlap-ok` on the element. For a scene that is stacked or
