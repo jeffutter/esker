@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use crate::transition::Kind;
 use crate::{
     check, comments, doctor, init, layout, project, render, results, stage, still, style, verify,
     voice,
@@ -132,12 +133,12 @@ pub fn contract() -> Contract {
         .doc(
             "timing",
             "how long scenes last, transitions, music and effects, the frame cache",
-            TIMING_DOC,
+            timing_doc(),
         )
         .doc(
             "timing-file",
             "timing.toml, the hand-written timeline: scenes, durations, [audio]",
-            TIMING_FILE_DOC,
+            timing_file_doc(),
         )
         .doc(
             "voice",
@@ -518,7 +519,16 @@ const AUTHOR_NOTES: &str = r#"- Times are scene-local: milliseconds, or "cue", "
   Setting scene.root.innerHTML after page() removes the page.
 "#;
 
-const TIMING_DOC: &str = r#"`esker render <dir>` and `verify <dir>` take the project directory (or its video.toml)
+fn timing_doc() -> String {
+    TIMING_TEMPLATE
+        .replace("{transition names}", &Kind::name_list())
+        .replace(
+            "{transitions}",
+            &Kind::described_list().replace("), ", "),\n  "),
+        )
+}
+
+const TIMING_TEMPLATE: &str = r#"`esker render <dir>` and `verify <dir>` take the project directory (or its video.toml)
 and work out the timing themselves; you do not write a timing file.
 
 - A scene lasts its take (takes/<id>.wav) plus `tail_ms`, rounded up to whole frames, plus the
@@ -572,15 +582,13 @@ and work out the timing themselves; you do not write a timing file.
   time. Mark names cannot contain `:`, so a mark named "beat" or "bar-2" is still a mark. Without
   `[beats]` these forms are an error. A change of bpm, beats_per_bar or offset_ms, or anything
   that moves the scene's start, re-renders the scenes it touches.
-- Each take plays where its scene starts. A transition (`transition = "crossfade"`, "wipe", "flash", "whip" or "zoom",
+- Each take plays where its scene starts. A transition (`transition = {transition names}`,
   `transition_ms`, default 700, rounded to whole frames) overlaps the end of the previous scene,
   so the next scene starts earlier and the video is shorter by that overlap. Narration and the
   cue times of `[[effect]]` entries move with it; you never add the overlap yourself.
   A scene with no `transition` is a hard cut: it starts when the previous scene ends, with no
-  overlap. The values are "crossfade" (a calm blend), "wipe" (a hard edge sweeps left to right), "flash"
-  (dips to white: an emphatic beat), "whip" (fast sideways slide with motion blur: quick pacing)
-  and "zoom" (pushes into the old scene and lands in the new one); there is no "cut" value (it is an error),
-  and `transition_ms` without `transition` is an error.
+  overlap. The values are {transitions}.
+  There is no "cut" value (it is an error), and `transition_ms` without `transition` is an error.
 - Each take is brought to one speech loudness (-20 LUFS) inside the mix, so scenes do not jump
   in level; the take files are not changed, so word times and cues hold. A speech leveller also
   evens out loudness drift inside a take. It is meant for generated speech: set
@@ -638,7 +646,17 @@ For a timeline built by hand, `render` and `verify` also take a timing file; a p
 needs one (`esker docs timing-file`).
 "#;
 
-const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
+fn timing_file_doc() -> String {
+    // The example scene shows "crossfade"; its comment names the others.
+    let others: Vec<String> = Kind::ALL
+        .iter()
+        .filter(|(_, kind, _)| *kind != Kind::Crossfade)
+        .map(|(name, ..)| format!("{name:?}"))
+        .collect();
+    TIMING_FILE_TEMPLATE.replace("{other transitions}", &others.join(", "))
+}
+
+const TIMING_FILE_TEMPLATE: &str = r#"timing.toml is the low-level format underneath, for a timeline built by hand: `render` and
 `verify` also take any .toml file that is not video.toml. Paths are relative to the timing file.
 `esker schema timing` is its JSON schema.
 
@@ -653,7 +671,7 @@ const TIMING_FILE_DOC: &str = r#"timing.toml is the low-level format underneath,
   [[scene]]
   dir = "scenes/middle"
   duration_ms = 4000
-  transition = "crossfade"    # or "wipe", "flash", "whip", "zoom"; leave it out for a hard cut; not allowed on the first scene
+  transition = "crossfade"    # or {other transitions}; leave it out for a hard cut; not allowed on the first scene
   transition_ms = 700         # default 700; rounded to whole frames
 
   [audio]                     # leave it out and the MP4 is silent (render and verify warn if takes exist)
@@ -970,6 +988,26 @@ mod tests {
         let bed = |p: &str| t["$defs"]["RawBed"]["properties"][p]["description"].as_str();
         assert!(bed("at_ms").unwrap().contains("finished video"));
         assert!(bed("to_ms").unwrap().contains("once"));
+    }
+
+    #[test]
+    fn schemas_and_timing_docs_describe_every_transition() {
+        let field = |name: &str| {
+            let v: serde_json::Value = serde_json::from_str(&schema(name).unwrap()).unwrap();
+            v["$defs"]["RawScene"]["properties"]["transition"]["description"]
+                .as_str()
+                .expect("transition has a description")
+                .to_owned()
+        };
+        for text in [field("video"), field("timing"), docs("timing").unwrap()] {
+            assert!(text.contains("hard cut"), "{text}");
+            for (name, _, description) in Kind::ALL {
+                assert!(
+                    text.contains(&format!("{name:?} ({description})")),
+                    "{name}: {text}"
+                );
+            }
+        }
     }
 
     #[test]

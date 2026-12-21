@@ -194,8 +194,8 @@ pub struct RawBed {
 pub struct RawScene {
     dir: PathBuf,
     duration_ms: u64,
-    /// How this scene comes in. "crossfade" (a calm blend), "wipe" (a hard edge sweeps left to right), "flash" (dip to white, for an emphatic beat), "whip" (a fast sideways slide with motion blur, for quick pacing), or "zoom" (push into the old scene and land in the new one). Leave it out for a hard cut (there is no
-    /// "cut" value). Not allowed on the first scene.
+    // The text comes from `Kind::ALL`, so a new transition describes itself here.
+    #[schemars(description = crate::transition::Kind::field_description())]
     transition: Option<String>,
     /// Length of the transition in milliseconds, rounded to whole frames (default 700). Needs
     /// `transition`.

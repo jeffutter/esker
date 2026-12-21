@@ -738,7 +738,7 @@ async fn transition_frames_are_the_composite_of_the_cut_frames() {
     let Some(env) = env() else { return };
     let cut = render_frames(&env, &transition_fixtures().join("cut.toml")).await;
     assert_eq!(cut.len(), 40);
-    for (name, kind) in Kind::ALL {
+    for (name, kind, _) in Kind::ALL {
         let got = render_frames(&env, &transition_fixtures().join(format!("{name}.toml"))).await;
         assert_eq!(got.len(), 30, "{name}: sum of scenes minus overlap");
         for i in 0..10 {

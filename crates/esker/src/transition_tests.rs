@@ -142,14 +142,14 @@ fn distance(a: &[u8], b: &[u8]) -> u64 {
 
 #[test]
 fn every_name_parses_and_the_unknown_message_lists_them_all() {
-    for (name, kind) in Kind::ALL {
+    for (name, kind, _) in Kind::ALL {
         assert_eq!(Kind::parse(name), Some(kind));
     }
     assert_eq!(Kind::ALL.len(), 5);
     assert_eq!(Kind::parse("spin"), None);
     assert_eq!(Kind::parse("cut"), None);
     let msg = Kind::unknown_message("spin");
-    for (name, _) in Kind::ALL {
+    for (name, ..) in Kind::ALL {
         assert!(msg.contains(&format!("{name:?}")), "{msg}");
     }
     assert!(
@@ -246,7 +246,7 @@ fn zoom_pushes_into_the_outgoing_frame() {
 fn transition_timing_at_1080p() {
     let (w, h) = (1920u32, 1080u32);
     let (a, b) = (gradient(w, h, [10, 20, 30]), gradient(w, h, [200, 100, 50]));
-    for (name, kind) in Kind::ALL {
+    for (name, kind, _) in Kind::ALL {
         let start = std::time::Instant::now();
         for j in 0..20 {
             composite(kind, &a, &b, j, 20).unwrap();
@@ -269,7 +269,7 @@ fn write_transition_samples() {
         gradient(320, 180, [10, 20, 30]),
         gradient(320, 180, [200, 100, 50]),
     );
-    for (name, kind) in Kind::ALL {
+    for (name, kind, _) in Kind::ALL {
         for j in [0, 4, 9] {
             let png = composite(kind, &a, &b, j, 10).unwrap();
             std::fs::write(dir.join(format!("{name}-{j}.png")), png).unwrap();

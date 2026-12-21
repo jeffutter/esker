@@ -40,28 +40,63 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Every transition name, the one list the parser and the error message are built from.
-    pub const ALL: [(&'static str, Kind); 5] = [
-        ("wipe", Kind::Wipe),
-        ("crossfade", Kind::Crossfade),
-        ("flash", Kind::Flash),
-        ("whip", Kind::Whip),
-        ("zoom", Kind::Zoom),
+    /// Every transition with its name and what it looks like, the one list the parser, the error
+    /// message, the schemas and the docs are built from.
+    pub const ALL: [(&'static str, Kind, &'static str); 5] = [
+        ("wipe", Kind::Wipe, "a hard edge sweeps left to right"),
+        ("crossfade", Kind::Crossfade, "a calm blend"),
+        ("flash", Kind::Flash, "dip to white, for an emphatic beat"),
+        (
+            "whip",
+            Kind::Whip,
+            "a fast sideways slide with motion blur, for quick pacing",
+        ),
+        (
+            "zoom",
+            Kind::Zoom,
+            "push into the old scene and land in the new one",
+        ),
     ];
 
     pub fn parse(name: &str) -> Option<Kind> {
-        Self::ALL.iter().find(|(n, _)| *n == name).map(|&(_, k)| k)
+        Self::ALL
+            .iter()
+            .find(|(n, ..)| *n == name)
+            .map(|&(_, k, _)| k)
+    }
+
+    /// Every name, quoted: `"a", "b" or "c"`.
+    pub fn name_list() -> String {
+        or_list(Self::ALL.iter().map(|(n, ..)| format!("{n:?}")))
+    }
+
+    /// Every name with its description: `"a" (..), "b" (..) or "c" (..)`.
+    pub fn described_list() -> String {
+        or_list(Self::ALL.iter().map(|(n, _, d)| format!("{n:?} ({d})")))
+    }
+
+    /// The schema description of a scene's `transition` field.
+    pub fn field_description() -> String {
+        format!(
+            "How this scene comes in. {}. Leave it out for a hard cut (there is no \"cut\" value). \
+             Not allowed on the first scene.",
+            Self::described_list()
+        )
     }
 
     /// The error for an unknown `transition` value.
     pub fn unknown_message(name: &str) -> String {
-        let names: Vec<String> = Self::ALL.iter().map(|(n, _)| format!("{n:?}")).collect();
-        let (last, rest) = names.split_last().expect("ALL is not empty");
         format!(
-            "unknown transition {name:?} (expected {} or {last}; leave `transition` out for a hard cut)",
-            rest.join(", ")
+            "unknown transition {name:?} (expected {}; leave `transition` out for a hard cut)",
+            Self::name_list()
         )
     }
+}
+
+fn or_list(items: impl Iterator<Item = String>) -> String {
+    let mut items: Vec<String> = items.collect();
+    let last = items.pop().expect("Kind::ALL is not empty");
+    format!("{} or {last}", items.join(", "))
 }
 
 /// `(a * (256 - w) + b * w + 128) >> 8`, the crossfade blend of one channel.
