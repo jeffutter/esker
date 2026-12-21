@@ -124,8 +124,9 @@ Fixed values:
     - Raise a scene's `tail_ms` (default 700) when the scene is dense or an animation outlasts speech.
     - A scene with no narration (a title card, a silent demo) sets `duration = "2s"` in video.toml
       and has no narration.xml (or one with no words). `esker voice` and `esker captions` skip
-      it. On a narrated scene `duration` is a floor: it fails when the take plus `tail_ms` does
-      not fit, and never cuts speech. `duration` excludes the transition into the next scene.
+      it. On a narrated scene `duration` is the length it lasts instead of take plus `tail_ms`;
+      it fails when the take plus `tail_ms` does not fit, and never cuts speech. `duration`
+      excludes the transition into the next scene.
     - For cuts on the beat, declare the tempo (`[beats]` with `bpm`, optional `beats_per_bar` and
       `offset_ms`) and give scenes `duration = "4 bars"` or `"2 beats"`. Run `esker docs timing`
       for how the grid is rounded. To land an animation or effect on a beat, write `beat:3` or
