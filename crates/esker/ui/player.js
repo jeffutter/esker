@@ -251,7 +251,7 @@ function applyMix(s) {
     els.mix.pause();
     if (ready) els.mix.src = `/mix/${ready.version}`;
     else els.mix.removeAttribute("src");
-    if (was && playing) startAudio(t);
+    if (playing && (was || ready)) startAudio(t);
   }
   let note = "";
   if (!s) note = "";

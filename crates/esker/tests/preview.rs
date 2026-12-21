@@ -12,6 +12,7 @@ use chromiumoxide::cdp::browser_protocol::page::CaptureScreenshotFormat;
 use chromiumoxide::page::Page;
 use futures::StreamExt;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -556,6 +557,89 @@ fn preview_says_so_and_plays_the_take_when_there_is_no_ffmpeg() {
         wait_for(&page, "window.__preview.audio().playing").await;
         let a: serde_json::Value = eval(&page, "window.__preview.audio()").await;
         assert_eq!(a["source"], "take", "{a}");
+        let _ = browser.close().await;
+        handler.abort();
+    });
+}
+
+#[test]
+fn preview_starts_a_mix_that_becomes_ready_during_playback() {
+    let Some(browser_path) = browser_path() else {
+        return;
+    };
+    if !ffmpeg_works() {
+        eprintln!("ffmpeg missing: skipping preview mix browser test");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = music_project(tmp.path());
+    let toml = dir.join("video.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    // A long tail keeps the scene playing until the mix arrives.
+    assert!(text.contains("id = \"intro\""));
+    let text = text.replace("id = \"intro\"", "id = \"intro\"\ntail_ms = 8000");
+    std::fs::write(&toml, text).unwrap();
+
+    // An `ffmpeg` that holds the mix build until the gate file exists (30 s at most, so that a
+    // failed test leaves no process behind).
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|d| d.join("ffmpeg"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let held = tmp.path().join("held-ffmpeg");
+    let gate = held.join("gate");
+    std::fs::create_dir_all(&held).unwrap();
+    let script = held.join("ffmpeg");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done\nexec '{}' \"$@\"\n",
+            gate.display(),
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cmd = bin();
+    cmd.env(
+        "PATH",
+        std::env::join_paths(std::iter::once(held).chain(std::env::split_paths(&path))).unwrap(),
+    );
+    let p = preview_with(&dir, cmd);
+    let profile = tempfile::tempdir().unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (mut browser, handler, page) = open(&browser_path, profile.path(), &p.url).await;
+        wait_for(
+            &page,
+            "!!window.__preview && window.__preview.state().loaded === 'intro' && !document.getElementById('mix-status').hidden",
+        )
+        .await;
+        assert!(eval::<bool>(&page, "window.__preview.mix() === null").await);
+        page.find_element("#play").await.unwrap().click().await.unwrap();
+        wait_for(
+            &page,
+            "window.__preview.audio().playing && window.__preview.audio().source === 'take'",
+        )
+        .await;
+
+        std::fs::write(&gate, "").unwrap();
+        wait_for(
+            &page,
+            "window.__preview.audio().source === 'mix' && !document.getElementById('mix').paused && document.getElementById('mix').readyState >= 3",
+        )
+        .await;
+        let read = "({ offset: window.__preview.audio().offsetMs, t: window.__preview.state().t, \
+                    takePaused: document.getElementById('audio').paused })";
+        let first: serde_json::Value = eval(&page, read).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let later: serde_json::Value = eval(&page, read).await;
+        for r in [&first, &later] {
+            assert!(r["offset"].as_f64().unwrap().abs() < 100.0, "{first} then {later}");
+            assert_eq!(r["takePaused"], true, "{first} then {later}");
+        }
+        assert!(later["t"].as_u64() > first["t"].as_u64(), "{first} then {later}");
+
         let _ = browser.close().await;
         handler.abort();
     });
