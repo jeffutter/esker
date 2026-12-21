@@ -25,6 +25,7 @@ let t = 0;               // ms, scene-local: the only state the picture depends 
 let loaded = null;       // the scene whose iframe is loaded and ready
 let playing = false;
 let playClock = null;    // { wall, from } while playing; the take or the mix re-anchors it while it sounds
+let played = 0;          // ms, the furthest this playback has shown
 let mix = null;          // { version, starts } while /api/mix says the mix of what is on disk is ready
 let wanted = null;       // the newest requested time not yet applied
 let applying = null;     // the in-flight apply loop
@@ -280,7 +281,10 @@ function tick() {
   } else if (start === null && info.take && !els.audio.paused) {
     playClock = { wall: performance.now(), from: els.audio.currentTime * 1000 };
   }
-  const ms = playClock.from + (performance.now() - playClock.wall);
+  // An audio element's currentTime can step back a millisecond as its output starts; the picture
+  // holds instead of following it.
+  played = Math.max(played, playClock.from + (performance.now() - playClock.wall));
+  const ms = played;
   if (ms >= info.duration_ms) { seek(info.duration_ms); pause(); return; }
   seek(ms);
   requestAnimationFrame(tick);
@@ -292,6 +296,7 @@ function play() {
   if (!info) return;
   const from = t >= info.duration_ms ? 0 : t;
   playing = true;
+  played = from;
   playClock = { wall: performance.now(), from };
   els.play.textContent = "Pause";
   startAudio(from);

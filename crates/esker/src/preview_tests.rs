@@ -119,11 +119,17 @@ fn reloads(rx: &mpsc::Receiver<String>, wait: Duration) -> usize {
     n
 }
 
+/// Appends in one write. Rewriting the file would truncate it first, and a runner that stalls
+/// there for longer than the quiet period sends a reload for the empty file and another after.
 fn touch(path: &Path) {
+    use std::io::Write;
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut text = std::fs::read_to_string(path).unwrap_or_default();
-    text.push_str("\n// edit\n");
-    std::fs::write(path, text).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .unwrap();
+    file.write_all(b"\n// edit\n").unwrap();
 }
 
 #[test]
@@ -281,14 +287,18 @@ fn preview_falls_back_to_polling_and_still_reloads_on_edit() {
     assert!(!server_with(preview::WatchBackend::Auto).1);
 }
 
-#[test]
-fn preview_a_burst_of_edits_is_one_reload() {
-    let s = watched_server();
-    let rx = subscribe(&s);
-    for _ in 0..5 {
-        touch(&s.dir.join("scenes/kit/scene.ts"));
-    }
-    assert_eq!(reloads(&rx, Duration::from_secs(3)), 1);
+/// On a paused clock, so the gaps between the changes are exact on any machine.
+#[tokio::test(start_paused = true)]
+async fn preview_a_burst_of_edits_is_one_reload() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        for _ in 0..5 {
+            tx.send(()).unwrap();
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    });
+    assert_eq!(preview::next_burst(&mut rx).await, Some(()));
+    assert_eq!(preview::next_burst(&mut rx).await, None);
 }
 
 #[test]

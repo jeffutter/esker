@@ -460,6 +460,14 @@ impl WatchedSet {
     }
 }
 
+/// Waits for a change, then for `COALESCE` with no further one, so a slow burst of writes is
+/// one reload. `None` once the watcher is gone.
+pub(crate) async fn next_burst(rx: &mut tokio::sync::mpsc::UnboundedReceiver<()>) -> Option<()> {
+    rx.recv().await?;
+    while let Ok(Some(())) = tokio::time::timeout(COALESCE, rx.recv()).await {}
+    Some(())
+}
+
 /// Starts a watcher on the `WatchedSet` of `dir`; each burst of changes to it sends one message
 /// on `reload`. The OS watcher is tried first; when it cannot start
 /// (a sandbox without inotify or FSEvents) a polling watcher takes over. The returned watcher
@@ -569,9 +577,7 @@ fn watch(
     // Taken after the watcher started, so a change is either in here or still to be reported.
     let mut seen = set.fingerprint();
     tokio::spawn(async move {
-        while rx.recv().await.is_some() {
-            // Wait for a quiet period, so a slow burst of writes is still one reload.
-            while let Ok(Some(())) = tokio::time::timeout(COALESCE, rx.recv()).await {}
+        while next_burst(&mut rx).await.is_some() {
             let set = set.clone();
             let Ok(now) = tokio::task::spawn_blocking(move || set.fingerprint()).await else {
                 continue;
