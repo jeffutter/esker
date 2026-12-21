@@ -359,6 +359,31 @@ fn a_narrated_scene_with_a_duration_that_does_not_fit_fails_naming_both_lengths(
     assert!(e.message.contains("\"a\""), "{}", e.message);
 }
 
+/// Scene a with `tail_ms = 710`, so take plus tail is 2690 ms = 67.25 frames, and `duration`.
+fn project_with_a_fractional_fit(duration: &str) -> (tempfile::TempDir, PathBuf) {
+    let (tmp, dir) = project();
+    let toml = std::fs::read_to_string(dir.join("video.toml")).unwrap();
+    let scene = format!("id = \"a\"\ntail_ms = 710\nduration = \"{duration}\"");
+    put(&dir, "video.toml", toml.replacen("id = \"a\"", &scene, 1));
+    (tmp, dir)
+}
+
+#[test]
+fn a_duration_of_exactly_take_plus_tail_rounds_up_to_whole_frames() {
+    let (_tmp, dir) = project_with_a_fractional_fit("2690ms");
+    let t = Timing::from_project(&dir).unwrap();
+    // 67.25 frames round up to 68, plus b's 18-frame crossfade.
+    assert_eq!(t.scenes[0].frames, 86);
+}
+
+#[test]
+fn a_duration_one_ms_short_of_take_plus_tail_is_refused() {
+    let (_tmp, dir) = project_with_a_fractional_fit("2689ms");
+    let e = Timing::from_project(&dir).unwrap_err();
+    assert!(e.message.contains("2689 ms"), "{}", e.message);
+    assert!(e.message.contains("2690 ms"), "{}", e.message);
+}
+
 #[test]
 fn a_narrated_scene_with_a_longer_duration_lasts_the_duration() {
     let (_tmp, dir) = project();

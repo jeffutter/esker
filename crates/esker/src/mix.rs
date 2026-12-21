@@ -382,14 +382,17 @@ pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixE
             match (scene.duration, grid_frames) {
                 (Some(Length::Ms(duration)), _) => {
                     let fit = (duration * fps + 500) / 1000;
-                    if needed > fit {
+                    // Both: an exact fit may round down to a frame short (then round up
+                    // instead), and a duration a few ms short whose frame still covers
+                    // `needed` stays accepted.
+                    if needed > fit && duration < spoken + tail {
                         return Err(MixError::Input(format!(
                             "scene \"{}\": duration {duration} ms is shorter than its narration {spoken} ms plus tail {tail} ms ({} ms); raise duration or shorten the narration",
                             scene.id,
                             spoken + tail
                         )));
                     }
-                    frames_to_ms(fit, video.fps)
+                    frames_to_ms(fit.max(needed), video.fps)
                 }
                 (_, Some(end)) => {
                     let grid_ms = frames_to_ms(end, video.fps) - cursor_ms;
