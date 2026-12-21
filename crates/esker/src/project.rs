@@ -135,21 +135,34 @@ pub struct BeatGrid {
 }
 
 impl Beats {
-    /// The grid seen from a scene that starts at `start_ms` of the finished video. A beat within
-    /// half a frame before the start counts as at the start, the rule beat durations use.
-    pub fn grid_for(&self, start_ms: Ms, fps: u32) -> BeatGrid {
-        let beat = 60_000.0 / self.bpm;
-        let offset = self.offset_ms as f64;
+    fn beat_ms(&self) -> f64 {
+        60_000.0 / self.bpm
+    }
+
+    /// Where beat `k` (0 is the beat at `offset_ms`) falls on the finished video's timeline.
+    pub(crate) fn time_of(&self, k: f64) -> f64 {
+        self.offset_ms as f64 + k * self.beat_ms()
+    }
+
+    /// The index of the first beat at or after `start_ms`. A beat within half a frame before the
+    /// start counts as at the start. Beat durations and `beat:` positions both count from here.
+    pub(crate) fn first_beat_from(&self, start_ms: Ms, fps: u32) -> f64 {
         let half_frame = 500.0 / f64::from(fps);
-        let k = ((start_ms as f64 - offset - half_frame - 1.0) / beat)
+        ((start_ms as f64 - self.offset_ms as f64 - half_frame - 1.0) / self.beat_ms())
             .ceil()
-            .max(0.0);
+            .max(0.0)
+    }
+
+    /// The grid seen from a scene that starts at `start_ms` of the finished video, counted from
+    /// [`Self::first_beat_from`].
+    pub fn grid_for(&self, start_ms: Ms, fps: u32) -> BeatGrid {
+        let k = self.first_beat_from(start_ms, fps);
         let bar = f64::from(self.beats_per_bar);
         let j = (k / bar).ceil() * bar;
         BeatGrid {
-            first_beat_ms: offset + k * beat - start_ms as f64,
-            first_downbeat_ms: offset + j * beat - start_ms as f64,
-            beat_ms: beat,
+            first_beat_ms: self.time_of(k) - start_ms as f64,
+            first_downbeat_ms: self.time_of(j) - start_ms as f64,
+            beat_ms: self.beat_ms(),
             beats_per_bar: self.beats_per_bar,
         }
     }

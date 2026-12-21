@@ -321,7 +321,6 @@ pub struct SceneDurations {
 /// Render, audio and captions all call this so they agree on where every scene starts.
 pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixError> {
     let fps = Ms::from(video.fps);
-    let frame_ms = 1000.0 / f64::from(video.fps);
     let mut ms = Vec::new();
     let mut missing_takes = Vec::new();
     // Where the current scene starts: the sum of the earlier bodies (transitions overlap the
@@ -338,12 +337,7 @@ pub fn scene_durations(dir: &Path, video: &Video) -> Result<SceneDurations, MixE
                         scene.id
                     ))
                 })?;
-                let beat = 60_000.0 / b.bpm;
-                let offset = b.offset_ms as f64;
-                let k = ((cursor_ms as f64 - offset - frame_ms / 2.0 - 1.0) / beat)
-                    .ceil()
-                    .max(0.0);
-                let end_ms = offset + (k + n) * beat;
+                let end_ms = b.time_of(b.first_beat_from(cursor_ms, video.fps) + n);
                 let end_frame = (end_ms * f64::from(video.fps) / 1000.0).round() as Ms;
                 let start_frame = (cursor_ms * fps + 500) / 1000;
                 if end_frame <= start_frame {
