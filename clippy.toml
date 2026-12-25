@@ -1,4 +1,4 @@
-# Mirrors belay v0.2.0 crates/belay-cli/lints/clippy.toml: process, env, and terminal access go
+# Mirrors belay v0.3.0 crates/belay-cli/lints/clippy.toml: process, env, and terminal access go
 # through the belay adapter, so these calls are forbidden elsewhere. Allow a site only with a reason.
 disallowed-methods = [
     { path = "std::process::exit" },

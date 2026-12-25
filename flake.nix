@@ -10,7 +10,7 @@
     };
     crane.url = "github:ipetkov/crane";
     # The same tag as the belay crates in crates/esker/Cargo.toml.
-    belay.url = "github:jeffutter/belay/v0.2.0";
+    belay.url = "github:jeffutter/belay/v0.3.0";
   };
 
   outputs = { self, nixpkgs, flake-utils, rust-overlay, crane, belay }:
@@ -56,7 +56,7 @@
           # until its 30 s timeout. ESKER_BROWSER is left unset in the check, so the unit tests
           # that need a browser skip themselves, and the integration binaries that drive one are
           # excluded. They run in the devShell (cargo test).
-          nextestExtraArgs = "-E 'not (binary(init) | binary(layout) | binary(still) | binary(preview) | binary(verify))'";
+          nextestExtraArgs = "--workspace -E 'not (binary(init) | binary(layout) | binary(still) | binary(preview) | binary(verify))'";
           nativeCheckInputs = [ pkgs.ffmpeg-headless pkgs.typescript pkgs.git ];
         };
       in

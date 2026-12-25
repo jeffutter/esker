@@ -136,7 +136,7 @@ pub(crate) const TOOL: ToolInfo = ToolInfo {
     version: env!("CARGO_PKG_VERSION"),
 };
 
-belay_cli::global_args!("ESKER");
+belay_cli::global_args!(TOOL);
 
 /// Narrated, timed, animated videos.
 #[derive(Parser)]

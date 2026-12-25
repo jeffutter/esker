@@ -9,9 +9,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive", "env"] }
-belay-cli = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
-belay-skill = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
-belay-core = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+belay-cli = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
+belay-skill = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
+belay-core = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chromiumoxide = "0.9.1"
@@ -47,5 +47,5 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
-belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.2.0" }
+belay-test = { git = "https://github.com/jeffutter/belay", tag = "v0.3.0" }
 jsonschema = "0.65.0"
