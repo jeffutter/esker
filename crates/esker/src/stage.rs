@@ -482,6 +482,8 @@ async fn launch_browser(
     let builder = BrowserConfig::builder()
         .arg("disable-partial-raster")
         .arg("hide-scrollbars")
+        // WebGL without a GPU: newer Chrome no longer falls back to SwiftShader unless asked.
+        .arg("enable-unsafe-swiftshader")
         .window_size(width, height)
         .user_data_dir(profile);
     crate::launch::launch(builder, browser_path, timeout)
@@ -755,7 +757,7 @@ mod tests {
 
     async fn hash(stage: &Stage, i: u32) -> String {
         let png = stage.frame(i, FPS).await.unwrap();
-        format!("{:x}", Sha256::digest(&png))
+        hex::encode(Sha256::digest(&png))
     }
 
     #[tokio::test]

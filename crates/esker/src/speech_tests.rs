@@ -75,7 +75,7 @@ fn narration_plan(takes: &[(&Path, u64)], total_ms: u64) -> AudioPlan {
 }
 
 fn hash(path: &Path) -> String {
-    format!("{:x}", Sha256::digest(std::fs::read(path).unwrap()))
+    hex::encode(Sha256::digest(std::fs::read(path).unwrap()))
 }
 
 #[test]

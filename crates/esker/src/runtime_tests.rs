@@ -71,7 +71,7 @@ pub(crate) fn fixture(name: &str) -> PathBuf {
 }
 
 async fn hash(stage: &Stage, i: u32) -> String {
-    format!("{:x}", Sha256::digest(stage.frame(i, FPS).await.unwrap()))
+    hex::encode(Sha256::digest(stage.frame(i, FPS).await.unwrap()))
 }
 
 /// Returns the in-order hashes after checking order independence and reruns.
@@ -181,12 +181,12 @@ async fn check_seek_back_after_finish(name: &str) {
     let Some(path) = browser() else { return };
     let dir = fixture(name);
     let fresh = Stage::launch(&path, &dir, SIZE).await.unwrap();
-    let want = format!("{:x}", Sha256::digest(fresh.frame(1, 10).await.unwrap()));
+    let want = hex::encode(Sha256::digest(fresh.frame(1, 10).await.unwrap()));
     fresh.close().await.unwrap();
 
     let s = Stage::launch(&path, &dir, SIZE).await.unwrap();
     s.frame(20, 10).await.unwrap();
-    let got = format!("{:x}", Sha256::digest(s.frame(1, 10).await.unwrap()));
+    let got = hex::encode(Sha256::digest(s.frame(1, 10).await.unwrap()));
     s.close().await.unwrap();
     assert_eq!(got, want, "100 ms frame after seeking to 2000 ms in {name}");
 }
@@ -254,11 +254,8 @@ async fn a_cue_name_in_scene_code_starts_the_animation_at_the_word() {
     // at 700 ms: frames up to 7 show the start pose, later ones differ.
     let mut cue_hashes = Vec::new();
     for i in [0, 6, 7, 12, 17] {
-        let a = format!("{:x}", Sha256::digest(by_cue.frame(i, 10).await.unwrap()));
-        let b = format!(
-            "{:x}",
-            Sha256::digest(by_number.frame(i, 10).await.unwrap())
-        );
+        let a = hex::encode(Sha256::digest(by_cue.frame(i, 10).await.unwrap()));
+        let b = hex::encode(Sha256::digest(by_number.frame(i, 10).await.unwrap()));
         assert_eq!(a, b, "frame {i}: cue and its number must agree");
         cue_hashes.push(a);
     }

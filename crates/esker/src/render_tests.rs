@@ -264,7 +264,7 @@ async fn frame_hashes(env: &Env, timing: &Path, workers: usize, seed: Option<u64
     (0..total)
         .map(|i| {
             let png = std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap();
-            format!("{:x}", Sha256::digest(png))
+            hex::encode(Sha256::digest(png))
         })
         .collect()
 }
@@ -958,7 +958,7 @@ async fn frames_are_identical_with_and_without_profiling_and_the_table_is_only_b
             let hashes: Vec<String> = (0..total)
                 .map(|i| {
                     let png = std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap();
-                    format!("{:x}", Sha256::digest(png))
+                    hex::encode(Sha256::digest(png))
                 })
                 .collect();
             (hashes, summary.profile)

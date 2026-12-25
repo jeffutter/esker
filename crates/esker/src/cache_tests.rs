@@ -236,7 +236,7 @@ async fn run_with(
     let hashes = (0..total)
         .map(|i| {
             let png = std::fs::read(out.path().join(format!("{i:06}.png"))).unwrap();
-            format!("{:x}", Sha256::digest(png))
+            hex::encode(Sha256::digest(png))
         })
         .collect();
     Run { summary, hashes }

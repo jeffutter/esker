@@ -338,7 +338,7 @@ fn the_mix_is_deterministic() {
     let hash = |name: &str| {
         let out = tmp.path().join(name);
         mix(&plan(tmp.path(), -6.0), &ff, &out).unwrap();
-        format!("{:x}", Sha256::digest(std::fs::read(out).unwrap()))
+        hex::encode(Sha256::digest(std::fs::read(out).unwrap()))
     };
     let first = hash("a0.wav");
     for n in 1..8 {

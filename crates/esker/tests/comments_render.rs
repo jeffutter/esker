@@ -61,7 +61,7 @@ fn render_frames(dir: &Path, out: &Path) -> BTreeMap<String, String> {
         let path = entry.unwrap().path();
         let bytes = std::fs::read(&path).unwrap();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        hashes.insert(name, format!("{:x}", Sha256::digest(&bytes)));
+        hashes.insert(name, hex::encode(Sha256::digest(&bytes)));
     }
     hashes
 }

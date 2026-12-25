@@ -84,7 +84,7 @@ fn download(url: &str, want_sha256: &str, dest: &Path) -> Result<(), String> {
         out.write_all(&buf[..n])
             .map_err(|e| format!("cannot write zip: {e}"))?;
     }
-    let got = format!("{:x}", hasher.finalize());
+    let got = hex::encode(hasher.finalize());
     if !got.eq_ignore_ascii_case(want_sha256) {
         return Err(format!(
             "checksum mismatch for {url}: expected sha256 {want_sha256}, got {got}; nothing was installed"

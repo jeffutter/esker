@@ -372,7 +372,7 @@ mod install {
     fn install_succeeds_then_doctor_finds_the_browser_and_rerun_is_a_noop() {
         let home = tempfile::tempdir().unwrap();
         let zip = fake_zip();
-        let sha = format!("{:x}", Sha256::digest(&zip));
+        let sha = hex::encode(Sha256::digest(&zip));
         let (url, hits) = serve(zip);
 
         // The installed fake cannot speak DevTools, so doctor exits 1 on its launch probe; what

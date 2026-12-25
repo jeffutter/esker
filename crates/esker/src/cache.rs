@@ -56,7 +56,7 @@ fn digest(parts: &[&[u8]]) -> String {
         h.update((p.len() as u64).to_le_bytes());
         h.update(p);
     }
-    format!("{:x}", h.finalize())
+    hex::encode(h.finalize())
 }
 
 impl FrameCache {
